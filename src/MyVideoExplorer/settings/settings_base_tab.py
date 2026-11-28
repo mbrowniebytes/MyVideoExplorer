@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from collections.abc import Callable
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import QMessageBox, QPushButton, QWidget
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
@@ -89,3 +91,26 @@ class SettingsBaseTab(QWidget, ThemableMixin):
 
         if self.reset_btn:
             self.reset_btn.setEnabled(False)
+
+    def _save_with_feedback(self, save: Callable[[], None]) -> bool:
+        """Keep the tab dirty and explain persistence failures to the user."""
+        try:
+            save()
+        except OSError as error:
+            self._show_save_failure(error)
+            return False
+        return True
+
+    def _show_save_failure(self, error: Exception) -> None:
+        """Log and display persistence failures without clearing the draft."""
+        if self.log_util is not None:
+            self.log_util.error(f"Failed to save {self.__class__.__name__}: {error}")
+        lang = getattr(self, "lang", None)
+        settings_strings = getattr(getattr(lang, "ui", None), "settings", None)
+        title = getattr(settings_strings, "save_failed_title", "Settings Save Failed")
+        message = getattr(
+            settings_strings,
+            "save_failed",
+            "Unable to save settings: {error}",
+        )
+        QMessageBox.critical(self, title, message.format(error=error))

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 import re
@@ -87,24 +89,24 @@ class DbScanUtil:
         if progress_callback is not None:
             progress_callback(0, self.lang.scan_progress["saving_stats"])
 
-        def _save(con):
-            con.execute(
-                db_query.DbQuery.MediaPathStats.INSERT,
-                (
-                    self.path_utils.normalize_path(stats["media_path"]),
-                    stats["subfolders_count"],
-                    stats["files_count"],
-                    stats["images_count"],
-                    stats["videos_count"],
-                    stats["nfo_count"],
-                    stats["other_count"],
-                    stats["last_scanned"],
-                ),
-            )
-
-        self._run_in_transaction(_save)
+        self._run_in_transaction(lambda con: self._save_stats(con, stats))
         if progress_callback is not None:
             progress_callback(100, self.lang.scan_progress["saved_stats"])
+
+    def _save_stats(self, con, stats: dict[str, Any]) -> None:
+        con.execute(
+            db_query.DbQuery.MediaPathStats.INSERT,
+            (
+                self.path_utils.normalize_path(stats["media_path"]),
+                stats["subfolders_count"],
+                stats["files_count"],
+                stats["images_count"],
+                stats["videos_count"],
+                stats["nfo_count"],
+                stats["other_count"],
+                stats["last_scanned"],
+            ),
+        )
 
     def get_stats(self, media_path: str) -> MediaPathStats | None:
         with duckdb.connect(self.db_path) as con:
@@ -143,9 +145,21 @@ class DbScanUtil:
         self._run_in_transaction(_delete)
 
     def save_media(
-        self, media_list: list[dict[str, Any]], media_path: str, progress_callback=None
+        self,
+        media_list: list[dict[str, Any]],
+        media_path: str,
+        progress_callback=None,
+        *,
+        stats: dict[str, Any] | None = None,
+        require_files: bool = False,
     ):
         normalized_media_path = self.path_utils.normalize_path(media_path)
+        if (
+            stats is not None
+            and self.path_utils.normalize_path(stats["media_path"])
+            != normalized_media_path
+        ):
+            raise ValueError("Statistics must belong to the scanned media path.")
         normalized_file_paths: list[str] = []
         for item in media_list:
             file_path = item.get("file_path")
@@ -153,46 +167,57 @@ class DbScanUtil:
                 raise ValueError("Every media record must have a valid file_path.")
             normalized_file_paths.append(self.path_utils.normalize_path(file_path))
 
-        con = duckdb.connect(self.db_path)
+        file_stats = {}
+        for path in normalized_file_paths:
+            try:
+                stat = Path(path).stat()
+                file_stats[path] = (stat.st_size, stat.st_mtime_ns)
+            except OSError:
+                if require_files:
+                    raise
+                file_stats[path] = (None, None)
 
-        if progress_callback is not None:
-            progress_callback(10, self.lang.scan_progress["cleaning_old_media_records"])
-
-        try:
-            # 1. Delete records for the scanned folder that are no longer present
-            def _cleanup(con):
-                # Delete ffprobe metadata for files being removed
-                con.execute(
-                    db_query.DbQuery.FfprobeVideo.DELETE_BY_DIR,
+        def _save(con):
+            if progress_callback is not None:
+                progress_callback(
+                    10, self.lang.scan_progress["cleaning_old_media_records"]
+                )
+            existing = {
+                path: (file_id, size, mtime)
+                for file_id, path, size, mtime in con.execute(
+                    "SELECT id, file_path, file_size, file_mtime_ns FROM media_file WHERE media_path = ?",
                     (normalized_media_path,),
+                ).fetchall()
+            }
+            current_paths = set(normalized_file_paths)
+            invalidated_ids = []
+            for path, (file_id, old_size, old_mtime) in existing.items():
+                size, mtime = file_stats.get(path, (None, None))
+                changed = (
+                    size is None
+                    or (old_size is not None and size != old_size)
+                    or (old_mtime is not None and mtime != old_mtime)
                 )
-                con.execute(
-                    db_query.DbQuery.FfprobeAudio.DELETE_BY_DIR,
-                    (normalized_media_path,),
-                )
-                con.execute(
-                    db_query.DbQuery.FfprobeSubtitle.DELETE_BY_DIR,
-                    (normalized_media_path,),
-                )
-                # Delete media file records no longer present
-                con.execute(
-                    db_query.DbQuery.MediaFile.DELETE_BY_DIR_NOT_IN,
-                    (normalized_media_path, normalized_file_paths),
-                )
-                if not media_list:
+                if path not in current_paths or changed:
+                    invalidated_ids.append(file_id)
+            if invalidated_ids:
+                for table in (
+                    "media_file_video",
+                    "media_file_audio",
+                    "media_file_subtitle",
+                ):
                     con.execute(
-                        db_query.DbQuery.MediaPathStats.DELETE,
-                        (normalized_media_path,),
+                        f"DELETE FROM {table} WHERE media_file_id IN (SELECT unnest(?::BIGINT[]))",
+                        (invalidated_ids,),
                     )
-
-            self._run_in_transaction(_cleanup)
-
-            if not media_list:
-                if progress_callback is not None:
-                    progress_callback(100, self.lang.scan_progress["saved_media_rows"])
-                con.close()
-                return
-
+            con.execute(
+                db_query.DbQuery.MediaFile.DELETE_BY_DIR_NOT_IN,
+                (normalized_media_path, normalized_file_paths),
+            )
+            if not media_list and stats is None:
+                con.execute(
+                    db_query.DbQuery.MediaPathStats.DELETE, (normalized_media_path,)
+                )
             if progress_callback is not None:
                 progress_callback(25, self.lang.scan_progress["preparing_media_rows"])
 
@@ -224,15 +249,13 @@ class DbScanUtil:
                     except ValueError, TypeError:
                         runtime = 0
 
-                file_size = None
-                try:
-                    file_size = Path(normalized_file_path).stat().st_size
-                except OSError:
-                    pass
+                file_size, file_mtime_ns = file_stats[normalized_file_path]
 
                 data.append(
                     (
-                        id_gen.generate(),
+                        existing[normalized_file_path][0]
+                        if normalized_file_path in existing
+                        else id_gen.generate(),
                         normalized_media_path,
                         normalized_file_path,
                         item.get("type"),
@@ -247,6 +270,7 @@ class DbScanUtil:
                         self._normalize_array_value(metadata.get("actors")),
                         self._normalize_array_value(metadata.get("directors")),
                         file_size,
+                        file_mtime_ns,
                     )
                 )
 
@@ -258,16 +282,7 @@ class DbScanUtil:
             for batch_index in range(0, total_rows, batch_size):
                 batch = data[batch_index : batch_index + batch_size]
 
-                def _upsert_batch(batch_rows, connection):
-                    connection.executemany(
-                        db_query.DbQuery.MediaFile.UPSERT_MEDIA, batch_rows
-                    )
-
-                self._run_in_transaction(
-                    lambda inner_con, batch_rows=batch: _upsert_batch(
-                        batch_rows, inner_con
-                    )
-                )
+                con.executemany(db_query.DbQuery.MediaFile.UPSERT_MEDIA, batch)
 
                 if progress_callback is not None:
                     percent = start_percent + int(
@@ -277,7 +292,11 @@ class DbScanUtil:
                         percent, self.lang.scan_progress["saving_media_rows"]
                     )
 
+            if stats is not None:
+                if progress_callback is not None:
+                    progress_callback(90, self.lang.scan_progress["saving_stats"])
+                self._save_stats(con, stats)
             if progress_callback is not None:
                 progress_callback(100, self.lang.scan_progress["saved_media_rows"])
-        finally:
-            con.close()
+
+        self._run_in_transaction(_save)

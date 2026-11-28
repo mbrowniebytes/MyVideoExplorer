@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import Path
 
 
@@ -13,7 +15,7 @@ class FileUtilType:
         ext = Path(name).suffix.casefold()
         if ext in self.NFO_EXTS:
             return "nfo"
-        if name.casefold().endswith("poster"):
+        if self.is_poster_file(name):
             return "poster"
         if ext in self.VIDEO_EXTS:
             return "video"
@@ -26,6 +28,13 @@ class FileUtilType:
 
     def is_image_file(self, path: str) -> bool:
         return Path(path).suffix.casefold() in self.IMAGE_EXTS
+
+    def is_poster_file(self, path: str) -> bool:
+        candidate = Path(path)
+        return (
+            candidate.suffix.casefold() in self.IMAGE_EXTS
+            and candidate.stem.casefold().endswith("poster")
+        )
 
     def is_nfo_file(self, path: str) -> bool:
         return Path(path).suffix.casefold() in self.NFO_EXTS

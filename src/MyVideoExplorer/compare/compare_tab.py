@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import Slot
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.compare.compare_model import COMPARE_COLUMNS, CompareTableModel
+from MyVideoExplorer.compare.compare_service import CompareService
 from MyVideoExplorer.compare.compare_worker import CompareWorker
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
@@ -56,6 +58,7 @@ class CompareTab(SettingsBaseTab):
         self.lang = lang
         self._compare_dbs: dict[str, Path] = {}
         self._worker: CompareWorker | None = None
+        self._submitted_compare_db_path: Path | None = None
         self._model: CompareTableModel | None = None
 
         self._build_ui()
@@ -113,6 +116,11 @@ class CompareTab(SettingsBaseTab):
         self._progress_bar = QProgressBar()
         self._progress_bar.setVisible(False)
         layout.addWidget(self._progress_bar)
+
+        self._query_error_label = QLabel()
+        self._query_error_label.setWordWrap(True)
+        self._query_error_label.setVisible(False)
+        layout.addWidget(self._query_error_label)
 
         # Filter section
         filter_layout = QHBoxLayout()
@@ -248,7 +256,17 @@ class CompareTab(SettingsBaseTab):
         """Enable/disable the compare button based on selections."""
         local_ok = self._get_selected_local_db_path() is not None
         compare_ok = self._get_selected_compare_db_path() is not None
-        self._compare_btn.setEnabled(local_ok and compare_ok)
+        self._compare_btn.setEnabled(self._worker is None and local_ok and compare_ok)
+
+    def _set_worker_active(self, active: bool) -> None:
+        """Keep selections stable while a comparison is running."""
+        self._local_db_combo.setEnabled(not active)
+        self._compare_db_combo.setEnabled(not active and bool(self._compare_dbs))
+        self._import_btn.setEnabled(not active)
+        if active:
+            self._compare_btn.setEnabled(False)
+        else:
+            self._update_compare_button_state()
 
     def _on_import_db(self) -> None:
         """Handle import database button click."""
@@ -263,8 +281,6 @@ class CompareTab(SettingsBaseTab):
 
         try:
             media_name = Path(file_path).stem
-            from MyVideoExplorer.compare.compare_service import CompareService
-
             service = CompareService(Path())
             dest = service.import_compare_db(Path(file_path), media_name)
             self._compare_dbs[media_name] = dest
@@ -282,47 +298,82 @@ class CompareTab(SettingsBaseTab):
 
     def _on_compare(self) -> None:
         """Handle compare button click."""
+        if self._worker is not None:
+            return
+
         local_db = self._get_selected_local_db_path()
         compare_db = self._get_selected_compare_db_path()
         if local_db is None or compare_db is None:
             return
 
+        self._submitted_compare_db_path = compare_db
         self._progress_bar.setVisible(True)
         self._progress_bar.setRange(0, 0)
-        self._compare_btn.setEnabled(False)
+        self._set_worker_active(True)
 
-        self._worker = CompareWorker(
+        worker = CompareWorker(
             local_db,
             compare_db,
         )
-        self._worker.progress.connect(self._on_progress)
-        self._worker.finished.connect(self._on_finished)
-        self._worker.failed.connect(self._on_failed)
-        self._worker.start()
+        self._worker = worker
+        worker.progress.connect(self._on_progress)
+        worker.finished.connect(self._on_worker_finished)
+        worker.retain_until_finished()
+        try:
+            worker.start()
+        except RuntimeError as error:
+            worker._release_after_finish()
+            self._worker = None
+            self._submitted_compare_db_path = None
+            self._progress_bar.setVisible(False)
+            self._set_worker_active(False)
+            if self.log_util:
+                self.log_util.error(f"Failed to start comparison: {error}")
 
     def _on_progress(self, current: int, total: int, message: str) -> None:
         """Handle progress signal."""
         self._progress_bar.setFormat(message)
 
-    def _on_finished(self, count: int) -> None:
-        """Handle comparison finished signal."""
-        self._progress_bar.setVisible(False)
-        self._compare_btn.setEnabled(True)
+    @Slot()
+    def _on_worker_finished(self) -> None:
+        """Handle the completed thread and its submitted comparison result."""
+        worker = self.sender()
+        if not isinstance(worker, CompareWorker) or worker is not self._worker:
+            return
 
-        compare_db = self._get_selected_compare_db_path()
-        if compare_db:
+        compare_db = self._submitted_compare_db_path
+        result_count = worker.result_count
+        error = worker.error
+        self._worker = None
+        self._submitted_compare_db_path = None
+        self._progress_bar.setVisible(False)
+        self._set_worker_active(False)
+
+        if error is not None:
+            if self.log_util:
+                self.log_util.error(f"Comparison failed: {error}")
+            return
+
+        if compare_db is not None and result_count is not None:
             self._model = CompareTableModel(compare_db, self)
+            self._model.query_error_changed.connect(self._on_query_error_changed)
+            self._on_query_error_changed(self._model.query_error)
             self._table_view.setModel(self._model)
             self._update_pagination()
             if self.log_util:
-                self.log_util.info(f"Comparison complete: {count} results")
+                self.log_util.info(f"Comparison complete: {result_count} results")
 
-    def _on_failed(self, error: str) -> None:
-        """Handle comparison failed signal."""
-        self._progress_bar.setVisible(False)
-        self._compare_btn.setEnabled(True)
-        if self.log_util:
-            self.log_util.error(f"Comparison failed: {error}")
+    @Slot(str)
+    def _on_query_error_changed(self, error: str) -> None:
+        """Show model query failures distinctly from successful empty results."""
+        if error:
+            self._query_error_label.setText(
+                self.lang.ui.compare.query_error.format(error=error)
+            )
+            self._query_error_label.setVisible(True)
+        else:
+            self._query_error_label.clear()
+            self._query_error_label.setVisible(False)
 
     def _on_status_changed(self, selected: list[str]) -> None:
         """Handle status filter change (multi-select)."""

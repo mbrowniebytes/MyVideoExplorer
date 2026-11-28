@@ -1,10 +1,15 @@
-import threading
+from __future__ import annotations
+
+import copy
+import logging
 from math import floor
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
 from MyVideoExplorer.utils.file_util import FileUtil
+
+logger = logging.getLogger(__name__)
 
 
 class NfoParseUtil:
@@ -16,6 +21,9 @@ class NfoParseUtil:
         "plot": "",
         "outline": "",
         "mpaa": "",
+        "rated": "",
+        "score": "",
+        "director": "",
         "videos": [],
         "audios": [],
         "subtitles": [],
@@ -37,14 +45,23 @@ class NfoParseUtil:
         if self.log_util:
             self.log_util.debug(f"__init__ {self.__class__.__name__}")
         self._cached_folder_path: str | None = None
+        self._cached_nfo_path: str | None = None
+        self._cached_signature: tuple[int, int, int] | None = None
         self._cached_movie_info: dict[str, Any] | None = None
+
+    def _log(self, level: str, message: str) -> None:
+        log_method = getattr(self.log_util, level, None) if self.log_util else None
+        if log_method is not None:
+            log_method(message)
+        else:
+            getattr(logger, level)(message)
 
     def parse_nfo(
         self, folder_path: str | None = None, nfo_file: str | None = None
     ) -> dict[str, Any] | None:
         """Parse NFO file or folder for movie information."""
         if not any([nfo_file, folder_path]):
-            print("NfoUtil: No NFO file or folder path provided")
+            self._log("warning", "NfoUtil: No NFO file or folder path provided")
             return None
 
         # Prefer explicit nfo_file parameter
@@ -57,82 +74,67 @@ class NfoParseUtil:
         return None
 
     def parse_nfo_folder(self, folder_path: str) -> dict[str, Any] | None:
-        """Parse NFO file from a folder path using cached result when possible."""
+        """Parse current folder metadata, caching only an unchanged file snapshot."""
         if not folder_path:
-            print("NfoUtil: No NFO folder provided")
+            self._log("warning", "NfoUtil: No NFO folder provided")
             return None
-
-        # Use cache if available
-        if (
-            self._cached_folder_path == folder_path
-            and self._cached_movie_info is not None
-        ):
-            return self._cached_movie_info
 
         nfo_file = self.file_util.find_nfo_file(folder_path)
         if nfo_file is None:
-            # print("NfoUtil: No NFO file found")
-            # Cache the negative result
-            self._cached_folder_path = folder_path
+            self._cached_folder_path = None
+            self._cached_nfo_path = None
+            self._cached_signature = None
             self._cached_movie_info = None
             return None
 
+        try:
+            stat = Path(nfo_file).stat()
+        except OSError:
+            stat_signature = None
+        else:
+            stat_signature = (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
+
+        if (
+            self._cached_folder_path == folder_path
+            and self._cached_nfo_path == nfo_file
+            and self._cached_signature == stat_signature
+            and self._cached_movie_info is not None
+        ):
+            return copy.deepcopy(self._cached_movie_info)
+
         movie_info = self.parse_nfo_file(nfo_file)
-        # Update cache with successful parse result
-        self._cached_folder_path = folder_path
-        self._cached_movie_info = movie_info
-        return movie_info
+        self._cached_folder_path = folder_path if movie_info is not None else None
+        self._cached_nfo_path = nfo_file if movie_info is not None else None
+        self._cached_signature = stat_signature if movie_info is not None else None
+        self._cached_movie_info = copy.deepcopy(movie_info)
+        return copy.deepcopy(movie_info)
 
     def parse_nfo_file(self, nfo_file: str) -> dict[str, Any] | None:
         """Parse NFO file and extract movie information."""
         if not nfo_file:
             return None
 
-        if not Path(nfo_file).is_file():
-            print(f"NfoUtil: NFO file does not exist: {nfo_file}")
+        try:
+            if not Path(nfo_file).is_file():
+                self._log("warning", f"NfoUtil: NFO file does not exist: {nfo_file}")
+                return None
+            tree = ET.parse(nfo_file)
+            root = tree.getroot()
+            movie_info = self.create_empty_movie_info()
+            self.extract_media_metadata(root, movie_info)
+            return self.normalize_movie_info(movie_info)
+        except ET.ParseError as e:
+            self._log("error", f"Error parsing NFO file '{nfo_file}': {e}")
             return None
-
-        # We'll run the blocking code in a thread and return the result (synchronously)
-        result_container = []
-        result_container.append(None)
-
-        def thread_worker():
-            try:
-                tree = ET.parse(nfo_file)
-                root = tree.getroot()
-
-                movie_info = self.create_empty_movie_info()
-                self.extract_media_metadata(root, movie_info)
-                result_container[0] = self.normalize_movie_info(movie_info)
-            except ET.ParseError as e:
-                result_container[0] = None
-                err = f"Error parsing NFO file '{nfo_file}': {e}"
-                result_container.append(err)
-            except OSError as e:
-                result_container[0] = None
-                err = f"Error reading NFO file '{nfo_file}': {e}"
-                result_container.append(err)
-            except Exception as e:
-                # Store exception for detailed printing later
-                result_container[0] = None
-                err = f"Unexpected error parsing NFO file '{nfo_file}': {e}"
-                result_container.append(err)
-
-        thread = threading.Thread(target=thread_worker)
-        thread.start()
-        thread.join()  # Wait for the thread to finish
-
-        # Print error details if parsing failed
-        if len(result_container) > 1 and result_container[0] is None:
-            print(f"{result_container[1]}")
-
-        return result_container[0]
+        except OSError as e:
+            self._log("error", f"Error reading NFO file '{nfo_file}': {e}")
+            return None
+        except Exception as e:
+            self._log("error", f"Unexpected error parsing NFO file '{nfo_file}': {e}")
+            return None
 
     def create_empty_movie_info(self) -> dict[str, Any]:
         """Create an empty movie info dictionary following the schema."""
-        # Return a deep copy of the schema to avoid reference issues
-        import copy
-
         return copy.deepcopy(self.MOVIE_INFO_SCHEMA)
 
     def extract_media_metadata(
@@ -162,6 +164,9 @@ class NfoParseUtil:
     def normalize_movie_info(self, movie_info: dict[str, Any]) -> dict[str, Any]:
         """Normalize and deduplicate movie info."""
         self._dedupe_movie_info(movie_info)
+        movie_info["score"] = movie_info.get("rating", "")
+        movie_info["rated"] = movie_info.get("mpaa", "")
+        movie_info["director"] = ", ".join(movie_info.get("directors", []))
         return movie_info
 
     # --- Basic fields parsing ---

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from math import sqrt
-from typing import Protocol
+from typing import Any, Protocol
 
 from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtWidgets import (
@@ -27,6 +27,7 @@ from MyVideoExplorer.folder_list.media_nav_search import (
     DATE_OPERATORS,
     QTY_OPERATORS,
     MediaNavSearchCriteria,
+    media_nav_search_criteria_as_filters,
 )
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
@@ -110,7 +111,7 @@ class _ChipContainer(QWidget):
 class MediaNavSearchOptionsDialog(QDialog):
     criteria_changed = Signal()
     tag_remove_requested = Signal(str)
-    create_filter_requested = Signal(list)  # list of filter dicts
+    create_filter_requested = Signal()
 
     def __init__(
         self, parent: QWidget | None = None, lang: LangEn | None = None
@@ -442,87 +443,16 @@ class MediaNavSearchOptionsDialog(QDialog):
         self.date_checkbox.setChecked(False)
         self.criteria_changed.emit()
 
-    def collect_criteria_as_filters(self) -> list[dict[str, str]]:
-        """Collect the current search criteria as a list of filter dicts."""
-        filters: list[dict[str, str]] = []
-        fields = self.selected_fields()
-
-        # Map name field to filter type
-        name_field = self.selected_name_field()
-        name_field_map = {
-            "movie_name": "Title",
-            "folder_name": "Folder",
-            "file_name": "File",
-        }
-        filter_type = name_field_map.get(name_field, "Title")
-
-        # Check if there's a search query in the parent widget
-        parent_widget = self.parent()
-        if parent_widget is not None:
-            search_box = getattr(parent_widget, "media_nav_search_box", None)
-            if search_box is not None:
-                query = search_box.text().strip()
-                if query:
-                    filters.append({"filter": filter_type, "value": query})
-
-        # Person field (actor/director)
-        person_field = self.selected_person_field()
-        if person_field:
-            person_query = self.person_inputs[person_field].text().strip()
-            if person_query:
-                person_filter_map = {"actor": "Actor", "director": "Director"}
-                filters.append(
-                    {
-                        "filter": person_filter_map[person_field],
-                        "value": person_query,
-                    }
-                )
-
-        # Year
-        if "year" in fields:
-            year = self.year_combo.currentData()
-            if year is not None:
-                operator = self.year_operator.currentText()
-                filters.append(
-                    {
-                        "filter": "Year",
-                        "value": f"custom|{operator}|{year}",
-                    }
-                )
-
-        # Tags
-        if "tags" in fields:
-            for tag in self.selected_tags:
-                filters.append({"filter": "Tag", "value": tag})
-
-        # Qty Played
-        if "qty_played" in fields:
-            operator, value = self.qty_criteria()
-            if value is not None:
-                filters.append(
-                    {
-                        "filter": "Qty Played",
-                        "value": f"custom|{operator}|{value}",
-                    }
-                )
-
-        # Last Played
-        if "last_played" in fields:
-            operator, start = self.date_criteria()
-            if start is not None:
-                filters.append(
-                    {
-                        "filter": "Last Played",
-                        "value": f"custom|{operator}|{start}",
-                    }
-                )
-
-        return filters
+    @staticmethod
+    def collect_criteria_as_filters(
+        criteria: MediaNavSearchCriteria,
+    ) -> list[dict[str, Any]]:
+        """Convert the caller's explicit search snapshot to saved-filter criteria."""
+        return media_nav_search_criteria_as_filters(criteria)
 
     def _on_create_filter(self) -> None:
-        """Emit signal with collected search criteria as filters."""
-        filters = self.collect_criteria_as_filters()
-        self.create_filter_requested.emit(filters)
+        """Ask the owning search widget to create filters from its criteria."""
+        self.create_filter_requested.emit()
 
     QUICK_SEARCH_MIN_FONT_SIZE = 7
     QUICK_SEARCH_MAX_FONT_SIZE = 12
@@ -716,7 +646,7 @@ class MediaNavSearchWidget(QWidget):
         self._options_dialog.tag_remove_requested.connect(self.remove_selected_tag)
         self._options_dialog.criteria_changed.connect(self._on_criteria_changed)
         self._options_dialog.create_filter_requested.connect(
-            self.create_filter_requested
+            self._create_filter_from_search_criteria
         )
         self._options_dialog.set_tag_colors(self._tag_colors())
         self._options_dialog.set_tag_counts(self._tag_counts())
@@ -814,6 +744,23 @@ class MediaNavSearchWidget(QWidget):
             self.options_dialog.tags_checkbox.setChecked(True)
             self.options_dialog.set_selected_tags(self._selected_tags)
             self._refresh_criteria_summary()
+
+    def search_for_tag(
+        self,
+        tag: str,
+        *,
+        replace_selected_tags: bool = False,
+        clear_query: bool = False,
+    ) -> None:
+        """Start a tag search with explicit additive or replacement semantics."""
+        if clear_query:
+            self.media_nav_search_box.clear()
+        if replace_selected_tags:
+            self._selected_tags.clear()
+            self.options_dialog.set_selected_tags(self._selected_tags)
+            self._refresh_criteria_summary()
+        self.add_selected_tag(tag)
+        self.submit_search()
 
     def remove_selected_tag(self, tag: str) -> None:
         self._selected_tags = [
@@ -931,7 +878,7 @@ class MediaNavSearchWidget(QWidget):
         summary.setVisible(has_criteria)
         summary.refresh_height()
 
-    def submit_search(self) -> None:
+    def _collect_search_criteria(self) -> MediaNavSearchCriteria:
         options = self.options_dialog
         fields = options.selected_fields()
         qty_operator = qty_value = None
@@ -942,7 +889,7 @@ class MediaNavSearchWidget(QWidget):
             date_operator, date_start = options.date_criteria()
 
         selected_person_field = options.selected_person_field()
-        criteria = MediaNavSearchCriteria(
+        return MediaNavSearchCriteria(
             query=self.media_nav_search_box.text(),
             fields=fields,
             tags=tuple(options.selected_tags) if "tags" in fields else (),
@@ -960,6 +907,24 @@ class MediaNavSearchWidget(QWidget):
             date_operator=date_operator,
             date_start=date_start,
         )
+
+    def _create_filter_from_search_criteria(self) -> None:
+        try:
+            criteria = self._collect_search_criteria()
+        except ValueError as error:
+            self.show_error(str(error))
+            return
+        if criteria.has_criteria:
+            self.create_filter_requested.emit(
+                media_nav_search_criteria_as_filters(criteria)
+            )
+
+    def submit_search(self) -> None:
+        try:
+            criteria = self._collect_search_criteria()
+        except ValueError as error:
+            self.show_error(str(error))
+            return
         self.show_error("")
         if not criteria.has_criteria:
             self.clear_search_requested.emit()
@@ -977,3 +942,7 @@ class MediaNavSearchWidget(QWidget):
     def show_error(self, message: str) -> None:
         self.status_label.setText(message)
         self.status_label.setVisible(bool(message))
+
+    def show_searching(self) -> None:
+        self.status_label.setText(self.lang.ui.media_nav_search.searching)
+        self.status_label.setVisible(True)

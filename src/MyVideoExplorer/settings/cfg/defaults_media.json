@@ -1,4 +1,5 @@
 {
     "media_configs": [],
-    "db_enabled": false
+    "db_enabled": false,
+    "ffmpeg_path": ""
 }

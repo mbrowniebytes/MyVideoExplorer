@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -113,6 +115,7 @@ class SettingsAppTab(SettingsBaseTab):
         self.launch_app_size_combo.addItem(
             self.lang.ui.settings.app.maximized, "app_size_maximized"
         )
+        self.launch_app_size_combo.addItem("1200x800", "app_size_1200x800")
         self.launch_app_size_combo.addItem("2560x1440", "app_size_2560x1440")
         self.launch_app_size_combo.addItem("1920x1080", "app_size_1920x1080")
         self.launch_app_size_combo.addItem("1600x960", "app_size_1600x960")
@@ -122,7 +125,9 @@ class SettingsAppTab(SettingsBaseTab):
             self.lang.ui.settings.app.app_size_tooltip
         )
 
-        current_launch_size = getattr(self.state, "launch_app_size", "app_size_min")
+        current_launch_size = getattr(
+            self.state, "launch_app_size", "app_size_1200x800"
+        )
         if current_launch_size == "app_size_min":
             current_launch_size = "app_size_1200x800"
         index = self.launch_app_size_combo.findData(current_launch_size)
@@ -390,7 +395,10 @@ class SettingsAppTab(SettingsBaseTab):
         if not value:
             return
 
-        print(f"_on_launch_app_size_changed: index:{index} value:{value}")
+        if self.log_util is not None:
+            self.log_util.debug(
+                f"_on_launch_app_size_changed: index:{index} value:{value}"
+            )
         self.state.launch_app_size = value
 
         self.state.window_size_changed.emit(
@@ -409,7 +417,10 @@ class SettingsAppTab(SettingsBaseTab):
         if not value:
             return
 
-        print(f"_on_launch_app_pos_changed: index:{index} value:{value}")
+        if self.log_util is not None:
+            self.log_util.debug(
+                f"_on_launch_app_pos_changed: index:{index} value:{value}"
+            )
 
         self.state.window_pos_changed.emit(
             SignalPayload(
@@ -487,57 +498,34 @@ class SettingsAppTab(SettingsBaseTab):
     def reset_settings(self) -> None:
         """Reset settings for this tab."""
         self.state.load_app()
-        # Refresh combo box
-        current_level = self.state.log_level
-        index = self.logging_level_combo.findData(current_level)
-        if index >= 0:
-            self.logging_level_combo.setCurrentIndex(index)
-
-        # Refresh prior folder combo box
-        current_prior_select = getattr(
-            self.state, "auto_select_folder", "auto_select_prior_folder"
+        launch_size = getattr(self.state, "launch_app_size", "app_size_1200x800")
+        if launch_size == "app_size_min":
+            launch_size = "app_size_1200x800"
+        self._set_combo_data(self.logging_level_combo, self.state.log_level)
+        self._set_combo_data(
+            self.app_start_select_prior_combo,
+            getattr(self.state, "auto_select_folder", "auto_select_prior_folder"),
         )
-        index = self.app_start_select_prior_combo.findData(current_prior_select)
-        if index >= 0:
-            self.app_start_select_prior_combo.setCurrentIndex(index)
-
-        # Update launch app size combo
-        current_launch_size = getattr(self.state, "launch_app_size", "app_size_min")
-        if current_launch_size == "app_size_min":
-            current_launch_size = "app_size_1200x800"
-        index = self.launch_app_size_combo.findData(current_launch_size)
-        if index >= 0:
-            self.launch_app_size_combo.setCurrentIndex(index)
-
-        # Update launch app position combo
-        current_launch_pos = getattr(self.state, "launch_app_pos", "app_pos_last")
-        index = self.launch_app_pos_combo.findData(current_launch_pos)
-        if index >= 0:
-            self.launch_app_pos_combo.setCurrentIndex(index)
-
-        # Update show loading screen combo
-        current_show_loading = getattr(self.state, "show_loading_screen", True)
-        index = self.show_loading_screen_combo.findData(current_show_loading)
-        if index >= 0:
-            self.show_loading_screen_combo.setCurrentIndex(index)
-
-        index = self.scan_media_timeout_combo.findData(
-            self.state.scan_media_timeout_seconds
+        self._set_combo_data(self.launch_app_size_combo, launch_size)
+        self._set_combo_data(
+            self.launch_app_pos_combo,
+            getattr(self.state, "launch_app_pos", "app_pos_last"),
         )
-        if index >= 0:
-            self.scan_media_timeout_combo.setCurrentIndex(index)
-
-        # Update NFO collapsed default combo
-        nfo_collapsed = getattr(self.state, "nfo_collapsed_by_default", False)
-        index = self.nfo_collapsed_default_combo.findData(nfo_collapsed)
-        if index >= 0:
-            self.nfo_collapsed_default_combo.setCurrentIndex(index)
-
-        # Update Meta collapsed default combo
-        meta_collapsed = getattr(self.state, "meta_collapsed_by_default", False)
-        index = self.meta_collapsed_default_combo.findData(meta_collapsed)
-        if index >= 0:
-            self.meta_collapsed_default_combo.setCurrentIndex(index)
+        self._set_combo_data(
+            self.show_loading_screen_combo,
+            getattr(self.state, "show_loading_screen", True),
+        )
+        self._set_combo_data(
+            self.scan_media_timeout_combo, self.state.scan_media_timeout_seconds
+        )
+        self._set_combo_data(
+            self.nfo_collapsed_default_combo,
+            getattr(self.state, "nfo_collapsed_by_default", False),
+        )
+        self._set_combo_data(
+            self.meta_collapsed_default_combo,
+            getattr(self.state, "meta_collapsed_by_default", False),
+        )
 
         self.reset_save_button()
         self.saved.emit(
@@ -549,9 +537,21 @@ class SettingsAppTab(SettingsBaseTab):
                 flow=SignalFlow.USER_INPUT,
             )
         )
-        print("App Settings reset")
+        if self.log_util is not None:
+            self.log_util.info("App Settings reset")
 
-    def _save_app_settings(self) -> None:
+    @staticmethod
+    def _set_combo_data(combo: SelectComboBox, value: Any) -> None:
+        index = combo.findData(value)
+        if index < 0:
+            return
+        was_blocked = combo.blockSignals(True)
+        try:
+            combo.setCurrentIndex(index)
+        finally:
+            combo.blockSignals(was_blocked)
+
+    def _save_app_settings(self) -> bool:
         """Save only App tab settings."""
         # Save Show Loading Screen setting
         current_index = self.show_loading_screen_combo.currentIndex()
@@ -605,7 +605,8 @@ class SettingsAppTab(SettingsBaseTab):
                 self.meta_collapsed_default_combo.itemData(current_index)
             )
 
-        self.state.save_app()
+        if not self._save_with_feedback(self.state.save_app):
+            return False
         self.reset_save_button()
         self.saved.emit(
             SignalPayload(
@@ -617,3 +618,4 @@ class SettingsAppTab(SettingsBaseTab):
             )
         )
         # print("App Settings saved")
+        return True

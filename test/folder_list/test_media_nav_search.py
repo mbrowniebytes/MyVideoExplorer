@@ -10,11 +10,13 @@ from PySide6.QtCore import QDate, QPointF, Qt
 from PySide6.QtGui import QEnterEvent
 from PySide6.QtWidgets import QToolButton, QWidget
 
+from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.folder_list.media_nav_search import (
     MediaNavSearch,
     MediaNavSearchCriteria,
+    media_nav_search_criteria_as_filters,
 )
 from MyVideoExplorer.folder_list.media_nav_search_widget import (
     MediaNavSearchWidget,
@@ -128,6 +130,14 @@ def test_search_ands_all_enabled_text_fields(media_db):
         )
     )
     assert no_match == []
+
+
+def test_matching_file_paths_uses_the_same_criteria_as_folder_search(media_db):
+    criteria = MediaNavSearchCriteria(query="alpha", name_field="movie_name")
+
+    assert _search(media_db).matching_file_paths(criteria) == {
+        "C:/Movies/Alpha/Alpha Film.mkv"
+    }
 
 
 @pytest.mark.parametrize(
@@ -338,14 +348,11 @@ def test_search_spans_databases_and_deduplicates_folders_per_root(media_db, tmp_
     service = MediaNavSearch(
         _SearchSettings([str(media_db), str(duplicate_db), str(media_db)])
     )
+    criteria = MediaNavSearchCriteria(query="alpha", name_field="folder_name")
 
-    results = service.search(
-        MediaNavSearchCriteria(
-            query="alpha",
-            name_field="folder_name",
-        )
-    )
+    results = service.search(criteria)
     assert [item.full_path for item in results] == ["C:/Movies/Alpha"]
+    assert service.matching_file_paths(criteria) == {"C:/Movies/Alpha/Alpha Film.mkv"}
 
 
 def test_search_combines_results_from_multiple_media_roots(media_db, tmp_path):
@@ -362,14 +369,18 @@ def test_search_combines_results_from_multiple_media_roots(media_db, tmp_path):
 
     settings = _SearchSettings([str(media_db), str(second_db)])
     settings.media_configs[1]["path"] = "D:/Movies"
-    results = MediaNavSearch(settings).search(
-        MediaNavSearchCriteria(query="alpha", name_field="movie_name")
-    )
+    service = MediaNavSearch(settings)
+    criteria = MediaNavSearchCriteria(query="alpha", name_field="movie_name")
+    results = service.search(criteria)
 
     assert [item.full_path for item in results] == [
         "C:/Movies/Alpha",
         "D:/Movies/Alpha",
     ]
+    assert service.matching_file_paths(criteria) == {
+        "C:/Movies/Alpha/Alpha Film.mkv",
+        "D:/Movies/Alpha/Alpha Film.mkv",
+    }
 
 
 @pytest.mark.parametrize(
@@ -413,6 +424,165 @@ def test_search_rejects_missing_criteria_and_disabled_database():
     with pytest.raises(RuntimeError, match="enabled, configured"):
         MediaNavSearch(_SearchSettings([])).search(
             MediaNavSearchCriteria(query="something", name_field="movie_name")
+        )
+
+
+def test_search_criteria_normalizes_empty_tags_and_rejects_invalid_dates():
+    criteria = MediaNavSearchCriteria(
+        query="",
+        fields=frozenset({"tags"}),
+        tags=("  ", "Drama", "Drama"),
+    )
+
+    assert criteria.tags == ("Drama",)
+    assert criteria.has_criteria
+    assert not MediaNavSearchCriteria(
+        query="", fields=frozenset({"tags"}), tags=("  ",)
+    ).has_criteria
+    with pytest.raises(ValueError, match="valid Date Last Played"):
+        MediaNavSearchCriteria(
+            query="",
+            fields=frozenset({"last_played"}),
+            date_operator="=",
+            date_start="2024-02-31",
+        )
+
+
+def test_search_filter_conversion_preserves_search_query_and_exact_tag_semantics():
+    filters = media_nav_search_criteria_as_filters(
+        MediaNavSearchCriteria(
+            query="  alpha  ",
+            fields=frozenset({"tags"}),
+            tags=("Drama", "Rock, Paper"),
+            name_field="folder_name",
+        )
+    )
+
+    assert filters == [
+        {"filter": "Folder", "value": "alpha"},
+        {
+            "filter": "Tag",
+            "value": {
+                "version": 1,
+                "tags": ["Drama", "Rock, Paper"],
+                "match": "all_exact",
+            },
+        },
+    ]
+
+
+def test_db_filter_matches_every_exact_search_tag(media_db):
+    db_filter = DbFilter(_SearchSettings([str(media_db)]))
+    sql, parameters = db_filter.build_query(
+        [
+            {
+                "filter": "Tag",
+                "value": {
+                    "version": 1,
+                    "tags": ["Drama", "Favorite"],
+                    "match": "all_exact",
+                },
+            }
+        ]
+    )
+
+    with duckdb.connect(str(media_db), read_only=True) as connection:
+        results = connection.execute(sql, parameters).fetchall()
+
+    assert results == [("C:/Movies/Alpha/Alpha Film.mkv",)]
+
+
+def test_db_filter_should_keep_tag_rows_alternatives_across_match_modes(media_db):
+    db_filter = DbFilter(_SearchSettings([str(media_db)]))
+    sql, parameters = db_filter.build_query(
+        [
+            {
+                "filter": "Tag",
+                "value": {
+                    "version": 1,
+                    "tags": ["Drama", "Favorite"],
+                    "match": "all_exact",
+                },
+            },
+            {"filter": "Tag", "value": "Comedy"},
+        ]
+    )
+
+    with duckdb.connect(str(media_db), read_only=True) as connection:
+        results = connection.execute(sql, parameters).fetchall()
+
+    assert results == [
+        ("C:/Movies/Alpha/Alpha Film.mkv",),
+        ("C:/Movies/Beta/Beta Film.mkv",),
+    ]
+
+
+def test_search_and_saved_filter_should_return_same_exact_tag_folders(media_db):
+    settings = _SearchSettings([str(media_db)])
+
+    def search_paths_for(
+        criteria: MediaNavSearchCriteria,
+    ) -> tuple[list[str], list[str]]:
+        quick_search_paths = [
+            item.full_path for item in MediaNavSearch(settings).search(criteria)
+        ]
+        saved_filter_paths = [
+            item.full_path
+            for item in DbFilter(settings).filter(
+                media_nav_search_criteria_as_filters(criteria),
+                selected_folders=["C:/Movies"],
+            )
+        ]
+        return quick_search_paths, saved_filter_paths
+
+    exact_criteria = MediaNavSearchCriteria(
+        query="",
+        fields=frozenset({"tags"}),
+        tags=("Drama", "Favorite"),
+    )
+    assert search_paths_for(exact_criteria) == (
+        ["C:/Movies/Alpha"],
+        ["C:/Movies/Alpha"],
+    )
+
+    substring_collision_criteria = MediaNavSearchCriteria(
+        query="",
+        fields=frozenset({"tags"}),
+        tags=("Drama", "Favor"),
+    )
+    assert search_paths_for(substring_collision_criteria) == ([], [])
+
+
+def test_search_with_missing_configured_database_should_not_return_partial_results(
+    media_db,
+):
+    settings = _SearchSettings(
+        [str(media_db), str(media_db.with_name("missing.duckdb"))]
+    )
+
+    with pytest.raises(RuntimeError, match="missing.duckdb"):
+        MediaNavSearch(settings).search(
+            MediaNavSearchCriteria(query="alpha", name_field="movie_name")
+        )
+
+    missing_db = media_db.with_name("missing.duckdb")
+    copyfile(media_db, missing_db)
+    assert MediaNavSearch(settings).search(
+        MediaNavSearchCriteria(query="alpha", name_field="movie_name")
+    )
+
+
+def test_search_with_all_configured_databases_missing_should_report_unavailable_source(
+    tmp_path,
+):
+    missing_paths = [
+        str(tmp_path / "missing-one.duckdb"),
+        str(tmp_path / "missing-two.duckdb"),
+    ]
+
+    with pytest.raises(RuntimeError, match="missing-one.duckdb"):
+        MediaNavSearch(_SearchSettings(missing_paths)).search(
+            MediaNavSearchCriteria(query="alpha", name_field="movie_name")
         )
 
 
@@ -473,6 +643,28 @@ def test_search_widget_defaults_submit_and_clear(qtbot):
     assert widget.options_dialog.tags_checkbox.isChecked()
     assert widget.options_dialog.date_start.date() == QDate.currentDate()
     assert not widget.options_dialog.date_checkbox.isChecked()
+
+
+def test_create_filter_should_include_parent_query_and_exact_tags(qtbot):
+    widget = MediaNavSearchWidget(_WidgetSettings())
+    qtbot.addWidget(widget)
+    widget.media_nav_search_box.setText("Alpha")
+    widget.add_selected_tag("Drama")
+
+    with qtbot.waitSignal(widget.create_filter_requested) as blocker:
+        widget.options_dialog._on_create_filter()
+
+    assert blocker.args[0] == [
+        {"filter": "Title", "value": "Alpha"},
+        {
+            "filter": "Tag",
+            "value": {
+                "version": 1,
+                "tags": ["Drama"],
+                "match": "all_exact",
+            },
+        },
+    ]
 
 
 def test_options_radio_groups_year_options_and_placeholder(qtbot):
@@ -575,6 +767,38 @@ def test_tags_are_visible_in_dialog_and_summary_and_removable(qtbot):
     assert widget._selected_tags == []
     assert widget.options_dialog.selected_tags_container.flow_layout.count() == 0
     assert widget.criteria_summary.flow_layout.count() == 0
+
+
+@pytest.mark.parametrize(
+    ("replace_selected_tags", "clear_query", "expected_query", "expected_tags"),
+    [
+        (True, True, "", ("New",)),
+        (False, False, "Existing search", ("Existing", "New")),
+    ],
+)
+def test_search_for_tag_should_preserve_explicit_criteria_behavior(
+    qtbot, replace_selected_tags, clear_query, expected_query, expected_tags
+):
+    widget = MediaNavSearchWidget(_WidgetSettings())
+    qtbot.addWidget(widget)
+    widget.media_nav_search_box.setText("Existing search")
+    widget.options_dialog.person_inputs["director"].setText("A. Director")
+    widget.options_dialog.year_checkbox.setChecked(True)
+    widget.options_dialog.year_combo.setCurrentIndex(1)
+    widget.add_selected_tag("Existing")
+
+    with qtbot.waitSignal(widget.search_requested) as blocker:
+        widget.search_for_tag(
+            "New",
+            replace_selected_tags=replace_selected_tags,
+            clear_query=clear_query,
+        )
+
+    criteria = blocker.args[0]
+    assert criteria.query == expected_query
+    assert criteria.tags == expected_tags
+    assert criteria.secondary_query == "A. Director"
+    assert criteria.year == widget.options_dialog.year_combo.currentData()
 
 
 def test_tag_criteria_chip_uses_configured_tag_color(qtbot):

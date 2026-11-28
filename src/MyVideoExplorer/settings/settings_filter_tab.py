@@ -47,6 +47,9 @@ from MyVideoExplorer.settings.settings_filter_groups_dialog import (
 from MyVideoExplorer.settings.settings_filter_header import SettingsFilterHeader
 from MyVideoExplorer.settings.settings_import import SettingsImportWorker
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    retain_background_worker,
+)
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
@@ -123,6 +126,7 @@ class SettingsFilterTab(SettingsBaseTab):
         self._refresh_all_btn: QToolButton
         self._bulk_progress_bar: QProgressBar
         self._active_refresh_worker: FilterRefreshWorker | None = None
+        self._pending_refreshes: list[tuple[list[str], bool]] = []
         self._scan_workers: set[FilterScanWorker] = set()
         self._export_worker: SettingsExportWorker | None = None
         self._import_worker: SettingsImportWorker | None = None
@@ -132,6 +136,8 @@ class SettingsFilterTab(SettingsBaseTab):
         self._progress_index = 0
         self._busy_filter_name: str | None = None
         self._refresh_errors: list[str] = []
+        self._refresh_succeeded = False
+        self._import_result: tuple[int, list[str]] | None = None
         self._filtered_filters: list[dict[str, Any]] = []
         # Keeps the non-blocking dialog alive while it is open
         self._active_dialog: FilterCriteriaDialog | None = None
@@ -777,15 +783,16 @@ class SettingsFilterTab(SettingsBaseTab):
 
     def validate_manual_items_after_scan(self, media_config: dict[str, Any]) -> None:
         store = self._filter_store()
-        media_folder = str(media_config.get("path", "")).strip()
+        media_folder = str(media_config.get("path", ""))
         if store is None or not media_folder:
             return
         worker = FilterScanWorker(store, media_folder)
         worker.setParent(self)
+        retain_background_worker(worker)
         self._scan_workers.add(worker)
         worker.updated.connect(self._on_scan_filter_validation_updated)
         worker.failed.connect(self._on_scan_filter_validation_failed)
-        worker.finished.connect(lambda: self._finish_scan_worker(worker))
+        worker.finished.connect(self._on_scan_filter_worker_finished)
         worker.start()
 
     def _on_scan_filter_validation_updated(self, names: list[str]) -> None:
@@ -805,6 +812,11 @@ class SettingsFilterTab(SettingsBaseTab):
     def _finish_scan_worker(self, worker: FilterScanWorker) -> None:
         self._scan_workers.discard(worker)
         worker.deleteLater()
+
+    def _on_scan_filter_worker_finished(self) -> None:
+        worker = self.sender()
+        if isinstance(worker, FilterScanWorker):
+            self._finish_scan_worker(worker)
 
     def _make_row_button(self, icon_name: str, tooltip: str, slot: Any) -> QToolButton:
         if icon_name == "fa6s.trash-can":
@@ -877,14 +889,18 @@ class SettingsFilterTab(SettingsBaseTab):
 
     def _start_filter_refresh(self, names: list[str], is_bulk: bool) -> None:
         store = self._filter_store()
-        names = [name for name in names if name]
-        if store is None or not names or self._active_refresh_worker is not None:
+        names = list(dict.fromkeys(name for name in names if name))
+        if store is None or not names:
+            return
+        if self._active_refresh_worker is not None:
+            self._queue_filter_refresh(names, is_bulk)
             return
 
         self._worker_is_bulk = is_bulk
         self._progress_index = 0
         self._busy_filter_name = None
         self._refresh_errors = []
+        self._refresh_succeeded = False
         if self._refresh_all_btn is not None:
             self._refresh_all_btn.setEnabled(False)
             if is_bulk:
@@ -907,11 +923,37 @@ class SettingsFilterTab(SettingsBaseTab):
                 self._bulk_progress_bar.show()
         worker = FilterRefreshWorker(store, names)
         self._active_refresh_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_filter_refresh_progress)
         worker.updated.connect(self._on_filter_refreshed)
         worker.failed.connect(self._on_filter_refresh_failed)
         worker.finished.connect(self._on_filter_refresh_finished)
         worker.start()
+
+    def _queue_filter_refresh(self, names: list[str], is_bulk: bool) -> None:
+        if is_bulk:
+            queued_names = list(
+                dict.fromkeys(
+                    name
+                    for pending_names, _pending_bulk in self._pending_refreshes
+                    for name in pending_names
+                )
+            )
+            self._pending_refreshes.clear()
+            names = list(dict.fromkeys([*queued_names, *names]))
+            self._pending_refreshes.append((names, True))
+            return
+
+        for pending_names, _pending_bulk in self._pending_refreshes:
+            if all(name in pending_names for name in names):
+                return
+        for pending_names, pending_bulk in self._pending_refreshes:
+            if not pending_bulk:
+                pending_names.extend(
+                    name for name in names if name not in pending_names
+                )
+                return
+        self._pending_refreshes.append((names, False))
 
     def _on_filter_refresh_progress(self, index: int, total: int, name: str) -> None:
         if self._busy_filter_name:
@@ -934,6 +976,7 @@ class SettingsFilterTab(SettingsBaseTab):
         self._set_refresh_button_busy(name, True)
 
     def _on_filter_refreshed(self, name: str) -> None:
+        self._refresh_succeeded = True
         if self._worker_is_bulk:
             # Skip load_filters() during bulk refresh to avoid competing connections.
             # A single reload will happen in _on_filter_refresh_finished().
@@ -987,15 +1030,18 @@ class SettingsFilterTab(SettingsBaseTab):
     def _on_filter_refresh_finished(self) -> None:
         worker = self._active_refresh_worker
         self._active_refresh_worker = None
+        is_bulk = self._worker_is_bulk
         if worker is not None:
             worker.deleteLater()
 
-        if self._worker_is_bulk:
+        if is_bulk:
             self._bulk_progress_bar.setValue(self._bulk_progress_bar.maximum())
             self._bulk_progress_bar.hide()
             self._refresh_all_btn.setEnabled(True)
             # Reload all filters once after bulk refresh completes
-            self.state.load_filters()
+            if self._refresh_succeeded:
+                self.state.load_filters()
+                self.state.filter_counts_changed.emit()
         self._refresh_all_btn.setIcon(
             APP_THEME.icon("fa6s.arrows-rotate", color=APP_THEME.text_color)
         )
@@ -1019,6 +1065,14 @@ class SettingsFilterTab(SettingsBaseTab):
                 self.lang.ui.settings.filter.filter_refresh_failed_msg.format(
                     errors="\n".join(self._refresh_errors)
                 ),
+            )
+
+        self._worker_is_bulk = False
+        if self._pending_refreshes:
+            names, pending_is_bulk = self._pending_refreshes.pop(0)
+            QTimer.singleShot(
+                0,
+                partial(self._start_filter_refresh, names, pending_is_bulk),
             )
 
     def _show_placeholder(self, table: QTableWidget, text: str) -> None:
@@ -1058,6 +1112,7 @@ class SettingsFilterTab(SettingsBaseTab):
             is_visible=filter_cfg.get("is_visible", True),
         )
         dialog.saved.connect(partial(self._on_dialog_save, original_name))
+        dialog.copy_requested.connect(partial(self._on_dialog_save, ""))
         dialog.deleted.connect(self._on_dialog_delete)
         self._show_dialog(dialog)
 
@@ -1191,17 +1246,71 @@ class SettingsFilterTab(SettingsBaseTab):
         group_id: int | None = None,
         is_visible: bool = True,
     ) -> None:
-        self.state.save_filter(
-            name,
-            filters,
-            original_name=original_name or None,
-            sort_option=sort_option,
-            manual_items=manual_items if sort_option == "manual" else None,
-            group_id=group_id,
-            is_visible=is_visible,
-        )
+        try:
+            self.state.save_filter(
+                name,
+                filters,
+                original_name=original_name or None,
+                sort_option=sort_option,
+                manual_items=manual_items if sort_option == "manual" else None,
+                group_id=group_id,
+                is_visible=is_visible,
+            )
+        except Exception as error:
+            logger.exception("Unable to persist filter '%s'", name)
+            QMessageBox.warning(
+                self,
+                self.lang.ui.filter_criteria.save_failed_title,
+                self.lang.ui.filter_criteria.save_failed.format(error=error),
+            )
+            self._restore_failed_save_editor(
+                original_name,
+                name,
+                filters,
+                sort_option,
+                manual_items,
+                group_id,
+                is_visible,
+            )
+            return
         self._refresh_filter_list()
         self._refresh_one_filter(name)
+
+    def _restore_failed_save_editor(
+        self,
+        original_name: str,
+        name: str,
+        filters: list[dict[str, str]],
+        sort_option: str,
+        manual_items: list[dict[str, Any]],
+        group_id: int | None,
+        is_visible: bool,
+    ) -> None:
+        original_filter = next(
+            (
+                item
+                for item in self.state.saved_filters
+                if item.get("name") == original_name
+            ),
+            {},
+        )
+        dialog = self._make_dialog(
+            filter_name=original_name or name,
+            filters=filters,
+            sort_option=sort_option,
+            manual_items=manual_items,
+            edit_mode=bool(original_name),
+            group_id=group_id,
+            is_system=bool(original_filter.get("is_system", False)),
+            is_visible=is_visible,
+        )
+        if dialog._name_edit is not None:
+            dialog._name_edit.setText(name)
+        dialog.saved.connect(partial(self._on_dialog_save, original_name))
+        dialog.copy_requested.connect(partial(self._on_dialog_save, ""))
+        if original_name:
+            dialog.deleted.connect(self._on_dialog_delete)
+        self._show_dialog(dialog)
 
     def _on_dialog_delete(self, name: str) -> None:
         """Defer persistence until the dialog has fully closed."""
@@ -1245,10 +1354,12 @@ class SettingsFilterTab(SettingsBaseTab):
         if not file_path:
             return
         self._set_export_import_enabled(False)
-        worker = SettingsExportWorker(self._build_export_data, Path(file_path))
+        worker = SettingsExportWorker(self._build_export_data(), Path(file_path))
         self._export_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_export_progress)
-        worker.finished.connect(self._on_export_finished)
+        worker.completed.connect(self._on_export_finished)
+        worker.cancelled.connect(self._on_export_cancelled)
         worker.failed.connect(self._on_export_failed)
         worker.start()
 
@@ -1318,6 +1429,12 @@ class SettingsFilterTab(SettingsBaseTab):
             self, self.lang.ui.settings.filter.export_failed, error_msg
         )
 
+    def _on_export_cancelled(self) -> None:
+        if self._bulk_progress_bar is not None:
+            self._bulk_progress_bar.hide()
+        self._export_worker = None
+        self._set_export_import_enabled(True)
+
     def _on_import_clicked(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1327,13 +1444,16 @@ class SettingsFilterTab(SettingsBaseTab):
         )
         if not file_path:
             return
+        self._import_result = None
         self._set_export_import_enabled(False)
         worker = SettingsImportWorker(Path(file_path), FilterExportPayload)
         self._import_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_import_progress)
         worker.data_ready.connect(self._on_import_data_ready)
         worker.failed.connect(self._on_import_failed)
-        worker.finished.connect(self._on_import_finished)
+        worker.completed.connect(self._on_import_finished)
+        worker.cancelled.connect(self._on_import_cancelled)
         worker.start()
 
     def _on_import_progress(self, current: int, total: int, label: str) -> None:
@@ -1348,43 +1468,55 @@ class SettingsFilterTab(SettingsBaseTab):
         group_map: dict[str, int] = {
             g["name"].casefold(): g["group_id"] for g in existing_groups
         }
+        failures: list[str] = []
 
         # Create missing groups
         for g in data.groups:
-            gname = g.name
-            if gname and gname.casefold() not in group_map:
-                try:
-                    gid = self.state.filter_store.create_group(gname)
-                    group_map[gname.casefold()] = gid
-                except ValueError:
-                    pass
+            gname = g.name.strip()
+            if not gname or gname.casefold() in group_map:
+                continue
+            try:
+                gid = self.state.filter_store.create_group(gname)
+                group_map[gname.casefold()] = gid
+            except Exception as error:
+                logger.exception("Failed to import filter group '%s'", gname)
+                failures.append(f"Group '{gname}': {error}")
 
-        # Import each filter — defer signal emission until all filters are saved
+        imported = 0
         self.state._defer_filters_changed = True
         try:
             for f in data.filters:
                 name = f.name.strip()
                 if not name:
+                    failures.append("Unnamed filter: filter name is empty.")
                     continue
-                group_id = None
-                if f.group_name:
-                    group_id = group_map.get(f.group_name.casefold())
 
-                manual_items_dicts: list[dict[str, Any]] | None = None
-                if f.manual_items is not None:
-                    manual_items_dicts = [
-                        {
-                            "order_index": mi.order_index,
-                            "media_folder": mi.media_folder,
-                            "rel_path": mi.rel_path,
-                        }
-                        for mi in f.manual_items
-                    ]
-                    # Resolve media_id from media_folder and rel_path in the target database
-                    manual_items_dicts = self.state.filter_store.resolve_manual_items(
-                        manual_items_dicts
-                    )
                 try:
+                    group_id = None
+                    if f.group_name:
+                        group_id = group_map.get(f.group_name.casefold())
+                        if group_id is None:
+                            raise ValueError(
+                                f"Filter group '{f.group_name}' is unavailable"
+                            )
+
+                    manual_items_dicts: list[dict[str, Any]] | None = None
+                    if f.manual_items is not None:
+                        manual_items_dicts = [
+                            {
+                                "order_index": mi.order_index,
+                                "media_folder": mi.media_folder,
+                                "rel_path": mi.rel_path,
+                            }
+                            for mi in sorted(
+                                f.manual_items, key=lambda item: item.order_index
+                            )
+                        ]
+                        manual_items_dicts = (
+                            self.state.filter_store.resolve_manual_items(
+                                manual_items_dicts
+                            )
+                        )
                     self.state.save_filter(
                         name=name,
                         filter_cfg=f.filters,
@@ -1393,31 +1525,71 @@ class SettingsFilterTab(SettingsBaseTab):
                         group_id=group_id,
                         is_visible=f.is_visible,
                     )
-                except ValueError as exc:
-                    logger.warning("Failed to import filter '%s': %s", name, exc)
+                    imported += 1
+                except Exception as error:
+                    logger.exception("Failed to import filter '%s'", name)
+                    failures.append(f"{name}: {error}")
         finally:
             self.state._defer_filters_changed = False
             self.state._emit_filters_changed()
 
+        self._import_result = (imported, failures)
         self._refresh_filter_list()
 
     def _on_import_finished(self) -> None:
         self._bulk_progress_bar.hide()
         self._import_worker = None
         self._set_export_import_enabled(True)
+        result = self._import_result
+        self._import_result = None
+        if result is None:
+            QMessageBox.information(
+                self,
+                self.lang.ui.settings.filter.import_complete,
+                self.lang.ui.settings.filter.import_complete_msg,
+            )
+            return
+
+        imported, failures = result
+        filter_word = "filter" if imported == 1 else "filters"
+        if failures:
+            failure_word = "item" if len(failures) == 1 else "items"
+            QMessageBox.warning(
+                self,
+                self.lang.ui.settings.filter.import_partial_title,
+                self.lang.ui.settings.filter.import_partial_msg.format(
+                    imported=imported,
+                    filter_word=filter_word,
+                    failed=len(failures),
+                    failure_word=failure_word,
+                    errors="\n".join(failures),
+                ),
+            )
+            return
+
         QMessageBox.information(
             self,
             self.lang.ui.settings.filter.import_complete,
-            self.lang.ui.settings.filter.import_complete_msg,
+            self.lang.ui.settings.filter.import_summary_msg.format(
+                imported=imported, filter_word=filter_word
+            ),
         )
 
     def _on_import_failed(self, error_msg: str) -> None:
         self._bulk_progress_bar.hide()
         self._import_worker = None
+        self._import_result = None
         self._set_export_import_enabled(True)
         QMessageBox.critical(
             self, self.lang.ui.settings.filter.import_failed, error_msg
         )
+
+    def _on_import_cancelled(self) -> None:
+        if self._bulk_progress_bar is not None:
+            self._bulk_progress_bar.hide()
+        self._import_worker = None
+        self._import_result = None
+        self._set_export_import_enabled(True)
 
     def _set_export_import_enabled(self, enabled: bool) -> None:
         self._export_btn.setEnabled(enabled)
@@ -1428,3 +1600,21 @@ class SettingsFilterTab(SettingsBaseTab):
         font = QFont(APP_THEME.font_family, APP_THEME.font_size)
         self.setFont(font)
         self._refresh_filter_list()
+
+    def closeEvent(self, event) -> None:
+        self._pending_refreshes.clear()
+        workers = [
+            self._active_refresh_worker,
+            self._export_worker,
+            self._import_worker,
+            *self._scan_workers,
+        ]
+        for worker in workers:
+            if worker is None:
+                continue
+            try:
+                if worker.isRunning():
+                    worker.requestInterruption()
+            except RuntimeError:
+                continue
+        super().closeEvent(event)

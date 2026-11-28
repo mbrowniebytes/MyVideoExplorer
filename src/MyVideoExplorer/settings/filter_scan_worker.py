@@ -21,6 +21,9 @@ class FilterScanWorker(QThread):
         self.media_folder = media_folder
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            logger.info("Manual filter scan cancelled for %s", self.media_folder)
+            return
         try:
             names = self.filter_store.mark_manual_items_stale(self.media_folder)
         except Exception as error:
@@ -30,4 +33,7 @@ class FilterScanWorker(QThread):
             )
             self.failed.emit(str(error))
         else:
+            if self.isInterruptionRequested():
+                logger.info("Manual filter scan cancelled for %s", self.media_folder)
+                return
             self.updated.emit(names)

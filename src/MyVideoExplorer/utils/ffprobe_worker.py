@@ -26,6 +26,7 @@ class FfprobeWorker(QThread):
     progress_updated = Signal(int, str)  # current file index (1-based), file name
     progress_stage = Signal(str)  # stage label
     stats_updated = Signal(str, object)  # media config label, ffprobe stats
+    scan_summary = Signal(int, int, int)  # successful, skipped, failed files
 
     def __init__(
         self,
@@ -58,6 +59,9 @@ class FfprobeWorker(QThread):
             "FfprobeWorker started for media config: %s", self.media_config.get("label")
         )
         try:
+            if self.isInterruptionRequested():
+                self.progress_stage.emit("Scan cancelled")
+                return
             db_path = self._get_db_path()
             logger.info("Database path: %s", db_path)
 
@@ -129,6 +133,9 @@ class FfprobeWorker(QThread):
                 self.error.emit(f"Failed to initialize ffprobe: {exc}")
                 return
 
+            successful = 0
+            skipped = 0
+            failed = 0
             for i, (file_id, file_path) in enumerate(files_to_scan, start=1):
                 if self.isInterruptionRequested():
                     logger.info("ffprobe scan cancelled at file %d/%d", i, total)
@@ -141,29 +148,52 @@ class FfprobeWorker(QThread):
                 # Check file still exists
                 if not Path(file_path).is_file():
                     logger.warning("File not found, skipping: %s", file_path)
+                    skipped += 1
                     continue
 
                 try:
                     logger.info("Processing file %d/%d: %s", i, total, file_name)
-                    probe_data = ff_util.probe_file(file_path)
+                    probe_data = ff_util.probe_file(
+                        file_path, self.isInterruptionRequested
+                    )
+                    if self.isInterruptionRequested():
+                        self.progress_stage.emit("Scan cancelled")
+                        return
                     if probe_data is None:
-                        logger.warning("ffprobe returned no data for: %s", file_path)
+                        failed += 1
+                        self.error.emit(f"ffprobe failed for {file_name}")
                         continue
 
                     ff_util.save_probe_result(file_id, probe_data)
                     logger.info("Saved probe result for %s", file_name)
-                    self.stats_updated.emit(
-                        str(self.media_config.get("label", "")), ff_util.get_stats()
-                    )
+                    if self.isInterruptionRequested():
+                        self.progress_stage.emit("Scan cancelled")
+                        return
                 except Exception as exc:
+                    failed += 1
                     logger.exception(
                         "Failed to probe or save result for %s",
                         file_path,
                     )
                     self.error.emit(f"Failed to process {file_name}: {exc}")
+                    continue
+
+                successful += 1
+                try:
+                    stats = ff_util.get_stats()
+                except Exception as exc:
+                    logger.exception(
+                        "Failed to refresh ffprobe stats after %s", file_path
+                    )
+                    self.error.emit(f"Failed to refresh scan stats: {exc}")
+                else:
+                    self.stats_updated.emit(
+                        str(self.media_config.get("label", "")), stats
+                    )
 
             self.progress_stage.emit("Scan complete")
             self.progress_updated.emit(total, "Done")
+            self.scan_summary.emit(successful, skipped, failed)
             logger.info("FfprobeWorker completed successfully")
 
         except Exception as exc:

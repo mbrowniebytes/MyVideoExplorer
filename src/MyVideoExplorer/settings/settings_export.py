@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import msgspec
 from PySide6.QtCore import QThread, Signal
@@ -14,38 +14,52 @@ logger = logging.getLogger(__name__)
 class SettingsExportWorker(QThread):
     """Export settings data to a JSON file without blocking the GUI thread.
 
-    Accepts a callable that returns the data to export and writes it to the
-    specified file path using atomic writes.
+    Accepts an immutable caller-thread snapshot and writes it atomically.
     """
 
     progress = Signal(int, int, str)
-    finished = Signal()
     failed = Signal(str)
 
-    def __init__(self, get_data: Callable[[], dict[str, Any]], file_path: Path) -> None:
+    completed = Signal()
+    cancelled = Signal()
+
+    def __init__(self, data: dict[str, Any], file_path: Path) -> None:
         super().__init__()
-        self._get_data = get_data
+        self._data = data
         self._file_path = file_path
 
     def run(self) -> None:
+        temp_path: Path | None = None
+        completed = False
         try:
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.progress.emit(0, 2, "Collecting data...")
-            data = self._get_data()
+            raw = msgspec.json.encode(self._data)
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.progress.emit(1, 2, "Writing file...")
             self._file_path.parent.mkdir(parents=True, exist_ok=True)
-            temp_path = self._file_path.parent / f".{self._file_path.name}.tmp"
-            raw = msgspec.json.encode(data)
+            temp_path = self._file_path.parent / (
+                f".{self._file_path.name}.{uuid4().hex}.tmp"
+            )
             formatted = msgspec.json.format(raw, indent=4)
             temp_path.write_bytes(formatted)
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             temp_path.replace(self._file_path)
+            completed = True
             self.progress.emit(2, 2, "Export complete.")
-            self.finished.emit()
+            self.completed.emit()
         except Exception as exc:
             logger.exception("Export failed")
             self.failed.emit(str(exc))
-            temp_path = self._file_path.parent / f".{self._file_path.name}.tmp"
-            if temp_path.exists():
+        finally:
+            if not completed and temp_path is not None and temp_path.exists():
                 try:
                     temp_path.unlink()
                 except OSError:
-                    pass
+                    logger.warning("Unable to remove partial export %s", temp_path)

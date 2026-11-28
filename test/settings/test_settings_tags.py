@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QEnterEvent
 from PySide6.QtWidgets import QLineEdit, QToolButton
@@ -23,6 +24,7 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     for name in (
         "SETTINGS_STATE_FILE",
         "SETTINGS_APP_FILE",
+        "SETTINGS_PLAYER_FILE",
         "SETTINGS_UI_FILE",
         "SETTINGS_MEDIA_FILE",
         "SETTINGS_FILTER_FILE",
@@ -34,6 +36,7 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     for name in (
         "DEFAULTS_STATE_FILE",
         "DEFAULTS_APP_FILE",
+        "DEFAULTS_PLAYER_FILE",
         "DEFAULTS_UI_FILE",
         "DEFAULTS_MEDIA_FILE",
         "DEFAULTS_FILTER_FILE",
@@ -47,7 +50,7 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
         "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR",
         cfg_dir / "defaults",
     )
-    state = SettingsState(MagicMock())
+    state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
     store = DbTags(state, tmp_path / "tag_catalog.db")
     store.replace_catalog(
         [
@@ -174,6 +177,139 @@ def test_tag_cloud_filter_and_sort(qtbot):
     assert cloud.selected_tags == ["Drama"]
 
 
+@pytest.mark.parametrize("raises", [False, True])
+def test_rejected_catalog_edit_should_keep_input_and_allow_retry(qtbot, raises):
+    state = MagicMock()
+    state.tags = [{"tag": "Favorite", "color": "#ff0000"}]
+    state.tags_changed = MagicMock()
+    state.tag_counts_changed = MagicMock()
+    store = MagicMock()
+    renamed_tags = [{"tag": "Renamed", "color": "#ff0000"}]
+    store.list_tags.side_effect = [state.tags, renamed_tags]
+    store.get_tag_counts.return_value = {}
+    store.update_catalog_tag.side_effect = (
+        [RuntimeError("write failed"), True] if raises else [False, True]
+    )
+    widget = TagCloudSettings(state, store)
+    qtbot.addWidget(widget)
+
+    tag, chip = widget.cloud._tag_widgets[0]
+    widget.cloud._edit_chip(chip, tag)
+    name_edit = chip.findChild(QLineEdit, "edit_tag_name")
+    save_button = chip.findChild(QToolButton, "save_tag_edit")
+    assert name_edit is not None and save_button is not None
+    name_edit.setText("Renamed")
+    save_button.click()
+
+    retained_edit = next(
+        (
+            edit
+            for _tag, current_chip in widget.cloud._tag_widgets
+            if (edit := current_chip.findChild(QLineEdit, "edit_tag_name"))
+        ),
+        None,
+    )
+    assert retained_edit is not None and retained_edit.text() == "Renamed"
+    assert not widget.cloud.operation_status_label.isHidden()
+    assert widget.cloud._tags == [{"tag": "Favorite", "color": "#ff0000", "qty": 0}]
+
+    save_button.click()
+
+    assert [tag["tag"] for tag in widget.cloud.tags] == ["Renamed"]
+    assert widget.cloud.operation_status_label.isHidden()
+
+
+def test_rejected_catalog_delete_should_keep_tag_and_show_error(qtbot):
+    state = MagicMock()
+    state.tags = [{"tag": "Favorite", "color": "#ff0000"}]
+    state.tags_changed = MagicMock()
+    state.tag_counts_changed = MagicMock()
+    store = MagicMock()
+    store.list_tags.return_value = state.tags
+    store.get_tag_counts.return_value = {"favorite": 1}
+    store.delete_catalog_tag.return_value = False
+    widget = TagCloudSettings(state, store)
+    qtbot.addWidget(widget)
+
+    delete_button = widget.cloud._tag_widgets[0][1].findChild(DelayedDeleteButton)
+    assert delete_button is not None
+    widget.cloud._delete_tag("Favorite")
+
+    assert [tag["tag"] for tag in widget.cloud.tags] == ["Favorite"]
+    assert not widget.cloud.operation_status_label.isHidden()
+
+
+def test_count_refresh_should_reuse_catalog_snapshot(qtbot):
+    state = MagicMock()
+    state.tags = [{"tag": "Favorite", "color": "#ff0000"}]
+    state.tags_changed = MagicMock()
+    state.tag_counts_changed = MagicMock()
+    store = MagicMock()
+    store.list_tags.return_value = state.tags
+    store.get_tag_counts.return_value = {"favorite": 2}
+    widget = TagCloudSettings(state, store)
+    qtbot.addWidget(widget)
+    store.list_tags.reset_mock()
+    store.get_tag_counts.reset_mock()
+
+    widget._on_tag_counts_changed()
+
+    store.list_tags.assert_not_called()
+    store.get_tag_counts.assert_called_once_with()
+
+
+def test_rejected_catalog_add_should_keep_new_tag_input(qtbot):
+    state = MagicMock()
+    state.tags = []
+    state.tags_changed = MagicMock()
+    state.tag_counts_changed = MagicMock()
+    store = MagicMock()
+    store.list_tags.return_value = []
+    store.get_tag_counts.return_value = {}
+    store.add_catalog_tag.return_value = False
+    widget = TagCloudSettings(state, store)
+    qtbot.addWidget(widget)
+    widget.cloud._begin_add_tag()
+    chip = widget.cloud._tag_widgets[0][1]
+    name_edit = chip.findChild(QLineEdit, "edit_tag_name")
+    save_button = chip.findChild(QToolButton, "save_tag_edit")
+    assert name_edit is not None and save_button is not None
+    name_edit.setText("New tag")
+
+    save_button.click()
+
+    assert name_edit.text() == "New tag"
+    assert not widget.cloud.operation_status_label.isHidden()
+
+
+def test_rejected_catalog_color_change_should_keep_authoritative_color(
+    qtbot, monkeypatch
+):
+    state = MagicMock()
+    state.tags = [{"tag": "Favorite", "color": "#ff0000"}]
+    state.tags_changed = MagicMock()
+    state.tag_counts_changed = MagicMock()
+    store = MagicMock()
+    store.list_tags.return_value = state.tags
+    store.get_tag_counts.return_value = {}
+    store.set_tag_color.return_value = False
+    widget = TagCloudSettings(state, store)
+    qtbot.addWidget(widget)
+    monkeypatch.setattr(
+        "MyVideoExplorer.tag_cloud.tag_cloud_widget.QColorDialog.getColor",
+        lambda *_args: QColor("#112233"),
+    )
+    color_button = widget.cloud._tag_widgets[0][1].findChild(
+        QToolButton, "edit_tag_color"
+    )
+    assert color_button is not None
+
+    color_button.click()
+
+    assert widget.cloud._tags[0]["color"] == "#ff0000"
+    assert not widget.cloud.operation_status_label.isHidden()
+
+
 def test_tag_cloud_confirms_only_tags_with_counts_at_least_ten(qtbot):
     from MyVideoExplorer.tag_cloud.tag_cloud_widget import TagCloudWidget
 
@@ -205,6 +341,7 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
     for name in (
         "SETTINGS_STATE_FILE",
         "SETTINGS_APP_FILE",
+        "SETTINGS_PLAYER_FILE",
         "SETTINGS_UI_FILE",
         "SETTINGS_MEDIA_FILE",
         "SETTINGS_FILTER_FILE",
@@ -216,6 +353,7 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
     for name in (
         "DEFAULTS_STATE_FILE",
         "DEFAULTS_APP_FILE",
+        "DEFAULTS_PLAYER_FILE",
         "DEFAULTS_UI_FILE",
         "DEFAULTS_MEDIA_FILE",
         "DEFAULTS_FILTER_FILE",
@@ -229,7 +367,7 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
         "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR",
         cfg_dir / "defaults",
     )
-    state = SettingsState(MagicMock())
+    state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
     store = DbTags(state, tmp_path / "tag_catalog.db")
     settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(settings_tab)
@@ -274,6 +412,7 @@ def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
     for name in (
         "SETTINGS_STATE_FILE",
         "SETTINGS_APP_FILE",
+        "SETTINGS_PLAYER_FILE",
         "SETTINGS_UI_FILE",
         "SETTINGS_MEDIA_FILE",
         "SETTINGS_FILTER_FILE",
@@ -285,6 +424,7 @@ def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
     for name in (
         "DEFAULTS_STATE_FILE",
         "DEFAULTS_APP_FILE",
+        "DEFAULTS_PLAYER_FILE",
         "DEFAULTS_UI_FILE",
         "DEFAULTS_MEDIA_FILE",
         "DEFAULTS_FILTER_FILE",
@@ -298,7 +438,7 @@ def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
         "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR",
         cfg_dir / "defaults",
     )
-    state = SettingsState(MagicMock())
+    state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
     store = DbTags(state, tmp_path / "tag_catalog.db")
     settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(settings_tab)

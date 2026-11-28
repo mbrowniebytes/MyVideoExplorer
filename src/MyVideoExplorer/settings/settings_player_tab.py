@@ -129,8 +129,8 @@ class SettingsPlayerTab(SettingsBaseTab):
                 else self.lang.ui.settings.player.os_default_args_tooltip
             )
             arguments_edit.textChanged.connect(
-                lambda value, config=config: self._update_config(
-                    config, "arguments", value
+                lambda value, selected_id=player_id: self._update_config(
+                    selected_id, "arguments", value
                 )
             )
             path_layout.addWidget(arguments_edit)
@@ -162,8 +162,8 @@ class SettingsPlayerTab(SettingsBaseTab):
             )
             self._default_group.addButton(default_radio)
             default_radio.toggled.connect(
-                lambda checked, config=config: self._select_default_player(
-                    config, checked
+                lambda checked, selected_id=player_id: self._select_default_player(
+                    selected_id, checked
                 )
             )
             if player_id == "os_default":
@@ -184,13 +184,13 @@ class SettingsPlayerTab(SettingsBaseTab):
                 )
             else:
                 executable_edit.textChanged.connect(
-                    lambda value, config=config: self._update_config(
-                        config, "executable", value
+                    lambda value, selected_id=player_id: self._update_config(
+                        selected_id, "executable", value
                     )
                 )
                 show_icon.toggled.connect(
-                    lambda checked, config=config: self._update_config(
-                        config, "show_icon", checked
+                    lambda checked, selected_id=player_id: self._update_config(
+                        selected_id, "show_icon", checked
                     )
                 )
 
@@ -227,21 +227,29 @@ class SettingsPlayerTab(SettingsBaseTab):
         button_layout.addWidget(self.save_btn, 0, 2)
         self._layout.addWidget(buttons)
 
-    def _update_config(self, config: dict[str, Any], key: str, value: Any) -> None:
+    def _update_config(self, player_id: str, key: str, value: Any) -> None:
+        config = next(
+            (
+                item
+                for item in self.state.video_player_configs
+                if item.get("id") == player_id
+            ),
+            None,
+        )
+        if config is None:
+            return
         if config.get(key) == value:
             return
         config[key] = value
         self.player_configurations_changed.emit(self.state.video_player_configs)
         self._on_setting_changed()
 
-    def _select_default_player(
-        self, selected_config: dict[str, Any], checked: bool
-    ) -> None:
+    def _select_default_player(self, selected_player_id: str, checked: bool) -> None:
         if not checked:
             return
         changed = False
         for config in self.state.video_player_configs:
-            is_default = config is selected_config
+            is_default = config.get("id") == selected_player_id
             if config["is_default"] != is_default:
                 config["is_default"] = is_default
                 changed = True
@@ -279,10 +287,12 @@ class SettingsPlayerTab(SettingsBaseTab):
         self.player_configurations_changed.emit(self.state.video_player_configs)
         self.reset_save_button()
 
-    def _save_player_settings(self) -> None:
-        self.state.save_player()
+    def _save_player_settings(self) -> bool:
+        if not self._save_with_feedback(self.state.save_player):
+            return False
         self.reset_save_button()
         self.saved.emit(None)
+        return True
 
     @staticmethod
     def _icon_name(player_id: str) -> str:

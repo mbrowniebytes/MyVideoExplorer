@@ -3,6 +3,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
 from MyVideoExplorer.image_list.image_preview_widget import ImagePreviewWidget
@@ -37,3 +39,65 @@ class TestImagePreviewWidget:
         assert "Loading..." in widget.image_label.text()
         assert "Wait for it..." in widget.image_label.text()
         assert widget._pixmap is None
+
+    @pytest.mark.parametrize("state", ["loading", "empty", "reset"])
+    def test_preview_state_change_should_cancel_stale_resize(self, qtbot, state):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
+        widget._pixmap = QPixmap(2, 2)
+        widget.resize_pixmap()
+        assert widget.timer.isActive()
+
+        if state == "loading":
+            widget.show_loading_state("Still loading")
+            expected_text = "Still loading"
+        elif state == "empty":
+            widget.show_empty_state("Folder has no images")
+            expected_text = "Folder has no images"
+        else:
+            widget.load_pixmap(None)
+            expected_text = "No image found."
+
+        qtbot.wait(150)
+
+        assert not widget.timer.isActive()
+        assert expected_text in widget.image_label.text()
+
+    def test_resize_should_scale_a_valid_pixmap_after_the_delay(self, qtbot, tmp_path):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
+        widget.resize(100, 60)
+        widget.show()
+        qtbot.waitUntil(lambda: widget.image_label.width() > 0)
+        source = QPixmap(20, 10)
+        source.fill(Qt.GlobalColor.red)
+        image_path = tmp_path / "preview.png"
+        assert source.save(str(image_path))
+
+        widget.load_pixmap(str(image_path))
+        with qtbot.waitSignal(widget.timer.timeout, timeout=1000):
+            widget.resize_pixmap()
+
+        assert widget.image_label.pixmap() is not None
+        assert not widget.image_label.pixmap().isNull()
+        assert widget.timer.parent() is widget
+
+    def test_resize_without_image_should_leave_status_message_unchanged(self, qtbot):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
+        widget.show_empty_state("Folder is unavailable")
+
+        widget.resize_pixmap()
+        qtbot.wait(150)
+
+        assert widget.image_label.text() == "Folder is unavailable"
+
+    def test_widget_shutdown_should_destroy_its_active_resize_timer(self, qtbot):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
+        widget._pixmap = QPixmap(2, 2)
+        widget.resize_pixmap()
+        assert widget.timer.isActive()
+
+        with qtbot.waitSignal(widget.destroyed, timeout=1000):
+            widget.deleteLater()

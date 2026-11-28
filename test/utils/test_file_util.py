@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -46,7 +47,7 @@ class TestFileUtil:
         assert file_util.file_type.classify("test.mp4") == "video"
         assert file_util.file_type.classify("test.nfo") == "nfo"
         assert file_util.file_type.classify("test.jpg") == "image"
-        assert file_util.file_type.classify("poster.png") == "image"
+        assert file_util.file_type.classify("poster.png") == "poster"
         assert file_util.file_type.classify("test.txt") == "txt"
 
     def test_is_video_file(self, file_util):
@@ -62,6 +63,60 @@ class TestFileUtil:
         assert FileUtils.is_same_or_descendant("/media/films/movie.mkv", "/media")
         assert FileUtils.is_same_or_descendant("/media", "/media")
         assert not FileUtils.is_same_or_descendant("/media2/movie.mkv", "/media")
+
+    def test_path_identity_should_preserve_names_and_reject_traversal_roots(self):
+        assert FileUtils.normalize_path("/media/film ").endswith("/film ")
+        assert not FileUtils.is_same_or_descendant(
+            "/media/../private/movie.mkv", "/media"
+        )
+        assert not FileUtils.is_same_or_descendant("/media/movie.mkv", "")
+        assert FileUtils.path_identity("C:/Media") == FileUtils.path_identity(
+            "c:\\media\\"
+        )
+        assert FileUtils.is_same_or_descendant("C:/Media/movie.mkv", "C:/")
+        assert not FileUtils.is_same_or_descendant("C:/Media/movie.mkv", "C:")
+        assert FileUtils.is_same_or_descendant("C:Media/movie.mkv", "C:")
+        assert FileUtils.is_same_or_descendant(
+            "//server/share/films/movie.mkv", "\\\\SERVER\\share"
+        )
+
+    def test_trailing_space_path_should_keep_its_lexical_identity(self, tmp_path):
+        trailing_space = tmp_path / "film "
+
+        assert FileUtils.normalize_path(trailing_space).endswith("/film ")
+        assert FileUtils.path_identity(trailing_space).endswith("/film ")
+        assert FileUtils.is_same_or_descendant(trailing_space, tmp_path)
+
+    def test_path_containment_should_remain_lexical_for_link_paths(
+        self, monkeypatch, tmp_path
+    ):
+        def unexpected_resolve(*_args, **_kwargs):
+            raise AssertionError("path identity must remain lexical")
+
+        monkeypatch.setattr(Path, "resolve", unexpected_resolve)
+        root = tmp_path / "root"
+        linked_path = root / "linked" / "movie.mkv"
+
+        assert FileUtils.is_same_or_descendant(linked_path, root)
+        assert not FileUtils.is_same_or_descendant(tmp_path / "outside/movie.mkv", root)
+
+    def test_posix_path_identity_should_follow_host_case_rules(self):
+        identities_match = FileUtils.path_identity("/Media") == FileUtils.path_identity(
+            "/media"
+        )
+        assert identities_match is (os.name == "nt")
+
+    def test_case_distinct_directories_should_follow_host_filesystem_rules(
+        self, tmp_path
+    ):
+        upper = tmp_path / "Media"
+        upper.mkdir()
+        lower = upper.with_name("media")
+
+        assert upper.is_dir()
+        assert (FileUtils.path_identity(upper) == FileUtils.path_identity(lower)) is (
+            os.name == "nt"
+        )
 
     def test_build_file_item_normalizes_to_posix(self, file_util, tmp_path):
         target = tmp_path / "movie.mp4"
@@ -199,21 +254,41 @@ def test_validate_path_rejects_control_characters():
     is_valid, msg = validate_path("C:\\Media\nMovies")
     assert is_valid is False
 
+    is_valid, _ = validate_path("C:\\Media\n")
+    assert is_valid is False
+
 
 def test_validate_path_rejects_empty():
     is_valid, msg = validate_path("")
     assert is_valid is False
     assert "cannot be empty" in msg
 
-    is_valid, msg = validate_path("   ")
-    assert is_valid is False
-    assert "cannot be empty" in msg
+
+def test_validate_path_should_preserve_whitespace_only_relative_names():
+    assert validate_path(" ") == (True, "")
 
 
 def test_validate_path_allows_slashes_and_backslashes():
     # Unlike validate_name(), validate_path() allows slashes
     assert validate_path("path/to/folder") == (True, "")
     assert validate_path("path\\to\\folder") == (True, "")
+
+
+def test_find_nfo_in_list_should_choose_the_same_file_for_any_input_order(tmp_path):
+    file_util = FileUtil(MagicMock())
+    files = ["extra.nfo", "tvshow.nfo", "movie.nfo"]
+
+    selected = {
+        file_util.find_nfo_in_list(str(tmp_path), order)
+        for order in (files, list(reversed(files)), [files[1], files[0], files[2]])
+    }
+
+    assert selected == {(tmp_path / "movie.nfo").as_posix()}
+
+
+def test_extract_year_from_path_should_match_adjacent_delimited_years():
+    assert FileUtil.extract_year_from_path("Movie.2020.2021.mkv") == 2021
+    assert FileUtil.extract_year_from_path("Film [1999] (2001).mkv") == 2001
 
 
 def test_valid_path_pattern():

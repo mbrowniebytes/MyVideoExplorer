@@ -11,10 +11,14 @@ class SnowflakeIdGenerator:
         [1 sign bit][41 bits epoch_ms][10 bits worker_id][13 bits per-ms sequence]
 
     - Epoch: 2024-01-01T00:00:00Z (1704067200000 ms)
-    - Worker ID: fixed 0 (single-instance desktop app)
+    - Worker ID: fixed 0 (one writing process per DuckDB database)
     - Per-ms sequence: 13-bit counter (0–8191 per millisecond)
-    - Thread-safe via ``threading.Lock``
-    - Blocks until the next millisecond on sequence overflow.
+    - Lock and sequence are shared across generator instances in this process.
+    - A logical timestamp handles clock rollback and sequence overflow.
+
+    Cross-process writers are unsupported; the worker ID and generator state are
+    process-local. Across restarts, uniqueness assumes the system clock does not
+    move backward to a millisecond that already produced IDs.
     """
 
     EPOCH_MS: int = 1704067200000  # 2024-01-01T00:00:00Z
@@ -26,40 +30,33 @@ class SnowflakeIdGenerator:
 
     _SEQUENCE_MASK: int = (1 << _SEQUENCE_BITS) - 1  # 8191
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._last_timestamp = 0
-        self._sequence = 0
+    _state_lock = threading.Lock()
+    _last_timestamp = -1
+    _sequence = 0
 
     def generate(self) -> int:
         """Generate a new unique snowflake ID."""
-        with self._lock:
+        generator = SnowflakeIdGenerator
+        with generator._state_lock:
             now_ms = self._now_ms()
-            timestamp = now_ms - self.EPOCH_MS
+            timestamp = max(0, now_ms - generator.EPOCH_MS, generator._last_timestamp)
 
-            if timestamp == self._last_timestamp:
-                self._sequence = (self._sequence + 1) & self._SEQUENCE_MASK
-                if self._sequence == 0:
-                    # Sequence overflow — wait for the next millisecond
-                    now_ms = self._wait_for_next_ms(now_ms)
-                    timestamp = now_ms - self.EPOCH_MS
+            if timestamp == generator._last_timestamp:
+                if generator._sequence == generator._SEQUENCE_MASK:
+                    timestamp += 1
+                    generator._sequence = 0
+                else:
+                    generator._sequence += 1
             else:
-                self._sequence = 0
+                generator._sequence = 0
 
-            self._last_timestamp = timestamp
+            generator._last_timestamp = timestamp
             return (
-                (timestamp << (self._SEQUENCE_BITS + self._WORKER_BITS))
-                | (self.WORKER_ID << self._SEQUENCE_BITS)
-                | self._sequence
+                (timestamp << (generator._SEQUENCE_BITS + generator._WORKER_BITS))
+                | (generator.WORKER_ID << generator._SEQUENCE_BITS)
+                | generator._sequence
             )
 
     @staticmethod
     def _now_ms() -> int:
         return int(time.time() * 1000)
-
-    @staticmethod
-    def _wait_for_next_ms(last_ms: int) -> int:
-        while True:
-            now_ms = int(time.time() * 1000)
-            if now_ms > last_ms:
-                return now_ms

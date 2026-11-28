@@ -1,17 +1,26 @@
 import random
 
+from MyVideoExplorer.utils.file_util import FileUtils
+
 
 class FolderNavigationController:
     HISTORY_FOLDER_LENGTH = 100
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._folder_history: list[str] = []
         self._current_history_index = -1
 
-    def add_to_history(self, folder_path: str):
+    def add_to_history(self, folder_path: str) -> None:
+        if not folder_path:
+            return
+
         if (
             self._folder_history
-            and self._folder_history[self._current_history_index] == folder_path
+            and 0 <= self._current_history_index < len(self._folder_history)
+            and FileUtils.path_identity(
+                self._folder_history[self._current_history_index]
+            )
+            == FileUtils.path_identity(folder_path)
         ):
             return
 

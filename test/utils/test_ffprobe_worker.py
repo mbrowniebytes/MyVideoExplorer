@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import logging
 import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock
 
+import duckdb
+import pytest
 from PySide6.QtCore import Qt
 
+from MyVideoExplorer.db.ffprobe_util import FfprobeUtil as DbFfprobeUtil
+from MyVideoExplorer.db.ffprobe_worker import FfprobeWorker as DbFfprobeWorker
 from MyVideoExplorer.utils.ffprobe_util import FfprobeUtil
 from MyVideoExplorer.utils.ffprobe_worker import FfprobeWorker
 
@@ -46,16 +51,308 @@ def test_worker_finished_signal_fires_after_run_returns(qtbot, tmp_path):
     assert not worker.isRunning()
 
 
+def test_worker_cancellation_should_finish_once_without_probe_summary(qtbot, tmp_path):
+    db_path = tmp_path / "media.db"
+    file_path = tmp_path / "movie.mkv"
+    file_path.touch()
+    FfprobeUtil(str(tmp_path), str(db_path))
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "INSERT INTO media_file (id, file_path) VALUES (1, ?)",
+            (file_path.as_posix(),),
+        )
+
+    class _CancellingWorker(_TrackingFfprobeWorker):
+        def isInterruptionRequested(self) -> bool:
+            return True
+
+    worker = _CancellingWorker(
+        ffmpeg_folder=str(tmp_path),
+        media_config={"label": "Movies"},
+        scan_new_only=False,
+        file_util=MagicMock(),
+    )
+    worker.db_path = str(db_path)
+    worker.run_returned = False
+    completion_state = []
+    stages = []
+    summaries = []
+    worker.finished.connect(
+        lambda: completion_state.append(worker.run_returned),
+        Qt.ConnectionType.DirectConnection,
+    )
+    worker.progress_stage.connect(stages.append)
+    worker.scan_summary.connect(lambda *summary: summaries.append(summary))
+
+    with qtbot.waitSignal(worker.finished, timeout=5000):
+        worker.start()
+
+    worker.wait()
+
+    assert completion_state == [True]
+    assert "Scan cancelled" in stages
+    assert summaries == []
+
+
+def test_worker_interruption_during_probe_should_not_report_file_failure(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "media.db"
+    file_path = tmp_path / "movie.mkv"
+    file_path.touch()
+    FfprobeUtil(str(tmp_path), str(db_path))
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "INSERT INTO media_file (id, file_path) VALUES (1, ?)",
+            (file_path.as_posix(),),
+        )
+
+    class _CancellableWorker(FfprobeWorker):
+        cancellation_requested = False
+
+        def isInterruptionRequested(self) -> bool:
+            return self.cancellation_requested
+
+    worker = _CancellableWorker(
+        ffmpeg_folder=str(tmp_path),
+        media_config={"label": "Movies"},
+        scan_new_only=False,
+        file_util=MagicMock(),
+    )
+    worker._get_db_path = lambda: str(db_path)
+    summaries = []
+    errors = []
+    stages = []
+
+    class _InterruptingProbeUtil:
+        def __init__(self, _ffmpeg_folder, _db_path):
+            self.ffprobe_path = "mock-ffprobe"
+
+        def probe_file(self, _file_path, should_cancel=None):
+            worker.cancellation_requested = True
+            assert should_cancel is not None and should_cancel()
+
+    monkeypatch.setattr(
+        "MyVideoExplorer.utils.ffprobe_worker.FfprobeUtil", _InterruptingProbeUtil
+    )
+    worker.scan_summary.connect(lambda *summary: summaries.append(summary))
+    worker.error.connect(errors.append)
+    worker.progress_stage.connect(stages.append)
+
+    worker.run()
+
+    assert summaries == []
+    assert errors == []
+    assert "Scan cancelled" in stages
+
+
 def test_probe_file_logs_ffprobe_error_details(tmp_path, monkeypatch, caplog):
     util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
-    completed = subprocess.CompletedProcess(
-        args=[str(util.ffprobe_path)], returncode=1, stdout="", stderr="invalid input"
+    process = MagicMock()
+    process.returncode = 1
+    process.communicate.return_value = ("", "invalid input")
+    monkeypatch.setattr(
+        "MyVideoExplorer.utils.ffprobe_util.subprocess.Popen",
+        MagicMock(return_value=process),
     )
-    mock_run = MagicMock(return_value=completed)
-    monkeypatch.setattr("MyVideoExplorer.utils.ffprobe_util.subprocess.run", mock_run)
 
     with caplog.at_level(logging.WARNING):
         assert util.probe_file("broken.mkv") is None
 
     assert "invalid input" in caplog.text
-    assert mock_run.call_args.args[0][1:3] == ["-v", "error"]
+    assert process.communicate.call_args.kwargs == {"timeout": 0.1}
+
+
+def test_probe_file_should_report_a_missing_ffprobe_binary(
+    tmp_path, monkeypatch, caplog
+):
+    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
+    monkeypatch.setattr(
+        "MyVideoExplorer.utils.ffprobe_util.subprocess.Popen",
+        MagicMock(side_effect=FileNotFoundError("ffprobe missing")),
+    )
+
+    with caplog.at_level(logging.ERROR):
+        assert util.probe_file("movie.mkv") is None
+
+    assert "ffprobe binary not found" in caplog.text
+
+
+def test_probe_file_should_terminate_process_when_cancelled(tmp_path, monkeypatch):
+    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
+    process = MagicMock()
+    process.poll.return_value = None
+    process.communicate.side_effect = [
+        subprocess.TimeoutExpired("ffprobe", 0.1),
+        ("", ""),
+    ]
+    monkeypatch.setattr(
+        "MyVideoExplorer.utils.ffprobe_util.subprocess.Popen",
+        MagicMock(return_value=process),
+    )
+    cancellation_checks = iter((False, True))
+
+    result = util.probe_file(
+        "slow.mkv", should_cancel=lambda: next(cancellation_checks)
+    )
+
+    assert result is None
+    process.terminate.assert_called_once_with()
+    process.kill.assert_not_called()
+    assert process.communicate.call_count == 2
+
+
+def test_save_probe_result_should_validate_before_replacing_existing_streams(tmp_path):
+    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
+    util.save_probe_result(1, {"streams": [{"codec_type": "video", "index": 0}]})
+
+    with pytest.raises(TypeError, match="streams"):
+        util.save_probe_result(1, {})
+
+    with duckdb.connect(util.db_path) as con:
+        assert con.execute(
+            "SELECT COUNT(*) FROM media_file_video WHERE media_file_id = 1"
+        ).fetchone() == (1,)
+
+    util.save_probe_result(1, {"streams": []})
+    with duckdb.connect(util.db_path) as con:
+        assert con.execute(
+            "SELECT COUNT(*) FROM media_file_video WHERE media_file_id = 1"
+        ).fetchone() == (0,)
+
+
+def test_save_probe_result_should_reject_malformed_stream_entries(tmp_path):
+    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
+
+    with pytest.raises(ValueError, match="codec_type"):
+        util.save_probe_result(1, {"streams": [{}]})
+
+
+def test_save_probe_result_should_rollback_when_stream_persistence_fails(
+    tmp_path, monkeypatch
+):
+    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
+    util.save_probe_result(
+        1, {"streams": [{"codec_type": "video", "index": 0, "codec_name": "h264"}]}
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.utils.ffprobe_util.db_query.DbQuery.FfprobeVideo.UPSERT",
+        "INVALID SQL",
+    )
+
+    with pytest.raises(duckdb.ParserException):
+        util.save_probe_result(
+            1,
+            {"streams": [{"codec_type": "video", "index": 0, "codec_name": "hevc"}]},
+        )
+
+    with duckdb.connect(util.db_path) as con:
+        rows = con.execute(
+            "SELECT codec_name FROM media_file_video WHERE media_file_id = 1"
+        ).fetchall()
+    assert rows == [("h264",)]
+
+
+def test_save_probe_result_should_keep_missing_stream_bitrates_unknown(tmp_path):
+    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
+    util.save_probe_result(
+        1,
+        {
+            "streams": [
+                {"codec_type": "video", "index": 0},
+                {"codec_type": "audio", "index": 1},
+            ],
+            "format": {"bit_rate": "100000"},
+        },
+    )
+
+    with duckdb.connect(util.db_path) as con:
+        video_row = con.execute(
+            "SELECT bitrate FROM media_file_video WHERE media_file_id = 1"
+        ).fetchone()
+        audio_row = con.execute(
+            "SELECT bitrate FROM media_file_audio WHERE media_file_id = 1"
+        ).fetchone()
+
+    assert video_row == (None,)
+    assert audio_row == (None,)
+
+
+def test_db_ffprobe_paths_should_use_authoritative_utils_implementation():
+    assert DbFfprobeUtil is FfprobeUtil
+    assert DbFfprobeWorker is FfprobeWorker
+
+
+@pytest.mark.parametrize(
+    ("probe_results", "missing_files", "expected_summary", "expected_errors"),
+    [
+        (
+            {"failed-one.mkv": None, "failed-two.mkv": None},
+            set(),
+            (0, 0, 2),
+            2,
+        ),
+        (
+            {"successful.mkv": {"streams": []}, "failed.mkv": None},
+            {"missing.mkv"},
+            (1, 1, 1),
+            1,
+        ),
+    ],
+)
+def test_worker_reports_probe_failures_and_missing_files_separately(
+    tmp_path,
+    monkeypatch,
+    probe_results,
+    missing_files,
+    expected_summary,
+    expected_errors,
+):
+    db_path = tmp_path / "media.db"
+    file_paths = {name: tmp_path / name for name in [*probe_results, *missing_files]}
+    for name, file_path in file_paths.items():
+        if name not in missing_files:
+            file_path.touch()
+
+    FfprobeUtil(str(tmp_path), str(db_path))
+    with duckdb.connect(str(db_path)) as con:
+        for file_id, file_path in enumerate(file_paths.values(), start=1):
+            con.execute(
+                "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
+                (file_id, file_path.as_posix()),
+            )
+
+    saved_file_ids = []
+
+    class _ProbeUtil:
+        def __init__(self, _ffmpeg_folder, _db_path):
+            self.ffprobe_path = "mock-ffprobe"
+
+        def probe_file(self, file_path, should_cancel=None):
+            assert callable(should_cancel)
+            return probe_results[Path(file_path).name]
+
+        def save_probe_result(self, file_id, _probe_data):
+            saved_file_ids.append(file_id)
+
+        def get_stats(self):
+            return object()
+
+    monkeypatch.setattr("MyVideoExplorer.utils.ffprobe_worker.FfprobeUtil", _ProbeUtil)
+    worker = FfprobeWorker(
+        ffmpeg_folder=str(tmp_path),
+        media_config={"label": "Movies"},
+        scan_new_only=False,
+        file_util=MagicMock(),
+    )
+    worker._get_db_path = lambda: str(db_path)
+    summaries = []
+    errors = []
+    worker.scan_summary.connect(lambda *summary: summaries.append(summary))
+    worker.error.connect(errors.append)
+
+    worker.run()
+
+    assert summaries == [expected_summary]
+    assert len(errors) == expected_errors
+    assert len(saved_file_ids) == expected_summary[0]

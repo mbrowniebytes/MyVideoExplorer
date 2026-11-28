@@ -1,3 +1,5 @@
+from pathlib import PurePosixPath
+
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
 
@@ -9,7 +11,7 @@ def merge_folder_rows(
 ) -> None:
     """Deduplicate folders within one media root and prefer media-folder icons."""
     for folder in folders:
-        normalized_path = _normalize_path(folder.full_path).casefold()
+        normalized_path = FileUtils.path_identity(folder.full_path)
         existing = folders_by_path.get(normalized_path)
         if existing is None:
             folders_by_path[normalized_path] = folder
@@ -27,18 +29,20 @@ def build_folder_rows(file_path: str, media_root: str) -> list[FileUtilModel]:
 
     if not FileUtils.is_same_or_descendant(normalized_file_path, normalized_root):
         return []
-    if normalized_file_path.casefold() == normalized_root.casefold():
+    file_identity_parts = FileUtils.path_parts(normalized_file_path)
+    root_identity_parts = FileUtils.path_parts(normalized_root)
+    if file_identity_parts == root_identity_parts:
         return []
 
-    relative_parts = [
-        part for part in normalized_file_path[len(normalized_root) :].split("/") if part
-    ]
+    file_parts = PurePosixPath(normalized_file_path).parts
+    root_parts = PurePosixPath(normalized_root).parts
+    relative_parts = file_parts[len(root_parts) :]
     directory_parts = relative_parts[:-1]
     return [
         FileUtilModel(
             type="dir",
             name=part,
-            full_path=FileUtils.join(normalized_root, *directory_parts[:index]),
+            full_path=PurePosixPath(*file_parts[: len(root_parts) + index]).as_posix(),
             depth=index - 1,
             icon_name="fa6s.folder-open" if index < len(directory_parts) else None,
         )

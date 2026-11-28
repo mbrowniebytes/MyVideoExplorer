@@ -30,6 +30,9 @@ class FilterRefreshWorker(QThread):
     def run(self) -> None:
         total = len(self.names)
         for index, name in enumerate(self.names, start=1):
+            if self.isInterruptionRequested():
+                logger.info("Filter refresh cancelled before '%s'", name)
+                return
             self.progress.emit(index, total, name)
             try:
                 self.filter_store.refresh_filter(name)
@@ -39,5 +42,5 @@ class FilterRefreshWorker(QThread):
             else:
                 self.updated.emit(name)
             # Small delay to ensure DuckDB connection is fully released before next refresh
-            if index < total:
+            if index < total and not self.isInterruptionRequested():
                 time.sleep(0.05)

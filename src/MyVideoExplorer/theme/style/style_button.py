@@ -77,7 +77,7 @@ class StyleButton:
                 color: {c.color_text_primary};
                 background: transparent;
                 padding: 0 4px;
-                font-size: 12px;
+                font-size: {max(1, c.font_size_base - 6)}px;
                 font-weight: normal;
             }}
             QToolButton#{widget_name}:hover {{
@@ -88,7 +88,7 @@ class StyleButton:
                 color: {c.color_text_primary};
                 background: transparent;
                 padding: 0 4px;
-                font-size: 12px;
+                font-size: {max(1, c.font_size_base - 6)}px;
                 border: none;
             }}
             QToolButton#{widget_name}:checked:hover {{

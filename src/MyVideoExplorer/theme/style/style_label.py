@@ -11,9 +11,7 @@ class StyleLabel:
         extra_label = ""
         extra_qss = ""
 
-        # Only set font-size in QSS if it's a specific variant that deviates from base.
-        # Otherwise, let setFont() on the widget handle it to avoid conflicts.
-        font_size_qss = f"font-size: {c.font_size_base}px;"
+        font_size_qss = ""
 
         if variant == "small":
             font_size_qss = f"font-size: {c.font_size_base - 3}px;"
@@ -38,7 +36,6 @@ class StyleLabel:
             font_size_qss = f"font-size: {c.font_size_base + 10}px;"
             weight = "700"
         elif variant == "group_row":
-            font_size_qss = f"font-size: {c.font_size_base}px;"
             weight = "100"
         elif variant == "nested":
             font_size_qss = f"font-size: {c.font_size_base - 1}px;"
@@ -58,14 +55,12 @@ class StyleLabel:
             font_size_qss = f"font-size: {c.font_size_base - 4}px;"
             color = c.color_text_secondary
         font_qss = f"""
-            font-family: {c.font_family_default};
             {font_size_qss}
         """
 
         return f"""
              QLabel {{
                  color: {color};
-                 {font_size_qss}
                  font-weight: {weight};
                  padding: {padding};
                  margin: {margin};

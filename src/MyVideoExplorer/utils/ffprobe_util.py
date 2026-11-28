@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import subprocess
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +66,11 @@ class FfprobeUtil:
     # Public API
     # ------------------------------------------------------------------ #
 
-    def probe_file(self, file_path: str) -> dict[str, Any] | None:
+    def probe_file(
+        self,
+        file_path: str,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> dict[str, Any] | None:
         """Run ffprobe on *file_path* and return the parsed JSON output.
 
         Returns `None` when ffprobe fails or produces no output.
@@ -73,48 +79,64 @@ class FfprobeUtil:
             logger.info("Running ffprobe on: %s", file_path)
             logger.info("Using ffprobe at: %s", self.ffprobe_path)
 
-            result = subprocess.run(
-                [
-                    str(self.ffprobe_path),
-                    "-v",
-                    "error",
-                    "-print_format",
-                    "json",
-                    "-show_streams",
-                    "-show_format",
-                    file_path,
-                ],
-                capture_output=True,
+            command = [
+                str(self.ffprobe_path),
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_streams",
+                "-show_format",
+                file_path,
+            ]
+            process = subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=30,
-                check=False,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
+            deadline = time.monotonic() + 30
+            while True:
+                if should_cancel is not None and should_cancel():
+                    self._terminate_probe_process(process)
+                    logger.info("ffprobe cancelled for %s", file_path)
+                    return None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._terminate_probe_process(process)
+                    logger.error(
+                        "ffprobe timed out after 30s for %s. The process may be hanging.",
+                        file_path,
+                    )
+                    return None
+                try:
+                    stdout, stderr = process.communicate(timeout=min(0.1, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+
             logger.info(
                 "ffprobe completed for %s (return code %d)",
                 file_path,
-                result.returncode,
+                process.returncode,
             )
 
-            if result.returncode != 0:
+            if process.returncode != 0:
                 logger.warning(
                     "ffprobe failed for %s (code %d): %s",
                     file_path,
-                    result.returncode,
-                    result.stderr.strip(),
+                    process.returncode,
+                    stderr.strip(),
                 )
                 return None
-            output = result.stdout.strip()
+            output = stdout.strip()
             if not output:
                 logger.info("ffprobe returned no output for: %s", file_path)
                 return None
-            return json.loads(output)
-        except subprocess.TimeoutExpired:
-            logger.error(
-                "ffprobe timed out after 30s for %s. The process may be hanging.",
-                file_path,
-            )
-            return None
+            probe_data = json.loads(output)
+            self._validate_probe_data(probe_data)
+            return probe_data
         except subprocess.SubprocessError:
             logger.exception(
                 "ffprobe subprocess error for %s",
@@ -143,46 +165,26 @@ class FfprobeUtil:
             )
             return None
 
+    @staticmethod
+    def _terminate_probe_process(process: subprocess.Popen[str]) -> None:
+        if process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+
     def save_probe_result(self, media_file_id: int, probe_data: dict[str, Any]) -> None:
         """Parse ffprobe JSON and upsert video/audio/subtitle rows."""
         try:
-            streams = probe_data.get("streams", [])
-            fmt = probe_data.get("format", {})
+            streams = self._validate_probe_data(probe_data)
             id_gen = SnowflakeIdGenerator()
 
             video_rows: list[tuple[Any, ...]] = []
             audio_rows: list[tuple[Any, ...]] = []
             subtitle_rows: list[tuple[Any, ...]] = []
-
-            # First pass: collect known bitrates for fallback estimation
-            audio_bitrates: list[int] = []
-            video_stream_bitrate: int | None = None
-            for stream in streams:
-                if stream.get("codec_type") == "audio":
-                    br = self._safe_int(stream.get("bit_rate"))
-                    if br is not None:
-                        audio_bitrates.append(br)
-                elif stream.get("codec_type") == "video":
-                    video_stream_bitrate = self._safe_int(stream.get("bit_rate"))
-
-            # Get overall format bitrate for fallback estimation
-            overall_bitrate = self._safe_int(fmt.get("bit_rate"))
-
-            # Calculate remaining bitrate for audio streams without stream-level data
-            # remaining = overall - video - sum(known_audio_bitrates)
-            remaining_for_audio: int | None = None
-            if overall_bitrate is not None:
-                used = (video_stream_bitrate or 0) + sum(audio_bitrates)
-                remaining = overall_bitrate - used
-                if remaining > 0:
-                    remaining_for_audio = remaining
-
-            # Count audio streams without bitrate for equal distribution
-            audio_streams_without_bitrate = 0
-            for stream in streams:
-                if stream.get("codec_type") == "audio":
-                    if self._safe_int(stream.get("bit_rate")) is None:
-                        audio_streams_without_bitrate += 1
 
             for stream in streams:
                 stype = stream.get("codec_type")
@@ -191,13 +193,7 @@ class FfprobeUtil:
                 disposition = stream.get("disposition") or {}
 
                 if stype == "video":
-                    # Determine video bitrate: prefer stream-level, fall back to calculation
                     video_bitrate = self._safe_int(stream.get("bit_rate"))
-                    if video_bitrate is None and overall_bitrate is not None:
-                        # Calculate: overall_bitrate - sum(audio_bitrates)
-                        calculated = overall_bitrate - sum(audio_bitrates)
-                        if calculated > 0:
-                            video_bitrate = calculated
                     video_rows.append(
                         (
                             id_gen.generate(),
@@ -219,17 +215,7 @@ class FfprobeUtil:
                     )
 
                 elif stype == "audio":
-                    # Determine audio bitrate: prefer stream-level, fall back to estimation
                     audio_bitrate = self._safe_int(stream.get("bit_rate"))
-                    if (
-                        audio_bitrate is None
-                        and remaining_for_audio is not None
-                        and audio_streams_without_bitrate > 0
-                    ):
-                        # Estimate by distributing remaining bitrate equally
-                        audio_bitrate = (
-                            remaining_for_audio // audio_streams_without_bitrate
-                        )
                     audio_rows.append(
                         (
                             id_gen.generate(),
@@ -287,6 +273,26 @@ class FfprobeUtil:
             )
             raise
 
+    @staticmethod
+    def _validate_probe_data(probe_data: Any) -> list[dict[str, Any]]:
+        """Reject malformed results before they can replace persisted streams."""
+        if not isinstance(probe_data, dict):
+            raise TypeError("ffprobe result must be a JSON object")
+        streams = probe_data.get("streams")
+        if not isinstance(streams, list):
+            raise TypeError("ffprobe result must contain a streams array")
+        for index, stream in enumerate(streams):
+            if not isinstance(stream, dict):
+                raise TypeError(f"ffprobe stream {index} must be an object")
+            codec_type = stream.get("codec_type")
+            if not isinstance(codec_type, str) or not codec_type.strip():
+                raise ValueError(f"ffprobe stream {index} has no valid codec_type")
+            for key in ("tags", "disposition"):
+                value = stream.get(key)
+                if value is not None and not isinstance(value, dict):
+                    raise ValueError(f"ffprobe stream {index} has invalid {key}")
+        return streams
+
     def get_scanned_file_ids(self) -> set[int]:
         """Return media_file_ids that already have video metadata rows."""
         try:
@@ -296,7 +302,8 @@ class FfprobeUtil:
                 ).fetchall()
             return {row[0] for row in rows}
         except Exception:
-            return set()
+            logger.exception("Failed to get scanned file IDs from %s", self.db_path)
+            raise
 
     def get_stats(self) -> FfprobeStats:
         """Return scan counts and the latest update from ffprobe metadata tables."""

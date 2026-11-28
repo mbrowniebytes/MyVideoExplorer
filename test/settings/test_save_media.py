@@ -6,9 +6,13 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
 
 
-def test_save_media_settings_calls_state_save_media(qtbot):
+def test_save_media_settings_calls_state_save_media(qtbot, tmp_path, monkeypatch):
     mock_log_util = MagicMock()
     mock_file_util = MagicMock()
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_state.DEFAULT_FILTER_DB_PATH",
+        tmp_path / "filter_catalog.db",
+    )
 
     with patch("MyVideoExplorer.settings.settings_state.SettingsState._load_settings"):
         with patch(

@@ -52,9 +52,10 @@ class LabelValueWidget(QWidget, ThemableMixin):
         self.label_value = QLabel(parent=self)
         self.label_value.setWordWrap(True)
 
-        if is_link:
-            self.label_value.setTextFormat(Qt.TextFormat.RichText)
-            self.label_value.setOpenExternalLinks(True)
+        self.label_value.setTextFormat(
+            Qt.TextFormat.RichText if is_link else Qt.TextFormat.PlainText
+        )
+        self.label_value.setOpenExternalLinks(is_link)
 
         self.set_value(value)
 

@@ -49,3 +49,18 @@ def test_app_state_handler_restores_saved_prior_folder_on_startup(tmp_path):
     container.controller.set_current_folder.assert_called_once_with(
         FileUtils.normalize_path(prior_folder), force=True
     )
+
+
+def test_app_state_handler_saves_last_folder_when_selection_is_empty():
+    QApplication.instance() or QApplication([])
+    window = QMainWindow()
+    container = MagicMock()
+    container.controller.state.current_folder = ""
+    container.controller.state.prior_folder = "/media/LastSelected"
+
+    handler = AppStateHandler(container, window)
+    handler.close()
+
+    container.settings.settings_data_model.save_state.assert_called_once()
+    saved_state = container.settings.settings_data_model.save_state.call_args.args[0]
+    assert saved_state["prior_folder"] == "/media/LastSelected"

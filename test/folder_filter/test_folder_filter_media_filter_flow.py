@@ -48,10 +48,6 @@ def test_media_filter_selection_should_emit_filters_requested(
             filters = widget.collect_media_filters()
             assert filters == []
 
-            # Check the "Movies" action
-            action = widget.media_filter_combo._actions.get("Movies")
-            assert action is not None
-
             filter_requested_count = 0
 
             def count_filters():
@@ -60,10 +56,11 @@ def test_media_filter_selection_should_emit_filters_requested(
 
             widget.filters_requested.connect(count_filters)
 
-            # Toggle the Movies checkbox via the action
+            # Update the selection using the public notification contract.
             with qtbot.waitSignal(widget.media_filter_combo.selection_changed):
-                action.setChecked(True)
-                widget.media_filter_combo._on_triggered(action)
+                widget.media_filter_combo.set_selected_items(
+                    ["Movies"], emit_signal=True
+                )
 
             # Should have collected the Movies filter
             filters = widget.collect_media_filters()
@@ -99,18 +96,12 @@ def test_media_filter_select_none_should_show_all(qtbot, filter_db_path: Path):
             widget.build()
             qtbot.addWidget(widget)
 
-            # Check Movies
-            movies_action = widget.media_filter_combo._actions.get("Movies")
-            assert movies_action is not None
-            movies_action.setChecked(True)
-            widget.media_filter_combo._on_triggered(movies_action)
+            widget.media_filter_combo.set_selected_items(["Movies"], emit_signal=True)
 
             filters = widget.collect_media_filters()
             assert len(filters) == 1
 
-            # Uncheck Movies
-            movies_action.setChecked(False)
-            widget.media_filter_combo._on_triggered(movies_action)
+            widget.media_filter_combo.set_selected_items([], emit_signal=True)
 
             filters = widget.collect_media_filters()
             assert filters == []

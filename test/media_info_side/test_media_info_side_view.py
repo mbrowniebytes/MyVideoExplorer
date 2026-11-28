@@ -65,12 +65,12 @@ class TestMediaInfoSideView:
     def test_refresh_calls_nfo_parse(self, media_info_side_view, mock_nfo_data):
         media_info_side_view.nfo_parse_util.parse_nfo.return_value = mock_nfo_data
 
-        with patch.object(media_info_side_view, "build_from_movie_info") as mock_build:
+        with patch.object(media_info_side_view, "set_movie_info") as mock_set:
             media_info_side_view.refresh("/some/path")
             media_info_side_view.nfo_parse_util.parse_nfo.assert_called_with(
                 folder_path="/some/path"
             )
-            mock_build.assert_called_with(mock_nfo_data)
+            mock_set.assert_called_with(mock_nfo_data)
 
     def test_build_from_movie_info(self, media_info_side_view, mock_nfo_data):
         media_info_side_view.build_from_movie_info(mock_nfo_data)
@@ -98,6 +98,57 @@ class TestMediaInfoSideView:
         labels = media_info_side_view.findChildren(QLabel)
         texts = [label.text() for label in labels]
         assert any("No NFO data found" in t for t in texts)
+
+    def test_initial_missing_nfo_should_show_history_controls(
+        self, media_info_side_view
+    ):
+        media_info_side_view.set_movie_info(None)
+
+        assert not media_info_side_view.side_content_widget.isHidden()
+        assert not media_info_side_view.empty_nfo_placeholder_widget.isHidden()
+        assert media_info_side_view.plot_section.get_plot_text().toPlainText() == ""
+
+    def test_direct_metadata_build_should_update_authoritative_state(
+        self, media_info_side_view, mock_nfo_data
+    ):
+        updated_movie_info = {**mock_nfo_data, "plot": "Direct update"}
+        media_info_side_view.set_movie_info(mock_nfo_data)
+
+        media_info_side_view.build_from_movie_info(updated_movie_info)
+        media_info_side_view.nfo_parse_util.parse_nfo.return_value = mock_nfo_data
+        media_info_side_view.refresh("/some/path")
+
+        assert (
+            media_info_side_view.plot_section.get_plot_text().toPlainText()
+            == (mock_nfo_data["plot"])
+        )
+
+    def test_in_place_metadata_mutation_should_refresh_plot(
+        self, media_info_side_view, mock_nfo_data
+    ):
+        media_info_side_view.set_movie_info(mock_nfo_data)
+        mock_nfo_data["plot"] = "Updated plot"
+
+        media_info_side_view.set_movie_info(mock_nfo_data)
+
+        assert media_info_side_view.plot_section.get_plot_text().toPlainText() == (
+            "Updated plot"
+        )
+
+    def test_cleared_metadata_should_be_reapplied_when_same_data_returns(
+        self, media_info_side_view, mock_nfo_data
+    ):
+        media_info_side_view.set_movie_info(mock_nfo_data)
+        media_info_side_view.clear_nfo()
+
+        media_info_side_view.set_movie_info(mock_nfo_data)
+
+        assert (
+            media_info_side_view.plot_section.get_plot_text().toPlainText()
+            == (mock_nfo_data["plot"])
+        )
+        assert media_info_side_view.empty_nfo_placeholder_widget.isHidden()
+        assert not media_info_side_view.side_content_widget.nfo_body_widget.isHidden()
 
     def test_meta_and_nfo_columns_collapse_and_expand(self, media_info_side_view):
         content = media_info_side_view.side_content_widget
@@ -210,6 +261,103 @@ class TestMediaInfoSideView:
             date_edit.fontMetrics().horizontalAdvance("0000-00-00") + 30
         )
         assert view.side_content_widget.meta_widget.width() == date_edit.width()
+
+    @pytest.mark.parametrize("raises", [False, True])
+    def test_failed_play_count_edit_should_restore_persisted_value(self, qtbot, raises):
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.return_value = PlayHistory(3, date(2022, 8, 9))
+        if raises:
+            history.set_qty_played.side_effect = RuntimeError("write failed")
+        else:
+            history.set_qty_played.return_value = False
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        view.side_content_widget.played_spin_box.setValue(4)
+
+        assert view.side_content_widget.played_spin_box.value() == 3
+        assert view.side_content_widget.play_history_status_label.text()
+        assert not view.side_content_widget.play_history_status_label.isHidden()
+
+    def test_play_count_edit_should_allow_retry_after_save_failure(self, qtbot):
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.return_value = PlayHistory(3, date(2022, 8, 9))
+        history.set_qty_played.side_effect = [False, True]
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        view.side_content_widget.played_spin_box.setValue(4)
+        assert view.side_content_widget.played_spin_box.value() == 3
+        assert view.side_content_widget.play_history_status_label.text()
+
+        view.side_content_widget.played_spin_box.setValue(5)
+
+        assert view.side_content_widget.played_spin_box.value() == 5
+        assert not view.side_content_widget.play_history_status_label.isVisible()
+        assert [call.args[1] for call in history.set_qty_played.call_args_list] == [
+            4,
+            5,
+        ]
+
+    @pytest.mark.parametrize("raises", [False, True])
+    def test_failed_last_played_edit_should_restore_persisted_value(
+        self, qtbot, raises
+    ):
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.return_value = PlayHistory(3, date(2022, 8, 9))
+        if raises:
+            history.set_last_played.side_effect = RuntimeError("write failed")
+        else:
+            history.set_last_played.return_value = False
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        view.side_content_widget.last_played_date_edit.setDate(QDate(2023, 1, 2))
+
+        assert view.side_content_widget.last_played_date_edit.date() == QDate(
+            2022, 8, 9
+        )
+        assert view.side_content_widget.play_history_status_label.text()
+
+    def test_play_history_load_exception_should_disable_controls_and_report(
+        self, qtbot
+    ):
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.side_effect = RuntimeError("read failed")
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        assert not view.side_content_widget.played_spin_box.isEnabled()
+        assert view.side_content_widget.play_history_status_label.text()
 
     def test_media_tags_load_add_and_save(self, qtbot, monkeypatch):
         class TagState(QObject):
@@ -444,7 +592,7 @@ class TestMediaInfoSideView:
         QTest.qWait(10)
         assert calendar.selectedDate() == selected_date
 
-    def test_tag_button_enabled_when_media_selected_without_tags(self, qtbot):
+    def test_tag_button_requires_an_indexed_media_record(self, qtbot):
         tag_store = MagicMock()
         tag_store.get_tags.return_value = None
         tag_store.list_tags.return_value = []
@@ -466,10 +614,246 @@ class TestMediaInfoSideView:
         tag_widget = view.side_content_widget.tag_cloud_widget
         assert not tag_widget.add_button.isEnabled()
 
-        # When media file is selected with no existing tags
+        # A missing row is different from an indexed row with no assigned tags.
         view.set_media_file_path("C:/movies/untagged.mkv")
+        assert not tag_widget.add_button.isEnabled()
+
+        tag_store.get_tags.return_value = []
+        view.set_media_file_path("C:/movies/indexed-untagged.mkv")
         assert tag_widget.add_button.isEnabled()
 
         # When selection is cleared
         view.set_media_file_path(None)
         assert not tag_widget.add_button.isEnabled()
+
+    def test_tag_load_exception_should_disable_editing_and_report(self, qtbot):
+        tag_store = MagicMock()
+        tag_store.get_tags.side_effect = RuntimeError("read failed")
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        tag_widget = view.side_content_widget.tag_cloud_widget
+        assert not tag_widget.add_button.isEnabled()
+        assert view.side_content_widget.tag_status_label.text()
+
+    @pytest.mark.parametrize("raises", [False, True])
+    def test_failed_tag_add_should_keep_tags_and_report(self, qtbot, raises):
+        tag_store = MagicMock()
+        tag_store.get_tags.return_value = ["Favorite"]
+        tag_store.list_tags.return_value = [
+            {"tag": "Favorite", "color": "#808080"},
+            {"tag": "Comedy", "color": "#00ff00"},
+        ]
+        tag_store.get_tag_counts.return_value = {}
+        if raises:
+            tag_store.set_tags.side_effect = RuntimeError("write failed")
+        else:
+            tag_store.set_tags.return_value = False
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        view.side_content_widget.tag_cloud_widget.tag_added.emit("Comedy")
+
+        assert view.side_content_widget.tag_cloud_widget.tags == ["Favorite"]
+        assert view.side_content_widget.tag_status_label.text()
+
+    def test_failed_picker_assignment_should_keep_dialog_open_and_report(self, qtbot):
+        tag_store = MagicMock()
+        tag_store.get_tags.return_value = ["Favorite"]
+        tag_store.list_tags.return_value = [
+            {"tag": "Favorite", "color": "#808080"},
+            {"tag": "Comedy", "color": "#00ff00"},
+        ]
+        tag_store.get_tag_counts.return_value = {"comedy": 2}
+        tag_store.set_tags.side_effect = [False, True]
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+        tag_widget = view.side_content_widget.tag_cloud_widget
+        tag_widget._show_tag_cloud()
+        popup = tag_widget._popup
+        assert popup is not None and popup.isVisible()
+
+        comedy_chip = next(
+            chip for tag, chip in popup.cloud._tag_widgets if tag["tag"] == "Comedy"
+        )
+        comedy_button = comedy_chip.findChild(QToolButton)
+        assert comedy_button is not None
+        comedy_button.click()
+
+        assert tag_widget.tags == ["Favorite"]
+        assert popup.isVisible()
+        assert popup.operation_status_label.isVisible()
+        assert view.side_content_widget.tag_status_label.text()
+
+        comedy_button.click()
+
+        assert tag_widget.tags == ["Favorite", "Comedy"]
+        assert not popup.isVisible()
+
+    def test_media_selection_should_reuse_catalog_and_count_snapshots(self, qtbot):
+        tag_store = MagicMock()
+        tag_store.get_tags.return_value = ["Favorite"]
+        tag_store.list_tags.return_value = [
+            {"tag": "Favorite", "color": "#808080"},
+            {"tag": "Comedy", "color": "#00ff00"},
+        ]
+        tag_store.get_tag_counts.return_value = {"favorite": 1}
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        tag_store.list_tags.reset_mock()
+        tag_store.get_tag_counts.reset_mock()
+
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        tag_store.list_tags.assert_not_called()
+        tag_store.get_tag_counts.assert_not_called()
+
+    def test_failed_tag_remove_should_keep_tags_and_report(self, qtbot):
+        tag_store = MagicMock()
+        tag_store.get_tags.return_value = ["Favorite", "Comedy"]
+        tag_store.list_tags.return_value = []
+        tag_store.get_tag_counts.return_value = {}
+        tag_store.set_tags.return_value = False
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+
+        view._remove_media_tag("Comedy")
+
+        assert view.side_content_widget.tag_cloud_widget.tags == [
+            "Favorite",
+            "Comedy",
+        ]
+        assert view.side_content_widget.tag_status_label.text()
+
+    def test_selection_change_should_close_tag_picker_and_clear_stale_tags(self, qtbot):
+        tag_store = MagicMock()
+        tag_store.get_tags.return_value = ["Favorite"]
+        tag_store.list_tags.return_value = []
+        tag_store.get_tag_counts.return_value = {}
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/indexed.mkv")
+        tag_widget = view.side_content_widget.tag_cloud_widget
+        tag_widget._show_tag_cloud()
+        assert tag_widget._popup is not None and tag_widget._popup.isVisible()
+
+        tag_store.get_tags.return_value = None
+        view.set_media_file_path("C:/movies/unindexed.mkv")
+
+        assert tag_widget._popup is not None and not tag_widget._popup.isVisible()
+        assert tag_widget.tags == []
+        assert not tag_widget.add_button.isEnabled()
+
+    def test_missing_tag_record_after_refresh_should_clear_tags_and_disable(
+        self, qtbot
+    ):
+        tag_store = MagicMock()
+        tag_store.get_tags.return_value = ["Favorite"]
+        tag_store.list_tags.return_value = []
+        tag_store.get_tag_counts.return_value = {}
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            tag_store=tag_store,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/film.mkv")
+        assert view.side_content_widget.tag_cloud_widget.tags == ["Favorite"]
+
+        tag_store.get_tags.return_value = None
+        view._refresh_current_media_tags()
+
+        assert view.side_content_widget.tag_cloud_widget.tags == []
+        assert not view.side_content_widget.tag_cloud_widget.add_button.isEnabled()
+
+    def test_language_catalog_should_reach_header_date_and_facts(self, qtbot):
+        lang = LangEn()
+        side_strings = lang.ui.media_info_side
+        side_strings.nfo_title = "Details column"
+        side_strings.collapse_nfo = "Hide details column"
+        side_strings.clear_date = "Remove date"
+        side_strings.clear_date_tooltip = "Custom date guidance"
+        side_strings.score = "Custom score"
+        side_strings.mpaa = "Custom rating"
+        side_strings.runtime = "Custom duration"
+        side_strings.genres = "Custom categories"
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            lang=lang,
+        )
+        qtbot.addWidget(view)
+
+        content = view.side_content_widget
+        assert content.header_widget.title_label.text() == "Details column"
+        assert content.header_widget.collapse_button.toolTip() == (
+            "Hide details column"
+        )
+        assert content.header_widget.collapse_button.accessibleName() == (
+            "Hide details column"
+        )
+        assert content.last_played_date_edit.toolTip() == "Custom date guidance"
+        assert (
+            content.facts_widget.fixed_field_widgets_by_key["rating"].label_name.text()
+            == "Custom score"
+        )
+        assert (
+            content.facts_widget.fixed_field_widgets_by_key["mpaa"].label_name.text()
+            == "Custom rating"
+        )
+        assert (
+            content.facts_widget.fixed_field_widgets_by_key["runtime"].label_name.text()
+            == "Custom duration"
+        )
+        assert (
+            content.facts_widget.fixed_field_widgets_by_key["genres"].label_name.text()
+            == "Custom categories"
+        )
+
+        context_menu = content.last_played_date_edit._build_context_menu()
+        assert [action.text() for action in context_menu.actions()] == ["Remove date"]
+        context_menu.deleteLater()

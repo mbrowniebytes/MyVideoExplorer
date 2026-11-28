@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -15,15 +14,14 @@ from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
 
 class TestNestedFolderStructure:
     @pytest.fixture
-    def settings_mock(self):
+    def settings_mock(self, tmp_path):
         settings = MagicMock()
         settings.settings_data_model.media_configs = [
             {"label": "Movies", "path": "movies"},
         ]
         settings.settings_data_model.db_enabled.return_value = True
 
-        db_path = Path("tmp/db/Test.db")
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_path = tmp_path / "Test.db"
         db_path.write_text("dummy", encoding="utf-8")
 
         settings.settings_data_model.get_db_path.return_value = db_path

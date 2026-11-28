@@ -102,34 +102,40 @@ class TestFolderNavFiltersFilter:
         assert result[0].name == "Sci-Fi Movie"
 
     def test_item_matches_actor(self, filter_instance):
-        """Test NFO actor matching."""
-        item = FileUtilModel(
-            type="file",
-            name="movie.nfo",
-            full_path="/path/nfo",
-            depth=1,
-            file_type="nfo",
-        )
+        """Verify the active matcher finds an actor from NFO metadata."""
+        items = [
+            FileUtilModel("dir", "Movie", "/path/movie", depth=0),
+            FileUtilModel(
+                "file", "movie.nfo", "/path/movie/movie.nfo", depth=1, file_type="nfo"
+            ),
+        ]
         filter_instance.nfo_parse_util.parse_nfo.return_value = {
             "actors": ["Tom Cruise", "Brad Pitt"]
         }
-        filters = [{"filter": "actor", "value": "cruise"}]
-        assert filter_instance._item_matches(item, filters) is True
+
+        results = filter_instance.apply_filters(
+            items, [{"filter": "actor", "value": "cruise"}]
+        )
+
+        assert [item.full_path for item in results] == ["/path/movie"]
 
     def test_item_matches_director(self, filter_instance):
-        """Test NFO director matching."""
-        item = FileUtilModel(
-            type="file",
-            name="movie.nfo",
-            full_path="/path/nfo",
-            depth=1,
-            file_type="nfo",
-        )
+        """Verify the active matcher finds a director from NFO metadata."""
+        items = [
+            FileUtilModel("dir", "Movie", "/path/movie", depth=0),
+            FileUtilModel(
+                "file", "movie.nfo", "/path/movie/movie.nfo", depth=1, file_type="nfo"
+            ),
+        ]
         filter_instance.nfo_parse_util.parse_nfo.return_value = {
             "director": "Steven Spielberg"
         }
-        filters = [{"filter": "director", "value": "spielberg"}]
-        assert filter_instance._item_matches(item, filters) is True
+
+        results = filter_instance.apply_filters(
+            items, [{"filter": "director", "value": "spielberg"}]
+        )
+
+        assert [item.full_path for item in results] == ["/path/movie"]
 
     def test_apply_filters_with_tag_match(self, filter_instance):
         """Verify filtering by tag."""
@@ -165,31 +171,39 @@ class TestFolderNavFiltersFilter:
         result_none = filter_instance.apply_filters(items, filters_none)
         assert len(result_none) == 0
 
-    def test_item_matches_title(self, filter_instance):
-        """Test NFO title matching."""
-        item = FileUtilModel(
-            type="file",
-            name="movie.nfo",
-            full_path="/path/nfo",
-            depth=1,
-            file_type="nfo",
+        exact_tags = {
+            "version": 1,
+            "tags": ["Favorite", "4K HDR"],
+            "match": "all_exact",
+        }
+        assert filter_instance._matches_tag(
+            {"tags": ["Favorite", "4K HDR"]}, exact_tags
         )
+        assert not filter_instance._matches_tag({"tags": ["Favorite"]}, exact_tags)
+        assert filter_instance._matches_tag({"tags": ["Favorite"]}, "Favor")
+
+    def test_apply_filters_title_match(self, filter_instance):
+        """Verify the active matcher finds a title from NFO metadata."""
+        items = [
+            FileUtilModel("dir", "Movie", "/path/movie", depth=0),
+            FileUtilModel(
+                "file", "movie.nfo", "/path/movie/movie.nfo", depth=1, file_type="nfo"
+            ),
+        ]
         filter_instance.nfo_parse_util.parse_nfo.return_value = {
             "title": "Inception",
             "plot": "A thief who steals corporate secrets through dream-sharing technology",
         }
-        assert (
-            filter_instance._item_matches(
-                item, [{"filter": "title", "value": "Inception"}]
-            )
-            is True
+
+        matches = filter_instance.apply_filters(
+            items, [{"filter": "title", "value": "Inception"}]
         )
-        assert (
-            filter_instance._item_matches(
-                item, [{"filter": "title", "value": "Avatar"}]
-            )
-            is False
+        misses = filter_instance.apply_filters(
+            items, [{"filter": "title", "value": "Avatar"}]
         )
+
+        assert [item.full_path for item in matches] == ["/path/movie"]
+        assert misses == []
 
     def test_apply_filters_dirs_first_hierarchy(self, filter_instance):
         """Verify filtering when all directory items precede all file items in input list."""

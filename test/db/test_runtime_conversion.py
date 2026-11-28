@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -16,7 +16,7 @@ def test_runtime_conversion_issue(tmp_path):
 
     media_list = [
         {
-            "path": file1,
+            "file_path": file1,
             "dir": folder_path,
             "metadata": {"title": "Movie 1", "runtime": ""},
         }
@@ -42,7 +42,7 @@ def test_runtime_conversion_seconds(tmp_path):
 
     media_list = [
         {
-            "path": file1,
+            "file_path": file1,
             "dir": folder_path,
             "metadata": {"title": "Movie 1", "runtime": "10"},
         }

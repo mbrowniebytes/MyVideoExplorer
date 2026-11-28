@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import date
 
 from PySide6.QtCore import QDate, Qt, Signal
@@ -61,7 +62,10 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.media_file_path = ""
 
         self.current_movie_info: dict | None = None
+        self._movie_info_initialized = False
         self.current_view_mode = MEDIA_INFO_VIEW_MODE_IMAGE_LIST
+        self._current_play_history: PlayHistory | None = None
+        self._media_tags_editable = False
 
         # Make child widgets owned by this view to avoid creating top-level windows
         self.side_content_widget = MediaInfoSideContentWidget(
@@ -115,15 +119,20 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
     def set_movie_info(self, movie_info: dict | None) -> None:
         """Set movie info and update the side view if the data changed."""
-        if self.current_movie_info == movie_info:
+        movie_info_snapshot = deepcopy(movie_info) if movie_info else None
+        if (
+            self._movie_info_initialized
+            and self.current_movie_info == movie_info_snapshot
+        ):
             return
 
-        self.current_movie_info = movie_info
+        self.current_movie_info = movie_info_snapshot
+        self._movie_info_initialized = True
 
         # Backward-compatible alias.
         self.movie_info = self.current_movie_info
 
-        self.build_from_movie_info(movie_info)
+        self._render_movie_info(movie_info_snapshot)
 
     def build(self, folder_path: str) -> None:
         """Build the side view for a given folder path."""
@@ -132,6 +141,9 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
     def clear_nfo(self) -> None:
         """Clear NFO details while keeping the play-history metadata visible."""
+        self.set_movie_info(None)
+
+    def _clear_nfo_presentation(self) -> None:
         self.side_content_widget.show()
         self.side_content_widget.set_nfo_available(False)
         self.plot_section.build("")
@@ -139,7 +151,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
     def build_nfo(self, movie_info: dict | None) -> None:
         """Backward-compatible wrapper for updating from a movie info dictionary."""
-        self.build_from_movie_info(movie_info)
+        self.set_movie_info(movie_info)
 
     def get_plot_section(self) -> MediaInfoPlotSection:
         """Return the plot section widget."""
@@ -147,49 +159,56 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
     def set_plot_text(self, movie_info: dict | None) -> None:
         """Update the cached plot section from movie info data."""
-        if movie_info:
-            self.plot_section.build(movie_info.get("plot", ""))
+        self.set_movie_info(movie_info)
 
     def build_from_movie_info(self, movie_info: dict | None) -> None:
         """Build or update side view widgets from movie info data."""
+        self.set_movie_info(movie_info)
+
+    def _render_movie_info(self, movie_info: dict | None) -> None:
         if not movie_info:
-            self.clear_nfo()
+            self._clear_nfo_presentation()
             return
 
         self._ensure_side_content_widget()
         self.side_content_widget.set_nfo_available(True)
         self.side_content_widget.update_from_movie_info(movie_info)
-        self.set_plot_text(movie_info)
+        self.plot_section.build(movie_info.get("plot", ""))
 
     def set_media_file_path(self, file_path: str | None) -> None:
         """Load play history for the currently selected video's indexed record."""
-        self.media_file_path = file_path or ""
-        history = (
-            self.play_history.get_history(self.media_file_path)
-            if self.play_history and self.media_file_path
-            else None
-        )
+        selected_path = file_path or ""
+        tag_widget = self.side_content_widget.tag_cloud_widget
+        if selected_path != self.media_file_path:
+            tag_widget.set_enabled(False)
+            tag_widget.set_tags(None)
+        self.media_file_path = selected_path
+        self.side_content_widget.set_play_history_status("")
+        self.side_content_widget.set_tag_status("")
+
+        try:
+            history = (
+                self.play_history.get_history(self.media_file_path)
+                if self.play_history and self.media_file_path
+                else None
+            )
+        except Exception as error:
+            self.log_util.error(
+                f"Could not load play history for {self.media_file_path}: {error}"
+            )
+            history = None
+            self.side_content_widget.set_play_history_status(
+                self.lang.ui.media_info_side.play_history_load_failed
+            )
         self._display_play_history(history)
-        tags = (
-            self.tag_store.get_tags(self.media_file_path)
-            if self.tag_store and self.media_file_path
-            else None
-        )
-        self.side_content_widget.tag_cloud_widget.set_tags(tags)
-        self.side_content_widget.tag_cloud_widget.set_enabled(
-            self.tag_store is not None and bool(self.media_file_path)
-        )
+        self._load_current_media_tags()
 
     def refresh_play_history(self) -> None:
         """Reload the displayed history after playback updates the database."""
         self.set_media_file_path(self.media_file_path)
 
     def _refresh_current_media_tags(self) -> None:
-        if not self.tag_store or not self.media_file_path:
-            return
-        tags = self.tag_store.get_tags(self.media_file_path)
-        if tags is not None:
-            self.side_content_widget.tag_cloud_widget.set_tags(tags)
+        self._load_current_media_tags(preserve_on_error=True)
 
     def set_view_mode(self, mode: str) -> None:
         """Set the current view mode."""
@@ -224,6 +243,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.side_content_widget.show()
 
     def _display_play_history(self, history: PlayHistory | None) -> None:
+        self._current_play_history = history
         controls = (
             self.side_content_widget.played_spin_box,
             self.side_content_widget.last_played_date_edit,
@@ -252,10 +272,36 @@ class MediaInfoSideView(QWidget, ThemableMixin):
     def _save_played_count(self, qty_played: int) -> None:
         if not self.play_history or not self.media_file_path:
             return
-        if not self.play_history.set_qty_played(self.media_file_path, qty_played):
+
+        try:
+            saved = self.play_history.set_qty_played(self.media_file_path, qty_played)
+        except Exception as error:
+            self.log_util.error(
+                f"Could not save play count for {self.media_file_path}: {error}"
+            )
+            self._restore_play_history_after_save_failure()
+            self.side_content_widget.set_play_history_status(
+                self.lang.ui.media_info_side.play_history_save_failed
+            )
+            return
+
+        if not saved:
             self.log_util.warning(
                 f"Could not save play count for {self.media_file_path}"
             )
+            self._restore_play_history_after_save_failure()
+            self.side_content_widget.set_play_history_status(
+                self.lang.ui.media_info_side.play_history_save_failed
+            )
+            return
+
+        last_played = (
+            self._current_play_history.last_played
+            if self._current_play_history is not None
+            else None
+        )
+        self._display_play_history(PlayHistory(qty_played, last_played))
+        self.side_content_widget.set_play_history_status("")
 
     def _save_last_played(self, played_date: QDate) -> None:
         if not self.play_history or not self.media_file_path:
@@ -266,10 +312,88 @@ class MediaInfoSideView(QWidget, ThemableMixin):
             == self.side_content_widget.last_played_date_edit.minimumDate()
             else date.fromisoformat(played_date.toString("yyyy-MM-dd"))
         )
-        if not self.play_history.set_last_played(self.media_file_path, last_played):
+        try:
+            saved = self.play_history.set_last_played(self.media_file_path, last_played)
+        except Exception as error:
+            self.log_util.error(
+                f"Could not save last-played date for {self.media_file_path}: {error}"
+            )
+            self._restore_play_history_after_save_failure()
+            self.side_content_widget.set_play_history_status(
+                self.lang.ui.media_info_side.play_history_save_failed
+            )
+            return
+
+        if not saved:
             self.log_util.warning(
                 f"Could not save last-played date for {self.media_file_path}"
             )
+            self._restore_play_history_after_save_failure()
+            self.side_content_widget.set_play_history_status(
+                self.lang.ui.media_info_side.play_history_save_failed
+            )
+            return
+
+        qty_played = (
+            self._current_play_history.qty_played
+            if self._current_play_history is not None
+            else 0
+        )
+        self._display_play_history(PlayHistory(qty_played, last_played))
+        self.side_content_widget.set_play_history_status("")
+
+    def _restore_play_history_after_save_failure(self) -> None:
+        previous_history = self._current_play_history
+        try:
+            history = (
+                self.play_history.get_history(self.media_file_path)
+                if self.play_history and self.media_file_path
+                else None
+            )
+        except Exception as error:
+            self.log_util.error(
+                f"Could not reload play history for {self.media_file_path}: {error}"
+            )
+            history = previous_history
+        self._display_play_history(history)
+
+    def _load_current_media_tags(self, *, preserve_on_error: bool = False) -> None:
+        tag_widget = self.side_content_widget.tag_cloud_widget
+        if self.tag_store is None or not self.media_file_path:
+            self._media_tags_editable = False
+            tag_widget.set_tags(None)
+            tag_widget.set_enabled(False)
+            self.side_content_widget.set_tag_status("")
+            return
+
+        try:
+            tags = self.tag_store.get_tags(self.media_file_path)
+        except Exception as error:
+            self.log_util.error(
+                f"Could not load tags for {self.media_file_path}: {error}"
+            )
+            self._media_tags_editable = False
+            tag_widget.set_enabled(False)
+            if not preserve_on_error:
+                tag_widget.set_tags(None)
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_load_failed
+            )
+            return
+
+        if tags is None:
+            self._media_tags_editable = False
+            tag_widget.set_tags(None)
+            tag_widget.set_enabled(False)
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_unavailable
+            )
+            return
+
+        self._media_tags_editable = True
+        tag_widget.set_tags(tags)
+        tag_widget.set_enabled(True)
+        self.side_content_widget.set_tag_status("")
 
     def _add_media_tag(self, tag: str) -> None:
         tag_widget = self.side_content_widget.tag_cloud_widget
@@ -277,14 +401,32 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         if tag.casefold() in {existing.casefold() for existing in tags}:
             return
         updated_tags = [*tags, tag]
-        if not self.tag_store or not self.media_file_path:
+        if (
+            not self.tag_store
+            or not self.media_file_path
+            or not self._media_tags_editable
+        ):
             return
-        if not self.tag_store.set_tags(self.media_file_path, updated_tags):
+        try:
+            saved = self.tag_store.set_tags(self.media_file_path, updated_tags)
+        except Exception as error:
+            self.log_util.error(
+                f"Could not save tags for {self.media_file_path}: {error}"
+            )
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_save_failed
+            )
+            return
+        if not saved:
             self.log_util.warning(f"Could not save tags for {self.media_file_path}")
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_save_failed
+            )
             return
-        tag_widget.set_tags(updated_tags)
         if self.tag_state is not None:
             self.tag_state.tag_counts_changed.emit()
+        tag_widget.set_tags(updated_tags)
+        self.side_content_widget.set_tag_status("")
 
     def _remove_media_tag(self, tag: str) -> None:
         tag_widget = self.side_content_widget.tag_cloud_widget
@@ -295,11 +437,29 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         ]
         if len(updated_tags) == len(tag_widget.tags):
             return
-        if not self.tag_store or not self.media_file_path:
+        if (
+            not self.tag_store
+            or not self.media_file_path
+            or not self._media_tags_editable
+        ):
             return
-        if not self.tag_store.set_tags(self.media_file_path, updated_tags):
+        try:
+            saved = self.tag_store.set_tags(self.media_file_path, updated_tags)
+        except Exception as error:
+            self.log_util.error(
+                f"Could not save tags for {self.media_file_path}: {error}"
+            )
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_save_failed
+            )
+            return
+        if not saved:
             self.log_util.warning(f"Could not save tags for {self.media_file_path}")
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_save_failed
+            )
             return
-        tag_widget.set_tags(updated_tags)
         if self.tag_state is not None:
             self.tag_state.tag_counts_changed.emit()
+        tag_widget.set_tags(updated_tags)
+        self.side_content_widget.set_tag_status("")

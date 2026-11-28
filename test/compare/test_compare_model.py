@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import pytest
@@ -12,6 +13,11 @@ from MyVideoExplorer.compare.compare_model import (
     COMPARE_COLUMNS,
     PAGE_SIZE,
     CompareTableModel,
+)
+from MyVideoExplorer.compare.compare_result_schema import (
+    COMPARE_RESULT_COLUMNS,
+    COMPARE_RESULT_SCHEMA,
+    CREATE_COMPARE_RESULTS_SQL,
 )
 from MyVideoExplorer.compare.compare_service import CompareService
 
@@ -42,10 +48,128 @@ def compare_model(compared_db):
 class TestCompareTableModelBasic:
     """Test basic table model functionality."""
 
+    def test_model_should_close_connection_after_query_failure(
+        self, tmp_path, monkeypatch
+    ):
+        db_path = tmp_path / "query_failure.db"
+        connection = duckdb.connect(str(db_path))
+        connection.execute("CREATE TABLE compare_results (row_id BIGINT)")
+        connection.close()
+
+        original_connect = duckdb.connect
+        connections = []
+
+        class FailingConnection:
+            def __init__(self, database_connection: Any) -> None:
+                self._database_connection = database_connection
+                self.closed = False
+
+            def execute(self, query: str, *args: Any, **kwargs: Any) -> Any:
+                if query.lstrip().upper().startswith("SELECT COUNT(*)"):
+                    raise RuntimeError("injected query failure")
+                return self._database_connection.execute(query, *args, **kwargs)
+
+            def close(self) -> None:
+                self.closed = True
+                self._database_connection.close()
+
+        def connect_with_failure(path: str) -> FailingConnection:
+            failing_connection = FailingConnection(original_connect(path))
+            connections.append(failing_connection)
+            return failing_connection
+
+        monkeypatch.setattr(duckdb, "connect", connect_with_failure)
+
+        model = CompareTableModel(db_path)
+
+        assert model.rowCount() == 0
+        assert "injected query failure" in model.query_error
+        assert len(connections) == 1
+        assert connections[0].closed
+
     def test_model_should_load_results(self, compare_model):
         # Paired rows: each DB row becomes 2 display rows
         assert compare_model.rowCount() > 0
         assert compare_model.columnCount() == len(COMPARE_COLUMNS)
+
+    def test_model_reads_reordered_result_schema_should_preserve_display_values(
+        self, tmp_path
+    ):
+        db_path = tmp_path / "reordered_results.db"
+        schema_types = dict(COMPARE_RESULT_SCHEMA)
+        reordered_columns = tuple(reversed(COMPARE_RESULT_COLUMNS))
+        table_columns = ", ".join(
+            f"{column} {schema_types[column]}" for column in reordered_columns
+        )
+        values_by_column = {
+            "row_id": 7,
+            "local_file_path": "/local/distinct.mkv",
+            "compare_file_path": "/compare/distinct.mkv",
+            "local_title": "Local Distinct",
+            "compare_title": "Compare Distinct",
+            "match_score": 70,
+            "status": "similar",
+            "confidence": 0.7,
+            "local_width": 1920,
+            "local_height": 1080,
+            "local_codec": "h264",
+            "local_bitrate": 5_000_000,
+            "local_audio_channels": 2,
+            "local_audio_bitrate": 128_000,
+            "local_has_subtitles": True,
+            "local_file_size": 1_234_567_890,
+            "compare_width": 3840,
+            "compare_height": 2160,
+            "compare_codec": "av1",
+            "compare_bitrate": 20_000_000,
+            "compare_audio_channels": 8,
+            "compare_audio_bitrate": 320_000,
+            "compare_has_subtitles": False,
+            "compare_file_size": 6_000_000_000,
+        }
+
+        connection = duckdb.connect(str(db_path))
+        connection.execute(f"CREATE TABLE compare_results ({table_columns})")
+        placeholders = ", ".join("?" for _ in COMPARE_RESULT_COLUMNS)
+        columns = ", ".join(COMPARE_RESULT_COLUMNS)
+        connection.execute(
+            f"INSERT INTO compare_results ({columns}) VALUES ({placeholders})",
+            [values_by_column[column] for column in COMPARE_RESULT_COLUMNS],
+        )
+        connection.close()
+
+        model = CompareTableModel(db_path)
+
+        local_row = tuple(
+            model.data(model.index(0, column)) for column in range(model.columnCount())
+        )
+        compare_row = tuple(
+            model.data(model.index(1, column)) for column in range(model.columnCount())
+        )
+        assert local_row == (
+            "1L",
+            "Local Distinct",
+            "1.15 GB",
+            "similar",
+            "40",
+            "1920x1080",
+            "h264",
+            "5.0 Mbps",
+            "2 @ 0.1Mbps",
+            "Yes",
+        )
+        assert compare_row == (
+            "1C",
+            "Compare Distinct",
+            "5.59 GB",
+            "similar",
+            "100",
+            "3840x2160",
+            "av1",
+            "20.0 Mbps",
+            "8 @ 0.3Mbps",
+            "",
+        )
 
     def test_model_should_return_column_headers(self, compare_model):
         for i in range(compare_model.columnCount()):
@@ -59,17 +183,25 @@ class TestCompareTableModelBasic:
             assert data is not None
 
     def test_model_should_handle_empty_db(self, tmp_path):
-        db_path = str(tmp_path / "empty.db")
-        from MyVideoExplorer.db.db_scan import DbScanUtil
+        db_path = tmp_path / "empty.db"
+        conn = duckdb.connect(str(db_path))
+        conn.execute(CREATE_COMPARE_RESULTS_SQL)
+        conn.close()
 
-        DbScanUtil(db_path)
+        model = CompareTableModel(db_path)
+        assert model.rowCount() == 0
+        assert model.query_error == ""
 
-        conn = duckdb.connect(db_path)
+    def test_model_should_report_incompatible_results_schema(self, tmp_path):
+        db_path = tmp_path / "malformed.db"
+        conn = duckdb.connect(str(db_path))
         conn.execute("CREATE TABLE compare_results (row_id BIGINT PRIMARY KEY)")
         conn.close()
 
-        model = CompareTableModel(Path(db_path))
+        model = CompareTableModel(db_path)
+
         assert model.rowCount() == 0
+        assert "local_file_path" in model.query_error
 
     def test_model_should_produce_paired_rows(self, compare_model, compared_db):
         """Verify that each DB row produces 2 display rows (local + compare)."""
@@ -155,12 +287,19 @@ class TestCompareTableModelPagination:
             conn.execute(
                 """
                 INSERT INTO compare_results VALUES (
-                    ?, '', '', ?, '', 80, 'match', 0.8,
+                    ?, ?, ?, ?, ?, ?, 'match', 0.8,
                     1920, 1080, 'h264', 10000000, 6, 640000, FALSE, 1000000,
                     1920, 1080, 'h264', 10000000, 6, 640000, FALSE, 1000000
                 )
                 """,
-                [i, f"Title {i}"],
+                [
+                    i,
+                    f"/local/{i}.mkv",
+                    f"/compare/{i}.mkv",
+                    f"Title {i:03d}",
+                    f"Compare {i:03d}",
+                    i,
+                ],
             )
         conn.close()
 
@@ -168,6 +307,10 @@ class TestCompareTableModelPagination:
 
         # First page: 100 DB rows → 200 display rows (paired)
         assert model.rowCount() == PAGE_SIZE * 2
+        assert model.data(model.index(0, 1)) == "Title 249"
+        assert model.data(model.index(1, 1)) == "Compare 249"
+        assert model.data(model.index(198, 1)) == "Title 150"
+        assert model.data(model.index(199, 1)) == "Compare 150"
         current_page, total_pages = model.page_info()
         assert current_page == 0
         assert total_pages == 3  # 250 / 100 = 3 pages (100, 100, 50)
@@ -175,6 +318,10 @@ class TestCompareTableModelPagination:
         # Navigate to next page
         assert model.next_page() is True
         assert model.rowCount() == PAGE_SIZE * 2
+        assert model.data(model.index(0, 1)) == "Title 149"
+        assert model.data(model.index(1, 1)) == "Compare 149"
+        assert model.data(model.index(198, 1)) == "Title 050"
+        assert model.data(model.index(199, 1)) == "Compare 050"
         current_page, _ = model.page_info()
         assert current_page == 1
 
@@ -182,6 +329,10 @@ class TestCompareTableModelPagination:
         assert model.next_page() is True
         # Last page: 50 DB rows → 100 display rows (paired)
         assert model.rowCount() == 50 * 2
+        assert model.data(model.index(0, 1)) == "Title 049"
+        assert model.data(model.index(1, 1)) == "Compare 049"
+        assert model.data(model.index(98, 1)) == "Title 000"
+        assert model.data(model.index(99, 1)) == "Compare 000"
         current_page, _ = model.page_info()
         assert current_page == 2
 
@@ -200,6 +351,100 @@ class TestCompareTableModelPagination:
 
         # No more previous pages
         assert model.prev_page() is False
+
+        model.set_status_filters(["match"])
+        model.set_search_query("Title 149")
+        assert [model.data(model.index(row, 1)) for row in range(model.rowCount())] == [
+            "Title 149",
+            "Compare 149",
+        ]
+
+        model.set_search_query("not present")
+        assert model.rowCount() == 0
+        assert model.query_error == ""
+
+        model.set_search_query("")
+        model.sort(1, Qt.SortOrder.AscendingOrder)
+        assert [model.data(model.index(row, 1)) for row in range(4)] == [
+            "Title 000",
+            "Compare 000",
+            "Title 001",
+            "Compare 001",
+        ]
+        model.sort(1, Qt.SortOrder.DescendingOrder)
+        assert [model.data(model.index(row, 1)) for row in range(4)] == [
+            "Title 249",
+            "Compare 249",
+            "Title 248",
+            "Compare 248",
+        ]
+
+    def test_model_should_blank_missing_side_values(self, tmp_path):
+        db_path = tmp_path / "missing_side.db"
+        connection = duckdb.connect(str(db_path))
+        connection.execute(CREATE_COMPARE_RESULTS_SQL)
+        columns = ", ".join(COMPARE_RESULT_COLUMNS)
+        placeholders = ", ".join("?" for _ in COMPARE_RESULT_COLUMNS)
+        values = {
+            "row_id": 1,
+            "local_file_path": "",
+            "compare_file_path": "/compare/movie.mkv",
+            "local_title": None,
+            "compare_title": "Movie",
+            "match_score": 75,
+            "status": "missing",
+            "confidence": 0.75,
+            "local_width": None,
+            "local_height": None,
+            "local_codec": None,
+            "local_bitrate": None,
+            "local_audio_channels": None,
+            "local_audio_bitrate": None,
+            "local_has_subtitles": False,
+            "local_file_size": None,
+            "compare_width": 1920,
+            "compare_height": 1080,
+            "compare_codec": "h264",
+            "compare_bitrate": 10_000_000,
+            "compare_audio_channels": 2,
+            "compare_audio_bitrate": 500_000,
+            "compare_has_subtitles": True,
+            "compare_file_size": 1_073_741_824,
+        }
+        connection.execute(
+            f"INSERT INTO compare_results ({columns}) VALUES ({placeholders})",
+            [values[column] for column in COMPARE_RESULT_COLUMNS],
+        )
+        connection.close()
+
+        model = CompareTableModel(db_path)
+        local_row = tuple(
+            model.data(model.index(0, column)) for column in range(model.columnCount())
+        )
+        compare_row = tuple(
+            model.data(model.index(1, column)) for column in range(model.columnCount())
+        )
+
+        assert local_row == ("1L", "", "", "missing", "75", "", "", "", "", "")
+        assert compare_row == (
+            "1C",
+            "Movie",
+            "1.00 GB",
+            "missing",
+            "75",
+            "1920x1080",
+            "h264",
+            "10.0 Mbps",
+            "2 @ 0.5Mbps",
+            "Yes",
+        )
+
+        model.set_status_filters(["missing"])
+        assert model.rowCount() == 2
+        assert model.query_error == ""
+        model.set_status_filters(["match"])
+        assert model.rowCount() == 0
+        assert model.query_error == ""
 
 
 class TestCompareTableModelFiltering:

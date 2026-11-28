@@ -1,5 +1,12 @@
+from __future__ import annotations
+
+from copy import deepcopy
+
 from PySide6.QtWidgets import QHeaderView, QSizePolicy, QVBoxLayout, QWidget
 
+from MyVideoExplorer.media_info.media_info_id_link_formatter import (
+    MediaInfoIdLinkFormatter,
+)
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.log_util import LogUtil
@@ -55,10 +62,11 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
         self.log_util = log_util or LogUtil()
         self._ui_utils = UIUtils()
 
-        self._current_identifier_items: list[dict] = []
-        self._current_video_items: list[dict] = []
-        self._current_audio_items: list[dict] = []
-        self._current_subtitle_items: list[dict] = []
+        self._current_identifier_items: list[dict] | None = None
+        self._current_video_items: list[dict] | None = None
+        self._current_audio_items: list[dict] | None = None
+        self._current_subtitle_items: list[dict] | None = None
+        self._id_link_formatter = MediaInfoIdLinkFormatter()
 
         self.details_section_layout = QVBoxLayout(self)
 
@@ -78,69 +86,85 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
 
     def build_ids(self, identifier_items: list[dict]) -> None:
         self.setObjectName("section_ids")
+        identifier_snapshot = deepcopy(identifier_items)
 
-        if self._current_identifier_items == identifier_items:
+        if self._current_identifier_items == identifier_snapshot:
             return
 
-        self._current_identifier_items = identifier_items
-        identifiers_html = self._build_identifiers_html(identifier_items)
+        identifiers_html = ", ".join(
+            self._id_link_formatter.build_id_detail_html_values(identifier_snapshot)
+        )
 
         existing_identifier_widget = self._find_existing_label_value_widget()
 
         if existing_identifier_widget is not None:
             existing_identifier_widget.set_value(identifiers_html)
-            return
+        else:
+            self._clear_details_section_layout()
+            self.details_section_layout.addWidget(
+                LabelValueWidget("IDs:", identifiers_html, is_link=True, parent=self)
+            )
 
-        self._clear_details_section_layout()
-        self.details_section_layout.addWidget(
-            LabelValueWidget("IDs:", identifiers_html, parent=self)
-        )
+        self._current_identifier_items = identifier_snapshot
 
     def build_videos(self, video_items: list[dict]) -> None:
         self.setObjectName("section_videos")
+        video_snapshot = deepcopy(video_items)
 
-        if self._current_video_items == video_items:
+        if self._current_video_items == video_snapshot:
             return
 
-        self._current_video_items = video_items
         self._build_or_update_table_section(
             section_title="Videos",
-            table_rows=video_items,
+            table_rows=video_snapshot,
             table_column_keys=self.VIDEO_TABLE_COLUMN_KEYS,
             table_column_headers=self.VIDEO_TABLE_COLUMN_HEADERS,
             table_column_resize_modes=self.VIDEO_TABLE_COLUMN_RESIZE_MODES,
         )
+        self._current_video_items = video_snapshot
 
     def build_audios(self, audio_items: list[dict]) -> None:
         self.setObjectName("section_audios")
+        audio_snapshot = deepcopy(audio_items)
 
-        if self._current_audio_items == audio_items:
+        if self._current_audio_items == audio_snapshot:
             return
 
-        self._current_audio_items = audio_items
         self._build_or_update_table_section(
             section_title="Audios",
-            table_rows=audio_items,
+            table_rows=audio_snapshot,
             table_column_keys=self.AUDIO_TABLE_COLUMN_KEYS,
             table_column_headers=self.AUDIO_TABLE_COLUMN_HEADERS,
             table_column_resize_modes=self.AUDIO_TABLE_COLUMN_RESIZE_MODES,
         )
+        self._current_audio_items = audio_snapshot
 
     def build_subtitles(self, subtitle_items: list[dict]) -> None:
         self.setObjectName("section_subtitles")
+        subtitle_snapshot = deepcopy(subtitle_items)
 
-        if self._current_subtitle_items == subtitle_items:
+        if self._current_subtitle_items == subtitle_snapshot:
             return
 
-        self._current_subtitle_items = subtitle_items
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._build_or_update_table_section(
             section_title="Subtitles",
-            table_rows=subtitle_items,
+            table_rows=subtitle_snapshot,
             table_column_keys=self.SUBTITLE_TABLE_COLUMN_KEYS,
             table_column_headers=self.SUBTITLE_TABLE_COLUMN_HEADERS,
             table_column_resize_modes=self.SUBTITLE_TABLE_COLUMN_RESIZE_MODES,
         )
+        self._current_subtitle_items = subtitle_snapshot
+
+    def apply_theme(self) -> None:
+        if not APP_THEME.is_refreshing:
+            super().apply_theme()
+            return
+
+        self.setStyleSheet(APP_THEME.bottom_border_qss())
+        table_widget = self._find_existing_table_widget()
+        if table_widget is not None:
+            table_widget.apply_theme()
 
     def _build_or_update_table_section(
         self,
@@ -188,32 +212,3 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
                 return layout_widget
 
         return None
-
-    def _build_identifiers_html(self, identifier_items: list[dict]) -> str:
-        identifier_html_fragments: list[str] = []
-
-        for media_identifier_item in identifier_items:
-            identifier_type = media_identifier_item.get("type", "")
-            identifier_value = media_identifier_item.get("id", "")
-
-            if identifier_type == "imdbid":
-                identifier_html_fragments.append(
-                    f'<a href="https://www.imdb.com/title/{identifier_value}/">'
-                    f"{identifier_type}: {identifier_value}</a>"
-                )
-            elif identifier_type == "tmdbid":
-                identifier_html_fragments.append(
-                    f'<a href="https://www.themoviedb.org/movie/{identifier_value}/">'
-                    f"{identifier_type}: {identifier_value}</a>"
-                )
-            else:
-                identifier_html_fragments.append(
-                    f"<i>{identifier_type}: {identifier_value}</i>"
-                )
-
-        return ", ".join(identifier_html_fragments)
-
-    def apply_theme(self) -> None:
-        super().apply_theme()
-        self.setStyleSheet(APP_THEME.table_qss())
-        self.setStyleSheet(APP_THEME.bottom_border_qss())

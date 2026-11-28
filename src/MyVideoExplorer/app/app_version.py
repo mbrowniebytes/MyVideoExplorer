@@ -1,8 +1,3 @@
-from __future__ import annotations
-
-import re
-from importlib.metadata import version
-
 """App version module.
 
 Reads the version from `pyproject.toml` via `importlib.metadata` so the app
@@ -13,6 +8,11 @@ directly from source without `pip install -e .`).
 The stored version uses PEP 440 CalVer format (e.g., `2026.11.16.008`),
 but the display format matches GitHub releases (e.g., `20261116-008`).
 """
+
+from __future__ import annotations
+
+import re
+from importlib.metadata import version
 
 
 def _read_version() -> str:

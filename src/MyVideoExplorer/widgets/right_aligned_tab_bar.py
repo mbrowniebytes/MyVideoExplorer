@@ -1,5 +1,6 @@
-from PySide6.QtCore import QSize
-from PySide6.QtWidgets import QTabBar
+from PySide6.QtCore import QSize, QTimer
+from PySide6.QtGui import QResizeEvent
+from PySide6.QtWidgets import QTabBar, QWidget
 
 
 class RightAlignedTabBar(QTabBar):
@@ -9,8 +10,11 @@ class RightAlignedTabBar(QTabBar):
     where tab positioning needs to be controlled.
     """
 
-    def __init__(self, parent=None, spacer_index: int | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, spacer_index: int | None = None
+    ) -> None:
         super().__init__(parent)
+        self._layout_in_progress = False
         # Hide the built-in scroll/arrows since tabs fit for the current UI
         try:
             # setUsesScrollButtons may not exist in all Qt bindings, guard it
@@ -21,8 +25,15 @@ class RightAlignedTabBar(QTabBar):
         self._spacer_index = spacer_index
 
     def setSpacerIndex(self, index: int) -> None:
-        self._spacer_index = index
-        self.update()
+        if self._spacer_index != index:
+            self._spacer_index = index
+            self.updateGeometry()
+            self.update()
+            self._refresh_spacer_geometry()
+
+        spacer_index = self._resolved_spacer_index()
+        if spacer_index is not None:
+            self.setTabEnabled(spacer_index, False)
 
     def tabSizeHint(self, index: int) -> QSize:
         """
@@ -37,19 +48,56 @@ class RightAlignedTabBar(QTabBar):
 
         size = super().tabSizeHint(index)
 
-        # Determine spacer index: use provided one or default to count - 2
-        spacer_idx = self._spacer_index
-        if spacer_idx is None:
-            spacer_idx = self.count() - 2
-
-        # Handle negative index (e.g. -1 for last tab, -2 for second to last)
-        if spacer_idx < 0:
-            spacer_idx = self.count() + spacer_idx
-
-        # print(f"DEBUG: spacer_idx={spacer_idx}, count={self.count()}, index={index}")
-
+        spacer_idx = self._resolved_spacer_index()
         if index == spacer_idx:
-            # Return a minimal width for the spacer tab so it doesn't influence
-            # the overall tab bar sizeHint or force the window to expand.
-            return QSize(0, size.height())
+            if not self._layout_in_progress:
+                return QSize(0, size.height())
+            other_tabs_width = sum(
+                QTabBar.tabSizeHint(self, tab_index).width()
+                for tab_index in range(self.count())
+                if tab_index != spacer_idx and self.isTabVisible(tab_index)
+            )
+            available_width = self.width()
+            parent = self.parentWidget()
+            if available_width <= 0 and parent is not None:
+                available_width = parent.width()
+            return QSize(max(0, available_width - other_tabs_width), size.height())
         return size
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        self._layout_in_progress = True
+        try:
+            super().resizeEvent(event)
+        finally:
+            self._layout_in_progress = False
+        if self._resolved_spacer_index() is not None:
+            QTimer.singleShot(0, self, self._expand_to_available_width)
+
+    def _refresh_spacer_geometry(self) -> None:
+        if self._resolved_spacer_index() is None:
+            return
+        if self.width() > 0:
+            size = self.size()
+            self.resize(size.width() + 1, size.height())
+            self.resize(size)
+        QTimer.singleShot(0, self, self._expand_to_available_width)
+
+    def _expand_to_available_width(self) -> None:
+        parent = self.parentWidget()
+        if parent is None or self._resolved_spacer_index() is None:
+            return
+        available_width = parent.contentsRect().width()
+        if self.width() != available_width:
+            self.setGeometry(self.x(), self.y(), available_width, self.height())
+
+    def _resolved_spacer_index(self) -> int | None:
+        """Resolve explicit and default spacer positions against current tabs."""
+        count = self.count()
+        spacer_index = self._spacer_index
+        if spacer_index is None:
+            if count < 2:
+                return None
+            spacer_index = count - 2
+        elif spacer_index < 0:
+            spacer_index += count
+        return spacer_index if 0 <= spacer_index < count else None

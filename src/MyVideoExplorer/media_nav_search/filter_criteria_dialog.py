@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
@@ -36,6 +38,8 @@ from MyVideoExplorer.widgets.name_widget import NameWidget
 
 if TYPE_CHECKING:
     from MyVideoExplorer.db.db_tags import DbTags
+
+logger = logging.getLogger(__name__)
 
 
 class FilterCriteriaDialog(QDialog):
@@ -52,6 +56,9 @@ class FilterCriteriaDialog(QDialog):
     saved = Signal(
         str, list, str, list, int, bool
     )  # name, criteria, sort option, manual order, group_id, is_visible
+    copy_requested = Signal(
+        str, list, str, list, int, bool
+    )  # name, criteria, sort option, manual order, group_id, is_visible
     # Emitted when the user deletes the filter
     deleted = Signal(str)  # filter_name
     # Emitted when the user clicks Edit in readonly mode
@@ -65,7 +72,7 @@ class FilterCriteriaDialog(QDialog):
         tag_store: DbTags | None = None,
         state: object | None = None,
         filter_name: str = "",
-        filters: list[dict[str, str]] | None = None,
+        filters: list[dict[str, Any]] | None = None,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,
         edit_mode: bool = True,
@@ -116,7 +123,12 @@ class FilterCriteriaDialog(QDialog):
         self._group_combo: SelectComboBox | None = None
         self._visible_checkbox: QCheckBox | None = None
         self._results_tree: QTreeWidget | None = None
+        self._group_error_label: QLabel | None = None
+        self._results_error_label: QLabel | None = None
         self._result_items: list[dict[str, Any]] = []
+        self._results_complete = True
+        self._group_load_failed = False
+        self._group_load_error = ""
         self._results_timer = QTimer(self)
         self._results_timer.setSingleShot(True)
         self._results_timer.setInterval(250)
@@ -246,6 +258,10 @@ class FilterCriteriaDialog(QDialog):
         self._group_combo = SelectComboBox(self)
         self._group_combo.setEditable(True)
         self._group_combo.setMinimumWidth(140)
+        group_error_label = QLabel(self)
+        self._group_error_label = group_error_label
+        group_error_label.setWordWrap(True)
+        group_error_label.hide()
         self._populate_group_combo()
         if self._readonly or self._is_system:
             self._group_combo.setEnabled(False)
@@ -265,6 +281,7 @@ class FilterCriteriaDialog(QDialog):
 
         sort_layout.addStretch(1)
         layout.addLayout(sort_layout)
+        layout.addWidget(group_error_label)
 
         if not self._readonly and not self._is_system:
             layout.addLayout(self._build_add_criteria_row())
@@ -289,6 +306,11 @@ class FilterCriteriaDialog(QDialog):
             results_label = QLabel(self.lang.ui.filter_criteria.matched_results, self)
             results_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
             layout.addWidget(results_label)
+            results_error_label = QLabel(self)
+            self._results_error_label = results_error_label
+            results_error_label.setWordWrap(True)
+            results_error_label.hide()
+            layout.addWidget(results_error_label)
 
             self._results_tree = QTreeWidget(self)
             self._results_tree.setColumnCount(2)
@@ -455,7 +477,7 @@ class FilterCriteriaDialog(QDialog):
             table.model().rowsRemoved.connect(self._schedule_results_refresh)
         self._refresh_results()
 
-    def _filter_store(self):
+    def _filter_store(self) -> Any:
         return getattr(self._state, "filter_store", None)
 
     def _populate_group_combo(self) -> None:
@@ -464,11 +486,16 @@ class FilterCriteriaDialog(QDialog):
         if combo is None:
             return
         combo.blockSignals(True)
-        combo.clear()
-        combo.addItem(self.lang.ui.filter_criteria.none_group, userData="")
-        store = self._filter_store()
-        if store is not None:
-            try:
+        try:
+            combo.clear()
+            combo.addItem(self.lang.ui.filter_criteria.none_group, userData="")
+            self._group_load_failed = False
+            self._group_load_error = ""
+            if self._group_error_label is not None:
+                self._group_error_label.clear()
+                self._group_error_label.hide()
+            store = self._filter_store()
+            if store is not None:
                 groups = store.list_groups()
                 for grp in groups:
                     # Exclude "Edited Recently" from the picker (settings-only)
@@ -480,19 +507,39 @@ class FilterCriteriaDialog(QDialog):
                     idx = combo.findData(self._group_id)
                     if idx >= 0:
                         combo.setCurrentIndex(idx)
-            except Exception:
-                pass
-        combo.blockSignals(False)
+        except Exception as error:
+            self._group_load_failed = True
+            self._group_load_error = str(error)
+            logger.exception("Unable to load filter groups")
+            if self._group_error_label is not None:
+                self._group_error_label.setText(
+                    self.lang.ui.filter_criteria.group_load_error.format(error=error)
+                )
+                self._group_error_label.show()
+        finally:
+            combo.blockSignals(False)
 
     def _get_selected_group_id(self) -> int | None:
         """Get the currently selected group ID from the combobox."""
         combo = self._group_combo
         if combo is None:
             return None
-        data = combo.currentData()
-        if data == "" or data is None:
+        if self._group_load_failed:
+            raise ValueError(
+                self.lang.ui.filter_criteria.group_load_error.format(
+                    error=self._group_load_error
+                )
+            )
+        text = combo.currentText().strip()
+        if not text or text == self.lang.ui.filter_criteria.none_group:
             return None
-        return int(data)
+        index = combo.findText(text, Qt.MatchFlag.MatchFixedString)
+        if index < 0:
+            raise ValueError(
+                self.lang.ui.filter_criteria.unknown_group.format(name=text)
+            )
+        data = combo.itemData(index)
+        return int(data) if data not in (None, "") else None
 
     def _on_sort_changed(self, _index: int) -> None:
         combo = self._sort_combo
@@ -509,6 +556,15 @@ class FilterCriteriaDialog(QDialog):
     def _schedule_results_refresh(self, *_args: Any) -> None:
         self._results_timer.start()
 
+    def _is_valid_name(self, name: str) -> bool:
+        is_valid, error_msg = validate_name(name)
+        if is_valid:
+            return True
+        if self._name_edit is not None:
+            self._name_edit.setFocus()
+        QMessageBox.warning(self, self.lang.ui.filter_criteria.invalid_name, error_msg)
+        return False
+
     def _refresh_results(self, *_args: Any) -> None:
         tree = self._results_tree
         table = self._filter_table
@@ -517,27 +573,47 @@ class FilterCriteriaDialog(QDialog):
         filters = table.collect_filters()
         store = self._filter_store()
         db_filter = getattr(store, "db_filter", None)
-        matches = (
-            db_filter.matching_videos(
-                filters,
-                sort_option=(
-                    self._sort_option if self._sort_option != "manual" else "default"
-                ),
+        try:
+            matches = (
+                db_filter.matching_videos(
+                    filters,
+                    sort_option=(
+                        self._sort_option
+                        if self._sort_option != "manual"
+                        else "default"
+                    ),
+                )
+                if db_filter is not None
+                else []
             )
-            if db_filter is not None
-            else []
-        )
+        except Exception as error:
+            logger.exception("Unable to refresh filter preview")
+            self._results_complete = False
+            if self._results_error_label is not None:
+                self._results_error_label.setText(
+                    self.lang.ui.filter_criteria.preview_error.format(error=error)
+                )
+                self._results_error_label.show()
+            return
+
+        self._results_complete = True
+        if self._results_error_label is not None:
+            self._results_error_label.clear()
+            self._results_error_label.hide()
 
         if self._sort_option == "manual":
             current_by_identity = {
-                (str(item["media_folder"]).casefold(), int(item["media_id"])): item
+                (
+                    FileUtils.path_identity(str(item["media_folder"])),
+                    int(item["media_id"]),
+                ): item
                 for item in matches
             }
             ordered: list[dict[str, Any]] = []
             seen: set[tuple[str, int]] = set()
             for old_item in self._initial_manual_items:
                 identity = (
-                    str(old_item["media_folder"]).casefold(),
+                    FileUtils.path_identity(str(old_item["media_folder"])),
                     int(old_item["media_id"]),
                 )
                 match = current_by_identity.get(identity)
@@ -554,7 +630,10 @@ class FilterCriteriaDialog(QDialog):
             ordered.extend(
                 item
                 for item in matches
-                if (str(item["media_folder"]).casefold(), int(item["media_id"]))
+                if (
+                    FileUtils.path_identity(str(item["media_folder"])),
+                    int(item["media_id"]),
+                )
                 not in seen
             )
             self._result_items = ordered
@@ -702,16 +781,38 @@ class FilterCriteriaDialog(QDialog):
         tree = self._results_tree
         if tree is None:
             return
-        ordered = []
+
+        expected = {
+            (
+                FileUtils.path_identity(str(item["media_folder"])),
+                int(item["media_id"]),
+            ): item
+            for item in self._result_items
+        }
+        ordered: list[dict[str, Any]] = []
+        seen: set[tuple[str, int]] = set()
+
+        def append_subtree(item: QTreeWidgetItem) -> None:
+            result = item.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(result, dict):
+                identity = (
+                    FileUtils.path_identity(str(result["media_folder"])),
+                    int(result["media_id"]),
+                )
+                if identity in expected and identity not in seen:
+                    ordered.append(expected[identity])
+                    seen.add(identity)
+            for child_index in range(item.childCount()):
+                child = item.child(child_index)
+                if child is not None:
+                    append_subtree(child)
+
         for parent_index in range(tree.topLevelItemCount()):
             parent = tree.topLevelItem(parent_index)
             if parent is None:
                 continue
-            for child_index in range(parent.childCount()):
-                child = parent.child(child_index)
-                if child is not None:
-                    ordered.append(child.data(0, Qt.ItemDataRole.UserRole))
-        if all(item is not None for item in ordered):
+            append_subtree(parent)
+        if len(ordered) == len(self._result_items):
             self._result_items = ordered
             self._initial_manual_items = list(ordered)
             self._populate_results_tree()
@@ -754,14 +855,17 @@ class FilterCriteriaDialog(QDialog):
                 self._name_edit.setFocus()
             return
 
-        # Validate name characters
-        is_valid, error_msg = validate_name(name)
-        if not is_valid:
-            if self._name_edit is not None:
-                self._name_edit.setFocus()
-            QMessageBox.warning(
-                self, self.lang.ui.filter_criteria.invalid_name, error_msg
-            )
+        if not self._is_valid_name(name):
+            return
+
+        try:
+            group_id = self._get_selected_group_id()
+        except ValueError as error:
+            if self._group_error_label is not None:
+                self._group_error_label.setText(str(error))
+                self._group_error_label.show()
+            if self._group_combo is not None:
+                self._group_combo.setFocus()
             return
 
         filters = (
@@ -771,9 +875,10 @@ class FilterCriteriaDialog(QDialog):
         )
         self._results_timer.stop()
         self._refresh_results()
+        if self._sort_option == "manual" and not self._results_complete:
+            return
         # Close first so listeners never rebuild UI while this dialog is still active
         self.accept()
-        group_id = self._get_selected_group_id()
         is_visible = (
             self._visible_checkbox.isChecked()
             if self._visible_checkbox is not None
@@ -795,22 +900,35 @@ class FilterCriteriaDialog(QDialog):
         if not name:
             return
 
-        # Create copy name
         copy_name = name + " - Copy"
+        if not self._is_valid_name(copy_name):
+            return
+        self._results_timer.stop()
+        self._refresh_results()
+        if self._sort_option == "manual" and not self._results_complete:
+            return
+        try:
+            group_id = self._get_selected_group_id()
+        except ValueError as error:
+            if self._group_error_label is not None:
+                self._group_error_label.setText(str(error))
+                self._group_error_label.show()
+            if self._group_combo is not None:
+                self._group_combo.setFocus()
+            return
+
         filters = (
             self._filter_table.collect_filters()
             if self._filter_table is not None
             else []
         )
-        group_id = self._get_selected_group_id()
         is_visible = (
             self._visible_checkbox.isChecked()
             if self._visible_checkbox is not None
             else True
         )
-        # Close the dialog and emit the saved signal with the copy name
         self.accept()
-        self.saved.emit(
+        self.copy_requested.emit(
             copy_name,
             filters,
             self._sort_option,

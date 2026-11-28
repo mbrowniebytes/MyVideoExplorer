@@ -1,5 +1,6 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
+import os
 from datetime import date, datetime
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import duckdb
 
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
+from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.models.media_file_metadata import MediaFileMetadata
 from MyVideoExplorer.db.models.play_history import PlayHistory
 
@@ -36,8 +38,8 @@ def test_play_history_updates_indexed_video(tmp_path):
     DbMigrations(str(db_path)).run_migrations()
     with duckdb.connect(str(db_path)) as con:
         con.execute(
-            "INSERT INTO media_file (file_path) VALUES (?)",
-            (video_path.as_posix(),),
+            "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
+            (SnowflakeIdGenerator().generate(), video_path.as_posix()),
         )
 
     history = DbPlayHistory(MockSettingsState(media_root, db_path))
@@ -67,6 +69,31 @@ def test_play_history_does_not_report_unindexed_video_as_updated(tmp_path):
 
     assert history.get_history(str(video_path)) is None
     assert not history.record_playback(str(video_path))
+
+
+def test_play_history_case_matching_should_follow_host_path_rules(tmp_path):
+    media_root = tmp_path / "movies"
+    media_root.mkdir()
+    indexed_path = media_root / "Film.mkv"
+    indexed_path.touch()
+    case_variant_path = indexed_path.with_name("film.mkv")
+    db_path = tmp_path / "movies.db"
+    DbMigrations(str(db_path)).run_migrations()
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
+            (SnowflakeIdGenerator().generate(), indexed_path.as_posix()),
+        )
+
+    history = DbPlayHistory(MockSettingsState(media_root, db_path))
+
+    case_variant_history = history.get_history(case_variant_path.as_posix())
+    if os.name == "nt":
+        assert case_variant_history is not None
+        assert history.record_playback(case_variant_path.as_posix())
+    else:
+        assert case_variant_history is None
+        assert not history.record_playback(case_variant_path.as_posix())
 
 
 def test_media_file_metadata_maps_to_filter_metadata():

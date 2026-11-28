@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, Slot
 
 from MyVideoExplorer.compare.compare_service import CompareService
 
@@ -11,8 +11,6 @@ class CompareWorker(QThread):
     """Background worker for running media comparisons."""
 
     progress = Signal(int, int, str)
-    finished = Signal(int)
-    failed = Signal(str)
 
     def __init__(
         self,
@@ -28,6 +26,8 @@ class CompareWorker(QThread):
         super().__init__()
         self._local_db_path = local_db_path
         self._compare_db_path = compare_db_path
+        self.result_count: int | None = None
+        self.error: str | None = None
 
     def run(self) -> None:
         """Execute the comparison in the background."""
@@ -39,6 +39,20 @@ class CompareWorker(QThread):
                 self._compare_db_path,
             )
             self.progress.emit(1, 1, "Comparison complete.")
-            self.finished.emit(count)
         except Exception as e:
-            self.failed.emit(str(e))
+            self.error = str(e)
+        else:
+            self.result_count = count
+
+    def retain_until_finished(self) -> None:
+        """Keep the thread alive if its owning widget is closed mid-comparison."""
+        _ACTIVE_COMPARE_WORKERS.add(self)
+        self.finished.connect(self._release_after_finish)
+
+    @Slot()
+    def _release_after_finish(self) -> None:
+        _ACTIVE_COMPARE_WORKERS.discard(self)
+        self.deleteLater()
+
+
+_ACTIVE_COMPARE_WORKERS: set[CompareWorker] = set()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -13,6 +14,10 @@ from MyVideoExplorer.folder_list.folder_hierarchy import (
 )
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filter_criteria_value import (
+    TAG_MATCH_ALL_EXACT,
+    encode_tag_filter_value,
+)
 
 TEXT_SEARCH_FIELDS = frozenset(
     {"folder_name", "file_name", "movie_name", "director", "actor"}
@@ -57,6 +62,18 @@ class MediaNavSearchCriteria:
     date_start: str | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "query", self.query.strip())
+        object.__setattr__(self, "secondary_query", self.secondary_query.strip())
+        normalized_tags = []
+        seen_tags: set[str] = set()
+        for value in self.tags:
+            tag = str(value).strip()
+            tag_key = tag.casefold()
+            if tag and tag_key not in seen_tags:
+                normalized_tags.append(tag)
+                seen_tags.add(tag_key)
+        object.__setattr__(self, "tags", tuple(normalized_tags))
+
         unknown_fields = self.fields - ALL_SEARCH_FIELDS
         if unknown_fields:
             raise ValueError(f"Unknown media search fields: {sorted(unknown_fields)}")
@@ -80,6 +97,11 @@ class MediaNavSearchCriteria:
         if "last_played" in self.fields:
             if self.date_operator not in DATE_OPERATORS or not self.date_start:
                 raise ValueError("Choose a valid Date Last Played operator and date.")
+            try:
+                parsed_date = date.fromisoformat(self.date_start)
+            except ValueError as error:
+                raise ValueError("Enter a valid Date Last Played value.") from error
+            object.__setattr__(self, "date_start", parsed_date.isoformat())
 
     @property
     def has_criteria(self) -> bool:
@@ -103,11 +125,79 @@ class MediaNavSearch:
         self.path_utils = path_utils or FileUtils()
 
     def search(self, criteria: MediaNavSearchCriteria) -> list[FileUtilModel]:
+        folder_items: list[FileUtilModel] = []
+        folders_by_root: dict[str, dict[str, FileUtilModel]] = {}
+
+        for media_root, file_path in self._iter_matching_files(criteria):
+            normalized_root = self.path_utils.path_identity(media_root)
+            folders_by_path = folders_by_root.setdefault(normalized_root, {})
+            merge_folder_rows(
+                folder_items,
+                folders_by_path,
+                build_folder_rows(file_path, media_root),
+            )
+
+        return sorted(
+            folder_items,
+            key=lambda item: (
+                item.full_path.casefold(),
+                item.full_path,
+            ),
+        )
+
+    def matching_file_paths(self, criteria: MediaNavSearchCriteria) -> set[str]:
+        """Return normalized media paths matching the visible search criteria."""
+        return {
+            self.path_utils.normalize_path(file_path)
+            for _, file_path in self._iter_matching_files(criteria)
+        }
+
+    def _iter_matching_files(
+        self, criteria: MediaNavSearchCriteria
+    ) -> Iterator[tuple[str, str]]:
         if not self.settings_state.db_enabled():
             raise RuntimeError(
                 "Media database search requires an enabled, configured media database."
             )
 
+        sql, parameters = self._build_query(criteria)
+        media_configs = list(self.settings_state.media_configs or [])
+        if not media_configs:
+            raise RuntimeError("Media database search has no configured media roots.")
+
+        visited_databases: set[tuple[str, str]] = set()
+        for config in media_configs:
+            media_root = str(config.get("path", "")).strip()
+            if not media_root:
+                raise RuntimeError("A configured media database has no media root.")
+            db_path = self.settings_state.get_db_path(config)
+            if (
+                not db_path
+                or not Path(self.path_utils.normalize_path(db_path)).is_file()
+            ):
+                raise RuntimeError(
+                    f"Media database for '{media_root}' is unavailable: {db_path or '(no path)'}"
+                )
+            normalized_db = self.path_utils.path_identity(
+                self.path_utils.resolve_path(db_path)
+            )
+            normalized_root = self.path_utils.path_identity(media_root)
+            database_root = (normalized_db, normalized_root)
+            if database_root in visited_databases:
+                continue
+            visited_databases.add(database_root)
+
+            with duckdb.connect(
+                self.path_utils.normalize_path(db_path), read_only=True
+            ) as connection:
+                rows = connection.execute(sql, parameters).fetchall()
+
+            for (file_path,) in rows:
+                if file_path:
+                    yield media_root, str(file_path)
+
+    @staticmethod
+    def _build_query(criteria: MediaNavSearchCriteria) -> tuple[str, list[Any]]:
         where: list[str] = []
         parameters: list[Any] = []
         query = criteria.query.strip().casefold()
@@ -154,46 +244,64 @@ class MediaNavSearch:
             where.append(f"last_played {DATE_OPERATORS[criteria.date_operator]} ?")
             parameters.append(date_start)
 
-        sql = "SELECT file_path FROM media_file WHERE "
-        sql += " AND ".join(where)
-        sql += " ORDER BY lower(file_path)"
-        folder_items: list[FileUtilModel] = []
-        visited_databases: set[tuple[str, str]] = set()
-        folders_by_root: dict[str, dict[str, FileUtilModel]] = {}
+        sql = "SELECT file_path FROM media_file"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        return sql + " ORDER BY lower(file_path)", parameters
 
-        for config in self.settings_state.media_configs:
-            media_root = str(config.get("path", ""))
-            db_path = self.settings_state.get_db_path(config)
-            if (
-                not db_path
-                or not Path(self.path_utils.normalize_path(db_path)).is_file()
-            ):
-                continue
-            normalized_db = self.path_utils.resolve_path(db_path).casefold()
-            normalized_root = self.path_utils.normalize_path(media_root).casefold()
-            database_root = (normalized_db, normalized_root)
-            if database_root in visited_databases:
-                continue
-            visited_databases.add(database_root)
 
-            with duckdb.connect(
-                self.path_utils.normalize_path(db_path), read_only=True
-            ) as connection:
-                if criteria.has_criteria:
-                    rows = connection.execute(sql, parameters).fetchall()
-                else:
-                    rows = connection.execute(
-                        "SELECT file_path FROM media_file ORDER BY lower(file_path)"
-                    ).fetchall()
+def media_nav_search_criteria_as_filters(
+    criteria: MediaNavSearchCriteria,
+) -> list[dict[str, Any]]:
+    """Convert one criteria snapshot into equivalent saved-filter criteria."""
+    filters: list[dict[str, Any]] = []
+    name_filter = {
+        "movie_name": "Title",
+        "folder_name": "Folder",
+        "file_name": "File",
+    }[criteria.name_field]
+    if criteria.query:
+        filters.append({"filter": name_filter, "value": criteria.query})
 
-            folders_by_path = folders_by_root.setdefault(normalized_root, {})
-            for (file_path,) in rows:
-                if not file_path:
-                    continue
-                merge_folder_rows(
-                    folder_items,
-                    folders_by_path,
-                    build_folder_rows(file_path, media_root),
-                )
+    if criteria.secondary_field and criteria.secondary_query:
+        filters.append(
+            {
+                "filter": criteria.secondary_field.title(),
+                "value": criteria.secondary_query,
+            }
+        )
 
-        return sorted(folder_items, key=lambda item: item.full_path.casefold())
+    if "year" in criteria.fields and criteria.year is not None:
+        filters.append(
+            {
+                "filter": "Year",
+                "value": f"custom|{criteria.year_operator}|{criteria.year}",
+            }
+        )
+
+    if "tags" in criteria.fields and criteria.tags:
+        filters.append(
+            {
+                "filter": "Tag",
+                "value": encode_tag_filter_value(
+                    list(criteria.tags), match=TAG_MATCH_ALL_EXACT
+                ),
+            }
+        )
+
+    if "qty_played" in criteria.fields and criteria.qty_value is not None:
+        filters.append(
+            {
+                "filter": "Qty Played",
+                "value": f"custom|{criteria.qty_operator}|{criteria.qty_value}",
+            }
+        )
+
+    if "last_played" in criteria.fields and criteria.date_start:
+        filters.append(
+            {
+                "filter": "Last Played",
+                "value": f"custom|{criteria.date_operator}|{criteria.date_start}",
+            }
+        )
+    return filters

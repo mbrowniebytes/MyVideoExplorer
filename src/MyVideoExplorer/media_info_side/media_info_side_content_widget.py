@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import cast
-
 from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
@@ -36,16 +34,14 @@ from MyVideoExplorer.utils.str_util import StrUtil
 class LastPlayedDateEdit(QDateEdit):
     """Date edit that opens on its selected date, or today when unset."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, lang: LangEn | None = None
+    ) -> None:
         super().__init__(parent)
+        self.lang = lang or LangEn()
         self.setCalendarPopup(True)
         self.calendarWidget().installEventFilter(self)
-        content_widget = self.parent()
-        if content_widget is not None and hasattr(content_widget, "lang"):
-            lang_instance: LangEn = cast(
-                MediaInfoSideContentWidget, content_widget
-            ).lang
-            self.setToolTip(lang_instance.ui.media_info_side.clear_date_tooltip)
+        self.setToolTip(self.lang.ui.media_info_side.clear_date_tooltip)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.calendarWidget() and event.type() == QEvent.Type.Show:
@@ -59,16 +55,15 @@ class LastPlayedDateEdit(QDateEdit):
         super().keyPressEvent(event)
 
     def contextMenuEvent(self, event) -> None:
-        menu = QMenu(self)
-        parent_widget = self.parent()
-        if parent_widget is not None and hasattr(parent_widget, "lang"):
-            lang_instance: LangEn = cast(MediaInfoSideContentWidget, parent_widget).lang
-            clear_text = lang_instance.ui.media_info_side.clear_date
-        else:
-            clear_text = "Clear"
-        clear_action = menu.addAction(clear_text)
+        menu = self._build_context_menu()
+        clear_action = menu.actions()[0]
         if menu.exec(event.globalPos()) == clear_action:
             self.setDate(self.minimumDate())
+
+    def _build_context_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction(self.lang.ui.media_info_side.clear_date)
+        return menu
 
     def _set_calendar_popup_date(self) -> None:
         calendar = self.calendarWidget()
@@ -105,8 +100,8 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
 
         self.setObjectName("side_media_info")
 
-        self.header_widget = MediaInfoSideHeaderWidget()
-        self.facts_widget = MediaInfoSideFactsWidget(str_util)
+        self.header_widget = MediaInfoSideHeaderWidget(lang=self.lang)
+        self.facts_widget = MediaInfoSideFactsWidget(str_util, lang=self.lang)
 
         self.content_layout = QHBoxLayout(self)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
@@ -179,13 +174,21 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
             self.lang.ui.media_info_side.last_played, self.meta_widget
         )
         self.last_played_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.last_played_date_edit = LastPlayedDateEdit(self.meta_widget)
+        self.last_played_date_edit = LastPlayedDateEdit(self.meta_widget, self.lang)
         self.last_played_date_edit.setDisplayFormat("yyyy-MM-dd")
         self.last_played_date_edit.setMinimumDate(QDate(1900, 1, 1))
         self.last_played_date_edit.setSpecialValueText(
             self.lang.ui.media_info_side.never_played
         )
         self.last_played_date_edit.setDate(self.last_played_date_edit.minimumDate())
+        self.play_history_status_label = QLabel(self.meta_widget)
+        self.play_history_status_label.setWordWrap(True)
+        self.play_history_status_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.play_history_status_label.hide()
+        self.tag_status_label = QLabel(self.meta_widget)
+        self.tag_status_label.setWordWrap(True)
+        self.tag_status_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.tag_status_label.hide()
         date_text_width = self.last_played_date_edit.fontMetrics().horizontalAdvance(
             "0000-00-00"
         )
@@ -197,7 +200,9 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
         )
         self.meta_body_layout.addWidget(self.last_played_label)
         self.meta_body_layout.addWidget(self.last_played_date_edit)
+        self.meta_body_layout.addWidget(self.play_history_status_label)
         self.meta_body_layout.addWidget(self.tag_cloud_widget)
+        self.meta_body_layout.addWidget(self.tag_status_label)
         self.meta_body_layout.addStretch()
         self.meta_layout.addWidget(self.meta_header_widget)
         self.meta_layout.addWidget(self.meta_body_widget)
@@ -241,6 +246,14 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
     def update_from_movie_info(self, movie_info: dict) -> None:
         self.facts_widget.update_from_movie_info(movie_info)
 
+    def set_play_history_status(self, message: str) -> None:
+        self.play_history_status_label.setText(message)
+        self.play_history_status_label.setVisible(bool(message))
+
+    def set_tag_status(self, message: str) -> None:
+        self.tag_status_label.setText(message)
+        self.tag_status_label.setVisible(bool(message))
+
     def set_nfo_available(self, available: bool) -> None:
         self._nfo_available = available
         self.nfo_body_widget.setVisible(
@@ -271,7 +284,13 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
             return
 
         self.setStyleSheet(APP_THEME.container_qss())
-        for label in (self.meta_title, self.played_label, self.last_played_label):
+        for label in (
+            self.meta_title,
+            self.played_label,
+            self.last_played_label,
+            self.play_history_status_label,
+            self.tag_status_label,
+        ):
             label.setStyleSheet(APP_THEME.secondary_label_qss())
         self.meta_collapse_button.setStyleSheet(
             APP_THEME.toggle_button_qss(self.meta_collapse_button.objectName())

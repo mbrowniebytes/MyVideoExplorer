@@ -56,6 +56,8 @@ Files are executed in alphabetical order, so the date prefix ensures correct ord
 | `purpose` | **Yes** | One-line description of what the migration does |
 | `python_pre_step` | No | Python method name to run before SQL (see below) |
 
+The runner rejects missing or malformed headers, unsupported database types, and unknown or database-incompatible Python pre-steps before applying migrations. Errors identify the migration filename so invalid metadata cannot be silently skipped or recorded as applied.
+
 ### Examples
 
 **Simple migration (no Python pre-step):**
@@ -107,9 +109,9 @@ Some migrations require Python code to run **before** the SQL executes (e.g., da
 
 1. Opens the DuckDB connection
 2. Checks `schema_migrations` table for already-applied versions
-3. Scans this directory for `.sql` files
-4. Filters files by parsing the `-- @migration` header comment to match the current database type
-5. For each unapplied migration, runs optional Python pre-steps, then executes the SQL
+3. Scans this directory for `.sql` files and validates every migration header and pre-step
+4. Selects files whose declared database type matches the current database
+5. For each unapplied migration, runs its optional Python pre-step, then executes the SQL
 6. Records the migration filename in `schema_migrations`
 
 ## Current Migration Files

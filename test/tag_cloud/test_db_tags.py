@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import os
+
 import duckdb
+import pytest
 
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.file_util import FileUtils
 
 
 class MockTagState:
@@ -23,6 +25,37 @@ class MockTagState:
 
     def set_tags(self, tags):
         self.tags = tags
+
+
+def _create_cross_database_tag_fixture(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "MyVideoExplorer.db.db_tags.backup_database", lambda _path: None
+    )
+    media_roots = [tmp_path / "first", tmp_path / "second"]
+    db_paths = {}
+    file_paths = []
+    for index, media_root in enumerate(media_roots):
+        media_root.mkdir()
+        file_path = media_root / f"film_{index}.mkv"
+        file_path.touch()
+        db_path = tmp_path / f"media_{index}.db"
+        DbMigrations(str(db_path)).run_migrations()
+        with duckdb.connect(str(db_path)) as con:
+            con.execute(
+                "INSERT INTO media_file (id, file_path, user_tags) VALUES (?, ?, ?)",
+                (SnowflakeIdGenerator().generate(), file_path.as_posix(), ["Favorite"]),
+            )
+        db_paths[str(media_root)] = str(db_path)
+        file_paths.append(file_path)
+
+    state = MockTagState(
+        [{"path": str(root)} for root in media_roots],
+        db_paths,
+    )
+    catalog_path = tmp_path / "tag_catalog.db"
+    tags = DbTags(state, catalog_path)
+    assert tags.add_catalog_tag("Favorite", "#ff0000")
+    return state, catalog_path, tags, db_paths, file_paths
 
 
 def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):
@@ -79,10 +112,32 @@ def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):
     assert tags.get_tags(str(second_file)) == ["Loved"]
     assert tags.get_tag_counts() == {"loved": 2}
 
-    assert tags.update_catalog_tag("Loved", "Rewatch", "#123456")
-    assert tags.list_tags() == [{"tag": "Rewatch", "color": "#123456"}]
-    assert tags.get_tags(str(file_path)) == ["Rewatch"]
-    assert tags.get_tags(str(second_file)) == ["Rewatch"]
+
+def test_user_tags_case_matching_should_follow_host_path_rules(tmp_path):
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    indexed_path = media_root / "Film.mkv"
+    indexed_path.touch()
+    case_variant_path = indexed_path.with_name("film.mkv")
+    db_path = tmp_path / "media.db"
+    DbMigrations(str(db_path)).run_migrations()
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "INSERT INTO media_file (id, file_path, user_tags) VALUES (?, ?, ?)",
+            (SnowflakeIdGenerator().generate(), indexed_path.as_posix(), []),
+        )
+    state = MockTagState([{"path": str(media_root)}], {str(media_root): str(db_path)})
+    tags = DbTags(state, tmp_path / "tag_catalog.db")
+
+    if os.name == "nt":
+        assert tags.get_tags(case_variant_path.as_posix()) == []
+        assert tags.set_tags(case_variant_path.as_posix(), ["Separate"])
+        assert tags.get_tags(indexed_path.as_posix()) == ["Separate"]
+    else:
+        assert tags.get_tags(case_variant_path.as_posix()) is None
+        assert tags.set_tags(case_variant_path.as_posix(), ["Separate"])
+        assert tags.get_tags(indexed_path.as_posix()) == []
+        assert tags.get_tags(case_variant_path.as_posix()) == ["Separate"]
 
 
 def test_db_tags_caching_and_invalidation(tmp_path):
@@ -155,16 +210,103 @@ def test_db_tags_unindexed_file_and_case_insensitivity(tmp_path):
     assert tags.get_tag_counts() == {"sci-fi": 1}
 
 
-def test_db_migrations_cache(tmp_path):
-    DbMigrations.clear_migrated_cache()
-    db_path = str(tmp_path / "migrated.db")
-    migration = DbMigrations(db_path)
+def test_db_migrations_should_recheck_applied_versions_on_repeated_call(tmp_path):
+    db_path = tmp_path / "migrated.db"
+    migration = DbMigrations(db_path.as_posix())
     migration.run_migrations()
-    assert (
-        FileUtils.resolve_path(tmp_path / "migrated.db") in DbMigrations._migrated_dbs
-    )
 
-    # Calling run_migrations again returns early
+    with duckdb.connect(db_path.as_posix()) as con:
+        applied_before = con.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall()
+
     migration.run_migrations()
-    DbMigrations.clear_migrated_cache()
-    assert len(DbMigrations._migrated_dbs) == 0
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert (
+            con.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            ).fetchall()
+            == applied_before
+        )
+
+
+def test_cross_database_tag_update_should_recover_after_second_database_failure(
+    tmp_path, monkeypatch
+):
+    state, catalog_path, tags, db_paths, file_paths = (
+        _create_cross_database_tag_fixture(tmp_path, monkeypatch)
+    )
+    update_media_assignments = DbTags._update_media_assignments
+
+    def fail_after_first_database(self, renamed, deleted, media_db_paths=None):
+        update_media_assignments(
+            self, renamed, deleted, media_db_paths[:1] if media_db_paths else None
+        )
+        raise RuntimeError("second media database unavailable")
+
+    monkeypatch.setattr(DbTags, "_update_media_assignments", fail_after_first_database)
+    with pytest.raises(RuntimeError, match="second media database unavailable"):
+        tags.replace_catalog(
+            [{"tag": "Loved", "color": "#00ff00"}],
+            {"Favorite": "Loved"},
+            [],
+        )
+
+    for db_path, file_path, expected_tags in zip(
+        db_paths.values(), file_paths, [["Loved"], ["Favorite"]], strict=True
+    ):
+        with duckdb.connect(db_path, read_only=True) as con:
+            assert con.execute(
+                "SELECT user_tags FROM media_file WHERE file_path = ?",
+                [file_path.as_posix()],
+            ).fetchone() == (expected_tags,)
+
+    monkeypatch.setattr(DbTags, "_update_media_assignments", update_media_assignments)
+    recovered = DbTags(state, catalog_path)
+
+    assert recovered.list_tags() == [{"tag": "Loved", "color": "#00ff00"}]
+    for db_path, file_path in zip(db_paths.values(), file_paths, strict=True):
+        with duckdb.connect(db_path, read_only=True) as con:
+            assert con.execute(
+                "SELECT user_tags FROM media_file WHERE file_path = ?",
+                [file_path.as_posix()],
+            ).fetchone() == (["Loved"],)
+
+
+def test_cross_database_tag_update_should_recover_after_catalog_write_failure(
+    tmp_path, monkeypatch
+):
+    state, catalog_path, tags, db_paths, file_paths = (
+        _create_cross_database_tag_fixture(tmp_path, monkeypatch)
+    )
+    publish_tag_catalog = DbTags._publish_tag_catalog
+
+    def fail_catalog_write(self, _tags):
+        raise RuntimeError("catalog write interrupted")
+
+    monkeypatch.setattr(DbTags, "_publish_tag_catalog", fail_catalog_write)
+    with pytest.raises(RuntimeError, match="catalog write interrupted"):
+        tags.replace_catalog(
+            [{"tag": "Loved", "color": "#00ff00"}],
+            {"Favorite": "Loved"},
+            [],
+        )
+
+    for db_path, file_path in zip(db_paths.values(), file_paths, strict=True):
+        with duckdb.connect(db_path, read_only=True) as con:
+            assert con.execute(
+                "SELECT user_tags FROM media_file WHERE file_path = ?",
+                [file_path.as_posix()],
+            ).fetchone() == (["Loved"],)
+    with duckdb.connect(str(catalog_path), read_only=True) as con:
+        assert con.execute("SELECT tag FROM tags").fetchall() == [("Favorite",)]
+        assert con.execute("SELECT count(*) FROM tag_update_journal").fetchone() == (1,)
+
+    monkeypatch.setattr(DbTags, "_publish_tag_catalog", publish_tag_catalog)
+    recovered = DbTags(state, catalog_path)
+
+    assert recovered.list_tags() == [{"tag": "Loved", "color": "#00ff00"}]
+    assert all(
+        recovered.get_tags(str(file_path)) == ["Loved"] for file_path in file_paths
+    )

@@ -4,10 +4,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QSignalSpy
 
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.file_util_model import FileUtilModel
 
 
 class TestFileList:
@@ -65,14 +67,20 @@ class TestFileList:
         )
 
     def test_emit_file_selected(self, file_list, mock_file_items, qtbot):
-        """Verify signal emission on item click."""
+        """Verify a user mouse selection emits the selected file."""
         file_list.file_util.get_child_files.return_value = mock_file_items
         file_list.update_file_list("/dummy/path")
+        file_list.show()
 
-        item = file_list.file_list_view.item(0)
+        view = file_list.file_list_view
+        item = view.item(0)
 
         with qtbot.waitSignal(file_list.file_selected_intent) as blocker:
-            file_list.file_list_view.itemClicked.emit(item)
+            qtbot.mouseClick(
+                view.viewport(),
+                Qt.MouseButton.LeftButton,
+                pos=view.visualItemRect(item).center(),
+            )
 
         assert blocker.args[0].data == "/path/to/video1.mp4"
 
@@ -84,6 +92,136 @@ class TestFileList:
 
         file_list.file_util.get_child_files.assert_called_with("/refresh/path")
         assert file_list.file_list_view.count() == 3
+
+    def test_refresh_different_folder_should_reload(self, file_list, mock_file_items):
+        file_list.file_util.get_child_files.return_value = mock_file_items
+
+        file_list.refresh("/first/path")
+        file_list.refresh("/second/path")
+
+        assert file_list.file_util.get_child_files.call_count == 2
+        assert file_list.file_list_view.property("current_folder") == "/second/path"
+
+    def test_refresh_same_folder_should_reload_only_when_forced_and_restore_selection(
+        self, file_list, mock_file_items
+    ):
+        added_item = FileUtilModel(
+            type="file", name="video3.mp4", full_path="/path/to/video3.mp4"
+        )
+        file_list.file_util.get_child_files.side_effect = [
+            mock_file_items,
+            [mock_file_items[1], mock_file_items[2], added_item],
+            [],
+        ]
+
+        file_list.refresh("/refresh/path")
+        file_list.set_selected_file("/path/to/video2.mkv")
+        file_list.refresh("/refresh/path")
+        assert file_list.file_util.get_child_files.call_count == 1
+
+        file_list.refresh("/refresh/path", force=True)
+
+        assert file_list.file_util.get_child_files.call_count == 2
+        assert file_list.file_list_view.count() == 3
+        assert {
+            file_list.file_list_view.item(row).data(Qt.ItemDataRole.UserRole)
+            for row in range(file_list.file_list_view.count())
+        } == {
+            "/path/to/video2.mkv",
+            "/path/to/readme.txt",
+            "/path/to/video3.mp4",
+        }
+        assert file_list.file_list_view.currentRow() == 0
+        assert (
+            file_list.file_list_view.currentItem().data(Qt.ItemDataRole.UserRole)
+            == "/path/to/video2.mkv"
+        )
+
+        file_list.refresh("/refresh/path", force=True)
+        assert file_list.file_list_view.count() == 0
+        assert file_list.file_list_view.currentRow() == -1
+
+    def test_keyboard_selection_should_emit_once_and_programmatic_selection_should_not(
+        self, file_list, mock_file_items, qtbot
+    ):
+        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.update_file_list("/dummy/path")
+        view = file_list.file_list_view
+        spy = QSignalSpy(file_list.file_selected_intent)
+        file_list.show()
+
+        file_list.set_selected_file("/path/to/video1.mp4")
+        assert spy.count() == 0
+
+        view.setFocus()
+        qtbot.keyClick(view, Qt.Key.Key_Right)
+
+        assert spy.count() == 1
+        assert spy.at(0)[0].data == "/path/to/video2.mkv"
+
+        file_list.connect_sigs()
+        file_list.connect_sigs()
+        qtbot.keyClick(view, Qt.Key.Key_Right)
+        assert spy.count() == 2
+        assert spy.at(1)[0].data == "/path/to/readme.txt"
+
+        file_list.set_selected_file("/path/to/missing.mp4")
+        assert file_list.file_list_view.currentRow() == -1
+        assert spy.count() == 2
+
+    def test_empty_folder_transitions_should_reset_and_restore_presentation(
+        self, file_list, mock_file_items
+    ):
+        file_list.file_util.get_child_files.side_effect = [
+            mock_file_items,
+            [],
+            mock_file_items,
+        ]
+
+        file_list.update_file_list("/populated")
+        file_list.set_selected_file("/path/to/video1.mp4")
+        file_list.update_file_list("")
+
+        assert file_list.title_label.text() == file_list.lang.ui.file_list.title
+        assert file_list.help_icon.toolTip() == file_list.lang.ui.file_list.tooltip
+        assert file_list.explorer_button.isHidden()
+        assert file_list.file_list_view.count() == 0
+        assert file_list.file_list_view.currentRow() == -1
+
+        file_list.update_file_list("/empty")
+        assert file_list.title_label.text() == "Folder Contents: (0)"
+        assert "Files in folder: 0" in file_list.help_icon.toolTip()
+        assert not file_list.explorer_button.isHidden()
+
+        file_list.update_file_list("/populated")
+        assert file_list.title_label.text() == "Folder Contents: (3)"
+        assert not file_list.explorer_button.isHidden()
+
+    def test_item_tooltip_should_use_localized_strings(self, file_list):
+        strings = file_list.lang.ui.file_list
+        strings.file_type_unknown = "Localized unknown"
+        strings.tooltip_item = "Localized: {name}|{type}|{path}"
+        file_list.file_util.get_child_files.return_value = [
+            FileUtilModel(type="file", name="video.mkv", full_path="/videos/video.mkv")
+        ]
+
+        file_list.update_file_list("/videos")
+
+        assert file_list.file_list_view.item(0).toolTip() == (
+            "Localized: video.mkv|Localized unknown|/videos/video.mkv"
+        )
+
+    def test_icon_size_should_follow_font_and_fit_viewport(self, file_list):
+        view = file_list.file_list_view
+        for font_size in (8, 24):
+            with patch("MyVideoExplorer.file_list.file_list_view.APP_THEME") as theme:
+                theme.font_size = font_size
+                view.resize(240, 120)
+                view._update_icon_size()
+
+                assert view.iconSize().width() == view.iconSize().height()
+                assert view.iconSize().height() == pytest.approx(font_size * 1.1, abs=1)
+                assert view.iconSize().height() <= view.viewport().height()
 
     def test_apply_theme(self, file_list):
         """Verify that applying theme updates styles and fonts."""

@@ -15,6 +15,10 @@ from MyVideoExplorer.folder_list.folder_hierarchy import (
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.file_util_type import FileUtilType
+from MyVideoExplorer.utils.filter_criteria_value import (
+    decode_tag_filter_value,
+    tag_filter_requires_all_exact,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +129,7 @@ class DbFilter:
 
     @staticmethod
     def _normalize_path(path: str) -> str:
-        return FileUtils.normalize_path(path).casefold()
+        return FileUtils.path_identity(path)
 
     @staticmethod
     def _is_same_or_descendant(path: str, root: str) -> bool:
@@ -146,11 +150,14 @@ class DbFilter:
 
         for ftype, values in grouped.items():
             type_conditions: list[str] = []
+            tag_filter_groups: list[str] = []
 
             for val in values:
                 # Handle lists or comma-separated values for tags/genres
                 sub_values: list[str] = []
-                if isinstance(val, (list, tuple, set)):
+                if ftype == "tag":
+                    sub_values = decode_tag_filter_value(val)
+                elif isinstance(val, (list, tuple, set)):
                     sub_values = [str(v).strip() for v in val if str(v).strip()]
                 elif isinstance(val, str) and ("," in val or ";" in val):
                     sub_values = [
@@ -202,14 +209,28 @@ class DbFilter:
                         parameters.append(v.casefold())
 
                 elif ftype == "tag":
+                    tag_conditions: list[str] = []
+                    exact_match = tag_filter_requires_all_exact(val)
                     for v in sub_values:
-                        type_conditions.append(
-                            "EXISTS (SELECT 1 FROM unnest("
-                            "list_concat(coalesce(tags, []), coalesce(user_tags, []))"
-                            ") AS t(val) WHERE lower(t.val) = ? OR contains(lower(t.val), ?))"
-                        )
-                        parameters.append(v.casefold())
-                        parameters.append(v.casefold())
+                        if exact_match:
+                            tag_conditions.append(
+                                "EXISTS (SELECT 1 FROM unnest("
+                                "list_concat(coalesce(tags, []), coalesce(user_tags, []))"
+                                ") AS t(val) WHERE lower(t.val) = ?)"
+                            )
+                            parameters.append(v.casefold())
+                        else:
+                            tag_conditions.append(
+                                "EXISTS (SELECT 1 FROM unnest("
+                                "list_concat(coalesce(tags, []), coalesce(user_tags, []))"
+                                ") AS t(val) WHERE lower(t.val) = ? OR contains(lower(t.val), ?))"
+                            )
+                            parameters.append(v.casefold())
+                            parameters.append(v.casefold())
+                    if exact_match and tag_conditions:
+                        tag_filter_groups.append(f"({' AND '.join(tag_conditions)})")
+                    else:
+                        tag_filter_groups.extend(tag_conditions)
 
                 elif ftype == "actor":
                     for v in sub_values:
@@ -273,7 +294,10 @@ class DbFilter:
                             type_conditions.append(cond_sql)
                             parameters.extend(cond_params)
 
-            if type_conditions:
+            if ftype == "tag" and tag_filter_groups:
+                # Each filter row is an alternative; exact tags are ANDed within its row.
+                where_groups.append(f"({' OR '.join(tag_filter_groups)})")
+            elif type_conditions:
                 # Disjunction within the same filter category (OR)
                 where_groups.append(f"({' OR '.join(type_conditions)})")
 
@@ -298,9 +322,7 @@ class DbFilter:
             value = filter_item.get("value")
             values = value if isinstance(value, (list, tuple, set)) else [value]
             media_filters.update(
-                self._normalize_path(str(path))
-                for path in values
-                if path and str(path).strip()
+                self._normalize_path(str(path)) for path in values if path
             )
 
         match_sql, match_params = self.build_query(criteria)
@@ -309,7 +331,7 @@ class DbFilter:
         for config in getattr(self.settings_state, "media_configs", []) or []:
             configured_root = str(config.get("path", ""))
             media_folder = self.path_utils.normalize_path(configured_root)
-            root = media_folder.casefold()
+            root = self.path_utils.path_identity(media_folder)
             if not media_folder:
                 continue
             counts[root] = 0
@@ -352,7 +374,7 @@ class DbFilter:
                 ):
                     continue
                 matched_folders.update(
-                    folder.full_path.casefold()
+                    self.path_utils.path_identity(folder.full_path)
                     for folder in build_folder_rows(
                         normalized_file_path, configured_root
                     )
@@ -361,12 +383,53 @@ class DbFilter:
 
         return counts
 
+    def validate_media_databases(
+        self,
+        filters: list[dict[str, Any]],
+        selected_folders: list[str] | None = None,
+    ) -> None:
+        """Reject refreshes that would omit a configured, in-scope library."""
+        media_filters: set[str] = set()
+        for filter_item in filters:
+            if str(filter_item.get("filter", "")).strip().casefold() != "media":
+                continue
+            value = filter_item.get("value")
+            values = value if isinstance(value, (list, tuple, set)) else [value]
+            media_filters.update(
+                self._normalize_path(str(path)) for path in values if path
+            )
+
+        selected_roots = {
+            self._normalize_path(path) for path in selected_folders or [] if path
+        }
+        for config in getattr(self.settings_state, "media_configs", []) or []:
+            configured_root = str(config.get("path", ""))
+            root = self._normalize_path(configured_root)
+            if not root:
+                raise RuntimeError("A configured media database has no media root.")
+            if selected_roots and root not in selected_roots:
+                continue
+            if media_filters and not any(
+                self._is_same_or_descendant(root, media_root)
+                or self._is_same_or_descendant(media_root, root)
+                for media_root in media_filters
+            ):
+                continue
+
+            db_path = self.settings_state.get_db_path(config)
+            normalized_db_path = self.path_utils.normalize_path(db_path)
+            if not Path(normalized_db_path).is_file():
+                raise FileNotFoundError(
+                    f"Media database does not exist: {normalized_db_path}"
+                )
+
     def filter(
         self,
         filters: list[dict[str, Any]],
         selected_folders: list[str] | None = None,
     ) -> list[FileUtilModel]:
         """Execute filter query against configured media databases and return matching directory models."""
+        self.validate_media_databases(filters, selected_folders)
         # Extract any active media filters
         media_filters: set[str] = set()
         for f in filters:
@@ -385,7 +448,7 @@ class DbFilter:
         normalized_selected: set[str] = set()
         if selected_folders:
             normalized_selected = {
-                self._normalize_path(str(p)) for p in selected_folders if str(p).strip()
+                self._normalize_path(str(p)) for p in selected_folders if p
             }
 
         sql, parameters = self.build_query(filters)
@@ -421,7 +484,9 @@ class DbFilter:
                 continue
 
             db_path_posix = self.path_utils.normalize_path(db_path)
-            resolved_db = self.path_utils.resolve_path(db_path).casefold()
+            resolved_db = self.path_utils.path_identity(
+                self.path_utils.resolve_path(db_path)
+            )
             db_root_key = (resolved_db, cfg_path)
             if db_root_key in visited_dbs:
                 continue
@@ -457,7 +522,10 @@ class DbFilter:
                     build_folder_rows(normalized_file_path, configured_root),
                 )
 
-        return sorted(folder_items, key=lambda item: item.full_path.casefold())
+        return sorted(
+            folder_items,
+            key=lambda item: (item.full_path.casefold(), item.full_path),
+        )
 
     def matching_videos(
         self,
@@ -465,6 +533,7 @@ class DbFilter:
         sort_option: str = "default",
     ) -> list[dict[str, Any]]:
         """Return matching video records with stable per-library identity."""
+        self.validate_media_databases(filters)
         media_filters: set[str] = set()
         criteria: list[dict[str, Any]] = []
         for filter_item in filters:
@@ -474,9 +543,7 @@ class DbFilter:
             value = filter_item.get("value")
             values = value if isinstance(value, (list, tuple, set)) else [value]
             media_filters.update(
-                self._normalize_path(str(path))
-                for path in values
-                if path and str(path).strip()
+                self._normalize_path(str(path)) for path in values if path
             )
 
         match_sql, match_params = self.build_query(criteria)
@@ -486,7 +553,7 @@ class DbFilter:
         for config in getattr(self.settings_state, "media_configs", []) or []:
             configured_root = str(config.get("path", ""))
             media_folder = self.path_utils.normalize_path(configured_root)
-            root = media_folder.casefold()
+            root = self.path_utils.path_identity(media_folder)
             if not media_folder:
                 continue
             if media_filters and not any(
@@ -500,7 +567,9 @@ class DbFilter:
             normalized_db_path = self.path_utils.normalize_path(db_path)
             if not Path(normalized_db_path).is_file():
                 continue
-            resolved_db = self.path_utils.resolve_path(db_path).casefold()
+            resolved_db = self.path_utils.path_identity(
+                self.path_utils.resolve_path(db_path)
+            )
             db_key = (resolved_db, root)
             if db_key in seen_databases:
                 continue

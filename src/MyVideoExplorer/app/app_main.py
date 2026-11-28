@@ -6,11 +6,13 @@ This module centralizes startup logic so main.py can remain a thin launcher.
 """
 
 import datetime as dt
+import logging
 import sys
 import traceback
+from importlib import import_module
 from pathlib import Path
 
-from PySide6 import QtAsyncio
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from MyVideoExplorer.app.app import App
@@ -21,7 +23,26 @@ from MyVideoExplorer.app.app_environment import (
 )
 from MyVideoExplorer.app_loading.app_loading_controller import AppLoadingController
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.utils.file_util import FileUtil
 from MyVideoExplorer.utils.log_util import LogUtil
+
+_logger = logging.getLogger(__name__)
+_APP_NAME = "MyVideoExplorer"
+
+
+def _load_application_icon() -> QIcon | None:
+    """Load the optional application icon without making startup depend on it."""
+    icon_path = "asset/app.png"
+    try:
+        icon = QIcon(FileUtil.get_resource_path(icon_path))
+        if icon.isNull():
+            raise ValueError("unsupported or invalid image data")
+        return icon
+    except Exception as exc:
+        _logger.warning(
+            "Unable to load optional application icon %s: %s", icon_path, exc
+        )
+        return None
 
 
 def _emergency_log(message: str, exc_info: bool = False) -> None:
@@ -42,6 +63,12 @@ def _emergency_log(message: str, exc_info: bool = False) -> None:
         pass
 
 
+def _run_event_loop() -> int:
+    """Start the Qt-integrated asyncio loop only after startup is complete."""
+    qt_asyncio = import_module("PySide6.QtAsyncio")
+    return qt_asyncio.run()
+
+
 def run() -> int:
     """Run the application and return the process exit code."""
     container = None
@@ -49,13 +76,15 @@ def run() -> int:
 
     try:
         qapp = QApplication(sys.argv)
-        qapp.setApplicationName("MyVideoExplorer")
+        qapp.setApplicationName(_APP_NAME)
+        app_icon = _load_application_icon()
+        if app_icon is not None:
+            qapp.setWindowIcon(app_icon)
         ensure_required_directories()
 
         # Configure early logging and settings (used to decide whether to show splash)
         log_util = LogUtil.get_default().configure("error")
-        settings_state = SettingsState(log_util)
-        show_loading = getattr(settings_state, "show_loading_screen", True)
+        show_loading = SettingsState.prepare_startup(log_util)
 
         loading_ctrl = None
         if show_loading:
@@ -65,6 +94,9 @@ def run() -> int:
 
         # Create the main application window once
         window = QMainWindow()
+        window.setWindowTitle(_APP_NAME)
+        if app_icon is not None:
+            window.setWindowIcon(app_icon)
         window.resize(800, 600)
         window.hide()
 
@@ -91,7 +123,7 @@ def run() -> int:
             window.show()
 
         # Run the event loop integrated with asyncio
-        exit_code = QtAsyncio.run()
+        exit_code = _run_event_loop()
 
         # Clean shutdown
         app_instance.close()

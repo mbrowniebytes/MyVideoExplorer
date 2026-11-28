@@ -8,7 +8,7 @@ from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.image_list.image_list import ImageList
 from MyVideoExplorer.image_list.image_list_view import ImageListView
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.utils.str_util import StrUtil
 
@@ -76,6 +76,38 @@ class TestImageList:
         assert image_list.selected_image_path == ""
         assert image_list.images == []
 
+    def test_update_image_from_folder_without_images_should_clear_preview_and_nfo(
+        self, image_list, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.return_value = ([], "")
+        image_list.image_list_view.show_empty_state.reset_mock()
+
+        image_list.update_image_from_folder(str(tmp_path))
+
+        image_list.image_list_view.show_empty_state.assert_called_once_with()
+        assert image_list.selected_image_path == ""
+        assert image_list.selected_image_index == -1
+        assert image_list.images == []
+
+    def test_update_image_from_empty_folder_without_media_roots_should_clear_nfo(
+        self, image_list
+    ):
+        image_list.image_list_view.show_empty_state.reset_mock()
+
+        image_list.update_image_from_folder("")
+
+        image_list.image_list_view.show_empty_state.assert_called_once()
+
+    def test_build_nfo_without_metadata_should_forward_completed_empty_result(
+        self, image_list
+    ):
+        image_list.nfo_parse_util.parse_nfo_folder.return_value = None
+
+        image_list.build_nfo("/media/movie")
+
+        image_list.image_list_view.build_nfo.assert_called_once_with(None)
+
     def test_request_next_image_should_emit_selection_signal(self, image_list, qtbot):
         image_list.images = ["img1.jpg", "img2.jpg"]
         image_list.selected_image_index = 0
@@ -96,6 +128,98 @@ class TestImageList:
 
         assert image_list.selected_image_index == 0
         assert image_list.selected_image_path == "img1.jpg"
+
+    @pytest.mark.parametrize(
+        ("selected_index", "step", "expected_index"),
+        [
+            (1, -1, 0),
+            (1, 5, 0),
+            (-1, 1, 0),
+            (-1, -1, 2),
+            (-1, 2, 1),
+            (-1, -2, 1),
+        ],
+    )
+    def test_request_next_image_with_arbitrary_step_should_wrap_from_selection(
+        self, image_list, selected_index, step, expected_index
+    ):
+        emitted = []
+        image_list.image_selected_intent.connect(emitted.append)
+        image_list.images = ["img1.jpg", "img2.jpg", "img3.jpg"]
+        image_list.selected_image_index = selected_index
+
+        image_list.request_next_image(step)
+
+        assert image_list.selected_image_index == expected_index
+        assert image_list.selected_image_path == image_list.images[expected_index]
+        assert [payload.data for payload in emitted] == [
+            image_list.images[expected_index]
+        ]
+        image_list.image_list_view.load_pixmap.assert_called_with(
+            image_list.images[expected_index]
+        )
+
+    def test_request_next_image_with_single_image_should_emit_same_selection(
+        self, image_list
+    ):
+        emitted = []
+        image_list.image_selected_intent.connect(emitted.append)
+        image_list.images = ["only.jpg"]
+
+        image_list.request_next_image(-7)
+
+        assert image_list.selected_image_index == 0
+        assert image_list.selected_image_path == "only.jpg"
+        assert [payload.data for payload in emitted] == ["only.jpg"]
+
+    def test_request_next_image_without_images_should_not_emit_selection(
+        self, image_list
+    ):
+        emitted = []
+        image_list.image_selected_intent.connect(emitted.append)
+
+        image_list.request_next_image(1)
+
+        assert emitted == []
+        assert image_list.selected_image_index == -1
+        assert image_list.selected_image_path == ""
+
+    def test_refresh_same_folder_without_force_should_not_reload(
+        self, image_list, monkeypatch
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.return_value = (["poster.jpg"], "")
+
+        image_list.refresh("/media/movie")
+        image_list.refresh("/media/movie")
+
+        image_list.file_util.get_images_from_folder.assert_called_once_with(
+            "/media/movie"
+        )
+
+    def test_forced_same_folder_refresh_should_preserve_or_replace_removed_selection(
+        self, image_list, monkeypatch
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.side_effect = [
+            (["poster.jpg", "selected.jpg"], "poster.jpg"),
+            (["poster.jpg", "selected.jpg", "added.jpg"], "added.jpg"),
+            (["poster.jpg", "added.jpg"], "added.jpg"),
+        ]
+        image_list.refresh("/media/movie")
+        image_list.selected_image_index = 1
+        image_list.selected_image_path = "selected.jpg"
+
+        image_list.refresh("/media/movie", force=True)
+
+        assert image_list.images == ["poster.jpg", "selected.jpg", "added.jpg"]
+        assert image_list.selected_image_path == "selected.jpg"
+
+        image_list.refresh("/media/movie", force=True)
+
+        assert image_list.images == ["poster.jpg", "added.jpg"]
+        assert image_list.selected_image_path == "added.jpg"
+        assert image_list.selected_image_index == 1
 
     def test_set_selected_image_should_clear_on_empty_path(self, image_list):
         image_list.set_selected_image("")

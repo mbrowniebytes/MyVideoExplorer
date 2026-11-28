@@ -1,19 +1,21 @@
 from __future__ import annotations
 
+import os
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import duckdb
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.db import db_query
 from MyVideoExplorer.db.models.media_file_metadata import MediaFileMetadata
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filter_criteria_value import (
+    decode_tag_filter_value,
+    tag_filter_requires_all_exact,
+)
 from MyVideoExplorer.utils.log_util import LogUtil
 from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
 
@@ -47,21 +49,30 @@ class FolderFilterFilter:
         dir_items: list[FileUtilModel] = []
         dir_by_path: dict[str, FileUtilModel] = {}
         files_by_dir: dict[str, list[FileUtilModel]] = defaultdict(list)
+        movie_info_by_path: dict[str, dict | None] = {}
+
+        def get_movie_info(item: FileUtilModel) -> dict | None:
+            path_key = self._path_identity(item.full_path)
+            if path_key not in movie_info_by_path:
+                movie_info_by_path[path_key] = self._get_movie_info(item)
+            return movie_info_by_path[path_key]
 
         for item in items:
             if item.is_dir:
-                posix_path = self.path_utils.normalize_path(item.full_path).casefold()
+                posix_path = self._path_identity(item.full_path)
                 if posix_path not in dir_by_path:
                     dir_by_path[posix_path] = item
                     dir_items.append(item)
             elif item.is_file:
-                parent_posix = self.path_utils.parent(item.full_path).casefold()
+                parent_posix = self._path_identity(
+                    self.path_utils.parent(item.full_path)
+                )
                 files_by_dir[parent_posix].append(item)
 
         # If there are file items whose parent directories are not explicitly in dir_items,
         # create synthetic folder items for them so they can be matched and returned.
         for parent_posix, files in files_by_dir.items():
-            if parent_posix not in dir_by_path and files:
+            if self._path_identity(parent_posix) not in dir_by_path and files:
                 first_file = files[0]
                 parent_path_orig = self.path_utils.parent(first_file.full_path)
                 parent_name = self.path_utils.name(parent_path_orig)
@@ -71,7 +82,7 @@ class FolderFilterFilter:
                     full_path=parent_path_orig,
                     depth=max(0, first_file.depth - 1),
                 )
-                dir_by_path[parent_posix] = dir_item
+                dir_by_path[self._path_identity(parent_path_orig)] = dir_item
                 dir_items.append(dir_item)
 
         # Group filters by type
@@ -83,7 +94,7 @@ class FolderFilterFilter:
         seen_paths: set[str] = set()
 
         for dir_item in dir_items:
-            dir_key = self.path_utils.normalize_path(dir_item.full_path).casefold()
+            dir_key = self._path_identity(dir_item.full_path)
             associated_files = files_by_dir.get(dir_key, [])
 
             # Check all filter type groups: directory must match all active filter types
@@ -134,14 +145,14 @@ class FolderFilterFilter:
                         "qty played",
                     }:
                         for f in associated_files:
-                            movie_info = self._get_movie_info(f)
+                            movie_info = get_movie_info(f)
                             if movie_info and self._matches_nfo_filter(
                                 filter_type, filter_value, movie_info
                             ):
                                 type_match = True
                                 break
                         if not associated_files and dir_item.is_dir:
-                            movie_info = self._get_movie_info(dir_item)
+                            movie_info = get_movie_info(dir_item)
                             if movie_info and self._matches_nfo_filter(
                                 filter_type, filter_value, movie_info
                             ):
@@ -155,9 +166,10 @@ class FolderFilterFilter:
                     break
 
             if dir_matches:
-                if dir_item.full_path not in seen_paths:
+                path_key = self._path_identity(dir_item.full_path)
+                if path_key not in seen_paths:
                     filtered_items.append(dir_item)
-                    seen_paths.add(dir_item.full_path)
+                    seen_paths.add(path_key)
 
         return filtered_items
 
@@ -169,94 +181,18 @@ class FolderFilterFilter:
             if not item.is_dir:
                 continue
 
-            if item.full_path in seen_paths:
+            path_key = self._path_identity(item.full_path)
+            if path_key in seen_paths:
                 continue
 
             filtered_items.append(item)
-            seen_paths.add(item.full_path)
+            seen_paths.add(path_key)
 
         return filtered_items
 
-    def _item_matches(
-        self,
-        item: FileUtilModel,
-        filters: list[dict],
-    ) -> bool:
-        file_name = item.name.casefold()
-        file_type = item.file_type or ""
-
-        # Group filters by type
-        from collections import defaultdict
-
-        grouped_filters = defaultdict(list)
-        for f in filters:
-            grouped_filters[f["filter"].casefold()].append(f["value"])
-
-        # AND across types, OR within types
-        for filter_type, values in grouped_filters.items():
-            type_match = False
-            for filter_value in values:
-                # print(f"filter_type:{filter_type} filter_value:{filter_value}")
-                if filter_type == "media":
-                    if self._matches_media_filter(item, filter_value):
-                        type_match = True
-                        break
-                    continue
-
-                if item.is_dir:
-                    if self._matches_folder_filter(
-                        filter_type, file_name, filter_value
-                    ):
-                        type_match = True
-                        break
-                    continue
-
-                if item.is_file:
-                    if self._matches_file_filter(filter_type, file_name, filter_value):
-                        type_match = True
-                        break
-
-                    parent_name = self.path_utils.name(
-                        self.path_utils.parent(item.full_path)
-                    )
-                    if self._matches_folder_filter(
-                        filter_type, parent_name, filter_value
-                    ):
-                        type_match = True
-                        break
-
-                if filter_type not in {
-                    "genre",
-                    "actor",
-                    "director",
-                    "title",
-                    "year",
-                    "tag",
-                    "nfo",
-                    "last played",
-                    "qty played",
-                }:
-                    continue
-
-                if (
-                    not self.settings_state.db_enabled()
-                    and file_type != "nfo"
-                    and not str(item.full_path).lower().endswith(".nfo")
-                ):
-                    pass
-
-                movie_info = self._get_movie_info(item)
-                if movie_info is None:
-                    continue
-
-                if self._matches_nfo_filter(filter_type, filter_value, movie_info):
-                    type_match = True
-                    break
-
-            if not type_match:
-                return False
-
-        return True
+    def _path_identity(self, path: str) -> str:
+        """Normalize paths according to the host filesystem's case rules."""
+        return self.path_utils.path_identity(path)
 
     def _get_movie_info(self, item: FileUtilModel) -> dict[str, Any] | None:
         if self.settings_state.db_enabled():
@@ -275,15 +211,21 @@ class FolderFilterFilter:
                         con = duckdb.connect(db_path_str)
                         try:
                             try:
+                                path_match = (
+                                    "lower(file_path) = lower(?)"
+                                    if os.name == "nt"
+                                    else "file_path = ?"
+                                )
+                                path_params = [item_path]
                                 res = con.execute(
-                                    """
+                                    f"""
                                     SELECT title, year, plot, score, rated, runtime,
                                            list_concat(coalesce(tags, []), coalesce(user_tags, [])) AS tags,
                                            genres, actors, directors,
                                            qty_played, last_played
-                                    FROM media_file WHERE file_path = ? OR lower(file_path) = lower(?)
+                                    FROM media_file WHERE {path_match}
                                     """,
-                                    (item_path, item_path),
+                                    path_params,
                                 ).fetchone()
                             except Exception:
                                 res = con.execute(
@@ -337,10 +279,13 @@ class FolderFilterFilter:
         )
 
     def _matches_media_filter(
-        self, item: FileUtilModel, media_paths: list[str]
+        self, item: FileUtilModel, media_paths: list[str] | str
     ) -> bool:
         if not media_paths:
             return False
+
+        if isinstance(media_paths, str):
+            media_paths = [media_paths]
 
         # Normalize item path
         for path in media_paths:
@@ -408,17 +353,20 @@ class FolderFilterFilter:
         return FolderFilterFilter._contains_any(movie_info.get("genres", []), genre)
 
     @staticmethod
-    def _matches_tag(movie_info: dict, tag: str | list[str]) -> bool:
-        if not tag:
+    def _matches_tag(movie_info: dict, tag: Any) -> bool:
+        tags = decode_tag_filter_value(tag)
+        if not tags:
             return False
-        if isinstance(tag, list):
-            return any(FolderFilterFilter._matches_tag(movie_info, t) for t in tag)
-        if isinstance(tag, str) and "," in tag:
-            tags = [t.strip() for t in tag.split(",") if t.strip()]
-            return any(FolderFilterFilter._matches_tag(movie_info, t) for t in tags)
-        return FolderFilterFilter._contains_any(
-            movie_info.get("tags", []) or [], str(tag)
-        )
+        movie_tags = movie_info.get("tags", []) or []
+        if tag_filter_requires_all_exact(tag):
+            available_tags = {
+                str(value.get("name", "") or value.get("tag", "")).casefold()
+                if isinstance(value, dict)
+                else str(value).casefold()
+                for value in movie_tags
+            }
+            return all(selected.casefold() in available_tags for selected in tags)
+        return FolderFilterFilter._contains_any(movie_tags, tags)
 
     @staticmethod
     def _contains_any(values: list[Any], needle: Any) -> bool:
@@ -579,9 +527,4 @@ class FolderFilterFilter:
                 return False
 
     def apply_theme(self) -> None:
-        return
-        self.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
-        self.setStyleSheet(APP_THEME.container_qss())
-
-        for child in self.findChildren(QWidget):
-            child.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        pass

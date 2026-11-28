@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,9 @@ from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.settings.settings_export import SettingsExportWorker
 from MyVideoExplorer.settings.settings_import import SettingsImportWorker
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    retain_background_worker,
+)
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.log_util import LogUtil
@@ -85,10 +89,14 @@ class SettingsTagsTab(SettingsBaseTab):
         if not file_path:
             return
         self._set_export_import_enabled(False)
-        worker = SettingsExportWorker(self._build_export_data, Path(file_path))
+        worker = SettingsExportWorker(
+            deepcopy(self._build_export_data()), Path(file_path)
+        )
         self._export_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_export_progress)
-        worker.finished.connect(self._on_export_finished)
+        worker.completed.connect(self._on_export_finished)
+        worker.cancelled.connect(self._on_export_cancelled)
         worker.failed.connect(self._on_export_failed)
         worker.start()
 
@@ -122,6 +130,11 @@ class SettingsTagsTab(SettingsBaseTab):
         self._set_export_import_enabled(True)
         QMessageBox.critical(self, self.lang.ui.settings.tags.export_failed, error_msg)
 
+    def _on_export_cancelled(self) -> None:
+        self._hide_progress()
+        self._export_worker = None
+        self._set_export_import_enabled(True)
+
     def _on_import_clicked(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -136,10 +149,12 @@ class SettingsTagsTab(SettingsBaseTab):
         self._set_export_import_enabled(False)
         worker = SettingsImportWorker(Path(file_path), TagsExportPayload)
         self._import_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_import_progress)
         worker.data_ready.connect(self._on_import_data_ready)
         worker.failed.connect(self._on_import_failed)
-        worker.finished.connect(self._on_import_finished)
+        worker.completed.connect(self._on_import_finished)
+        worker.cancelled.connect(self._on_import_cancelled)
         worker.start()
 
     def _on_import_progress(self, current: int, total: int, label: str) -> None:
@@ -211,6 +226,11 @@ class SettingsTagsTab(SettingsBaseTab):
         self._set_export_import_enabled(True)
         QMessageBox.critical(self, self.lang.ui.settings.tags.import_failed, error_msg)
 
+    def _on_import_cancelled(self) -> None:
+        self._hide_progress()
+        self._import_worker = None
+        self._set_export_import_enabled(True)
+
     def _set_export_import_enabled(self, enabled: bool) -> None:
         self._export_btn.setEnabled(enabled)
         self._import_btn.setEnabled(enabled)
@@ -233,3 +253,9 @@ class SettingsTagsTab(SettingsBaseTab):
     def apply_theme(self) -> None:
         super().apply_theme()
         self.setStyleSheet(APP_THEME.container_qss())
+
+    def closeEvent(self, event) -> None:
+        for worker in (self._export_worker, self._import_worker):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+        super().closeEvent(event)

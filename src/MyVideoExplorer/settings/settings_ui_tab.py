@@ -226,28 +226,48 @@ class SettingsUITab(SettingsBaseTab):
 
     def reset_settings(self) -> None:
         """Reset settings for this tab."""
+        previous_indicator = APP_THEME.indent_indicator
         self.state.load_ui()
+        combos = (
+            self.font_size_combo,
+            self.font_family_combo,
+            self.indent_indicator_combo,
+        )
+        previous_blocked = [combo.blockSignals(True) for combo in combos]
+        try:
+            for i in range(self.font_size_combo.count()):
+                if self.font_size_combo.itemData(i) == APP_THEME.font_size:
+                    self.font_size_combo.setCurrentIndex(i)
+                    break
 
-        # Update font size combo
-        for i in range(self.font_size_combo.count()):
-            if self.font_size_combo.itemData(i) == APP_THEME.font_size:
-                self.font_size_combo.setCurrentIndex(i)
-                break
+            main_current_family = APP_THEME.font_family.split(",")[0].strip()
+            for i in range(self.font_family_combo.count()):
+                if self.font_family_combo.itemText(i) == main_current_family:
+                    self.font_family_combo.setCurrentIndex(i)
+                    break
 
-        # Update font family combo
-        main_current_family = APP_THEME.font_family.split(",")[0].strip()
-        for i in range(self.font_family_combo.count()):
-            if self.font_family_combo.itemText(i) == main_current_family:
-                self.font_family_combo.setCurrentIndex(i)
-                break
-
-        # Update indent indicator combo
-        for i in range(self.indent_indicator_combo.count()):
-            if self.indent_indicator_combo.itemData(i) == APP_THEME.indent_indicator:
-                self.indent_indicator_combo.setCurrentIndex(i)
-                break
+            for i in range(self.indent_indicator_combo.count()):
+                if (
+                    self.indent_indicator_combo.itemData(i)
+                    == APP_THEME.indent_indicator
+                ):
+                    self.indent_indicator_combo.setCurrentIndex(i)
+                    break
+        finally:
+            for combo, was_blocked in zip(combos, previous_blocked):
+                combo.blockSignals(was_blocked)
 
         APP_THEME.refresh_theme()
+        if previous_indicator != APP_THEME.indent_indicator:
+            self.state.settings_changed.emit(
+                SignalPayload(
+                    data=APP_THEME.indent_indicator,
+                    sender=self.__class__.__name__,
+                    name="Settings Changed",
+                    description="Indentation indicator was reset.",
+                    flow=SignalFlow.USER_INPUT,
+                )
+            )
         self.reset_save_button()
         self.saved.emit(
             SignalPayload(
@@ -258,7 +278,8 @@ class SettingsUITab(SettingsBaseTab):
                 flow=SignalFlow.USER_INPUT,
             )
         )
-        print("UI Settings reset")
+        if self.log_util is not None:
+            self.log_util.info("UI Settings reset")
 
     def _on_font_size_changed(self, index: int) -> None:
         value = self.font_size_combo.itemData(index, role=Qt.ItemDataRole.UserRole)
@@ -269,7 +290,8 @@ class SettingsUITab(SettingsBaseTab):
         if value < 15 or value > 25:
             return
 
-        print(f"_on_font_size_changed: index:{index} value:{value}")
+        if self.log_util is not None:
+            self.log_util.debug(f"_on_font_size_changed: index:{index} value:{value}")
         APP_THEME.font_size = value
         # Block signals on spinbox before refresh_theme to prevent re-triggering during apply_theme
         self.font_size_combo.blockSignals(True)
@@ -337,9 +359,10 @@ class SettingsUITab(SettingsBaseTab):
         )
         self._on_setting_changed()
 
-    def _save_ui_settings(self) -> None:
+    def _save_ui_settings(self) -> bool:
         """Save only UI tab settings."""
-        self.state.save_ui()
+        if not self._save_with_feedback(self.state.save_ui):
+            return False
         self.reset_save_button()
         self.saved.emit(
             SignalPayload(
@@ -350,7 +373,9 @@ class SettingsUITab(SettingsBaseTab):
                 flow=SignalFlow.USER_INPUT,
             )
         )
-        print("UI Settings saved")
+        if self.log_util is not None:
+            self.log_util.info("UI Settings saved")
+        return True
 
     def apply_theme(self) -> None:
         super().apply_theme()

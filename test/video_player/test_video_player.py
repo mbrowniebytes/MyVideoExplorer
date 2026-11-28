@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import os
-from unittest.mock import AsyncMock, MagicMock, patch
+import threading
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
 from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.video_player.video_launcher import LaunchOutcome
 from MyVideoExplorer.video_player.video_player import VideoPlayer
 
 
@@ -44,6 +45,41 @@ class TestVideoPlayer:
             (tmp_path / "featurette.avi").as_posix(),
         ]
 
+    def test_associated_video_should_reject_missing_explicit_file(
+        self, video_player, tmp_path
+    ):
+        missing_video = tmp_path / "missing.mkv"
+
+        assert (
+            video_player.video_finder.find_associated_video(str(missing_video)) is None
+        )
+
+    def test_associated_folder_video_should_use_natural_order(
+        self, video_player, tmp_path
+    ):
+        episode_ten = tmp_path / "Episode 10.mkv"
+        episode_two = tmp_path / "Episode 2.mkv"
+        episode_ten.touch()
+        episode_two.touch()
+
+        assert video_player.video_finder.find_associated_video(str(tmp_path)) == (
+            episode_two.as_posix()
+        )
+
+    def test_associated_image_should_use_documented_extension_priority(
+        self, video_player, tmp_path
+    ):
+        image = tmp_path / "Movie.jpg"
+        mp4 = tmp_path / "Movie.mp4"
+        mkv = tmp_path / "movie.MKV"
+        image.touch()
+        mp4.touch()
+        mkv.touch()
+
+        assert video_player.video_finder.find_associated_video(str(image)) == (
+            mkv.as_posix()
+        )
+
     @pytest.mark.asyncio
     async def test_configured_player_receives_associated_video_and_arguments(
         self, video_player
@@ -51,14 +87,20 @@ class TestVideoPlayer:
         video_player.video_finder.find_associated_video = MagicMock(
             return_value="/media/movie.mp4"
         )
+        launch_finished = asyncio.Event()
+
+        async def capture_launch(*_args):
+            launch_finished.set()
+            return LaunchOutcome(True)
 
         with patch.object(
             video_player.video_launcher, "play_via_player", new_callable=AsyncMock
         ) as mock_play:
+            mock_play.side_effect = capture_launch
             assert video_player.play_video_with_player(
                 "/players/custom.exe", "/media/movie.jpg", "--fullscreen"
             )
-            await asyncio.sleep(0)
+            await asyncio.wait_for(launch_finished.wait(), timeout=2)
 
         mock_play.assert_awaited_once_with(
             "/players/custom.exe", "/media/movie.mp4", "--fullscreen"
@@ -73,16 +115,22 @@ class TestVideoPlayer:
         )
         video_played = MagicMock()
         video_player.video_played.connect(video_played)
+        launch_finished = asyncio.Event()
+
+        async def capture_launch(*_args):
+            launch_finished.set()
+            return LaunchOutcome(True)
 
         with patch.object(
             video_player.video_launcher,
             "play_videos_via_player",
             new_callable=AsyncMock,
         ) as mock_play:
+            mock_play.side_effect = capture_launch
             assert video_player.play_folder_with_player(
                 "/players/vlc.exe", "/media/show", "--fullscreen"
             )
-            await asyncio.sleep(0)
+            await asyncio.wait_for(launch_finished.wait(), timeout=2)
 
         mock_play.assert_awaited_once_with(
             "/players/vlc.exe",
@@ -96,14 +144,20 @@ class TestVideoPlayer:
         video_player.video_finder.find_videos_in_folder = MagicMock(
             return_value=["/media/Episode 1.mkv", "/media/Episode 2.mkv"]
         )
+        launch_finished = asyncio.Event()
+
+        async def capture_launch(*_args):
+            launch_finished.set()
+            return LaunchOutcome(True)
 
         with patch.object(
             video_player.video_launcher,
             "play_videos_via_external_app",
             new_callable=AsyncMock,
         ) as mock_play:
+            mock_play.side_effect = capture_launch
             assert video_player.play_folder_with_external_app("/media/show")
-            await asyncio.sleep(0)
+            await asyncio.wait_for(launch_finished.wait(), timeout=2)
 
         mock_play.assert_awaited_once_with(
             ["/media/Episode 1.mkv", "/media/Episode 2.mkv"]
@@ -117,22 +171,28 @@ class TestVideoPlayer:
         video_player.video_finder.find_videos_in_folder_recursive = MagicMock(
             side_effect=[videos, videos[10:]]
         )
+        launch_finished = asyncio.Event()
+
+        async def capture_enqueue(*_args):
+            launch_finished.set()
+            return LaunchOutcome(True)
 
         with patch.object(
             video_player.video_launcher, "enqueue_via_player", new_callable=AsyncMock
         ) as mock_enqueue:
+            mock_enqueue.side_effect = capture_enqueue
             assert video_player.enqueue_playlist_from_folders(
                 ["/media", "/media/collection"],
                 "/players/vlc.exe",
                 "--fullscreen",
             )
-            await asyncio.sleep(0)
+            await asyncio.wait_for(launch_finished.wait(), timeout=2)
 
         video_player.video_finder.find_videos_in_folder_recursive.assert_any_call(
-            "/media"
+            "/media", ANY
         )
         video_player.video_finder.find_videos_in_folder_recursive.assert_any_call(
-            "/media/collection"
+            "/media/collection", ANY
         )
         mock_enqueue.assert_awaited_once_with(
             "/players/vlc.exe", videos, "--fullscreen"
@@ -155,12 +215,18 @@ class TestVideoPlayer:
         final_folder.mkdir()
         final_video = final_folder / "Movie 3.avi"
         final_video.touch()
+        launch_finished = asyncio.Event()
+
+        async def capture_launch(*_args):
+            launch_finished.set()
+            return LaunchOutcome(True)
 
         with patch.object(
             video_player.video_launcher,
             "play_videos_via_external_app",
             new_callable=AsyncMock,
         ) as mock_play:
+            mock_play.side_effect = capture_launch
             assert video_player.enqueue_playlist_from_folders(
                 [
                     str(empty_folder),
@@ -168,7 +234,7 @@ class TestVideoPlayer:
                     str(final_folder),
                 ]
             )
-            await asyncio.sleep(0)
+            await asyncio.wait_for(launch_finished.wait(), timeout=2)
 
         mock_play.assert_awaited_once_with(
             [
@@ -179,40 +245,201 @@ class TestVideoPlayer:
         )
 
     @pytest.mark.asyncio
-    @patch("os.listdir")
-    @patch("os.path.isfile")
-    async def test_play_video_finds_correct_file(
-        self, mock_isfile, mock_listdir, video_player
+    async def test_play_video_should_emit_started_only_after_process_creation(
+        self, video_player, tmp_path
     ):
-        mock_listdir.return_value = ["movie.mp4", "movie.jpg", "other.png"]
-        mock_isfile.return_value = True
+        video_file = tmp_path / "movie.mp4"
+        image_file = tmp_path / "movie.jpg"
+        video_file.touch()
+        image_file.touch()
+        requested = []
+        started = asyncio.Event()
+        signal_order = []
+        video_player.video_launch_requested.connect(
+            lambda path: (requested.append(path), signal_order.append("requested"))
+        )
+        video_player.video_launch_started.connect(
+            lambda _path: (started.set(), signal_order.append("started"))
+        )
 
-        video_player.set_folder_path("/test/folder")
-
-        # Mock the launcher's async method directly
         with patch.object(
             video_player.video_launcher, "play_via_external_app", new_callable=AsyncMock
         ) as mock_play:
-            # image_path matches movie.mp4 stem
-            await video_player.video_launcher.play_via_external_app("/test/folder")
+            mock_play.return_value = LaunchOutcome(True)
+            assert video_player.play_video(str(image_file))
+            await asyncio.wait_for(started.wait(), timeout=2)
 
-            os.path.normpath("/test/folder/movie.mp4")
-            # mock_play.assert_awaited_once_with(expected_path)
-            mock_play.assert_awaited_once()
+        mock_play.assert_awaited_once_with(video_file.as_posix())
+        assert requested == [str(image_file)]
+        assert signal_order == ["requested", "started"]
 
     @pytest.mark.asyncio
-    @patch("os.listdir")
-    @patch("os.path.isfile")
-    async def test_play_video_does_not_find_correct_file(
-        self, mock_isfile, mock_listdir, video_player
+    async def test_play_video_should_emit_failure_when_associated_video_is_missing(
+        self, video_player, tmp_path
     ):
-        mock_listdir.return_value = ["movie.srt", "movie.jpg", "other.png"]
-        mock_isfile.return_value = True
+        image_file = tmp_path / "movie.jpg"
+        image_file.touch()
+        failed = asyncio.Event()
+        failures = []
+        video_player.video_launch_failed.connect(
+            lambda path, message: (failures.append((path, message)), failed.set())
+        )
 
-        video_player.set_folder_path("/test/folder")
-        result = video_player.play_video()
+        with patch.object(
+            video_player.video_launcher, "play_via_external_app", new_callable=AsyncMock
+        ) as mock_play:
+            assert video_player.play_video(str(image_file))
+            await asyncio.wait_for(failed.wait(), timeout=2)
 
-        assert not result
+        mock_play.assert_not_awaited()
+        assert failures[0][0] == str(image_file)
+
+    @pytest.mark.asyncio
+    async def test_failed_process_creation_should_not_emit_started_or_played(
+        self, video_player, tmp_path
+    ):
+        video_file = tmp_path / "movie.mkv"
+        video_file.touch()
+        requested = MagicMock()
+        started = MagicMock()
+        played = MagicMock()
+        failed = asyncio.Event()
+        video_player.video_launch_requested.connect(requested)
+        video_player.video_launch_started.connect(started)
+        video_player.video_played.connect(played)
+        video_player.video_launch_failed.connect(lambda _path, _message: failed.set())
+
+        with patch.object(
+            video_player.video_launcher, "play_via_external_app", new_callable=AsyncMock
+        ) as mock_play:
+            mock_play.return_value = LaunchOutcome(False, "executable not found")
+            assert video_player.play_video(str(video_file))
+            await asyncio.wait_for(failed.wait(), timeout=2)
+
+        requested.assert_called_once_with(str(video_file))
+        started.assert_not_called()
+        played.assert_not_called()
+        error = mock_play.return_value.error
+        assert error is not None
+        assert "executable not found" in error
+
+    @pytest.mark.asyncio
+    async def test_recursive_discovery_should_not_block_and_should_preserve_folder_order(
+        self, video_player
+    ):
+        first_folder = "/library/first"
+        second_folder = "/library/second"
+        scan_started = threading.Event()
+        release_scan = threading.Event()
+        launch_finished = asyncio.Event()
+        discovered_paths = []
+
+        def find_videos(folder_path, _cancel_event):
+            scan_started.set()
+            assert release_scan.wait(timeout=2)
+            if folder_path == first_folder:
+                return [
+                    f"{first_folder}/Episode 2.mkv",
+                    f"{first_folder}/Episode 10.mkv",
+                ]
+            return [
+                f"{first_folder}/Episode 2.mkv",
+                f"{second_folder}/Episode 1.mkv",
+            ]
+
+        video_player.video_finder.find_videos_in_folder_recursive = MagicMock(
+            side_effect=find_videos
+        )
+
+        async def capture_launch(paths):
+            discovered_paths.extend(paths)
+            launch_finished.set()
+            return LaunchOutcome(True)
+
+        with patch.object(
+            video_player.video_launcher, "play_videos_via_external_app", capture_launch
+        ):
+            assert video_player.enqueue_playlist_from_folders(
+                [first_folder, second_folder]
+            )
+            await asyncio.wait_for(asyncio.to_thread(scan_started.wait), timeout=1)
+            await asyncio.sleep(0)
+            assert not launch_finished.is_set()
+            release_scan.set()
+            await asyncio.wait_for(launch_finished.wait(), timeout=2)
+
+        assert discovered_paths == [
+            f"{first_folder}/Episode 2.mkv",
+            f"{first_folder}/Episode 10.mkv",
+            f"{second_folder}/Episode 1.mkv",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_cancelled_recursive_discovery_should_not_launch_player(
+        self, video_player
+    ):
+        scan_started = threading.Event()
+        scan_cancelled = threading.Event()
+
+        def wait_until_cancelled(_folder_path, cancel_event):
+            scan_started.set()
+            cancel_event.wait(timeout=2)
+            scan_cancelled.set()
+            return ["/library/movie.mkv"]
+
+        video_player.video_finder.find_videos_in_folder_recursive = MagicMock(
+            side_effect=wait_until_cancelled
+        )
+
+        with patch.object(
+            video_player.video_launcher,
+            "play_videos_via_external_app",
+            new_callable=AsyncMock,
+        ) as mock_play:
+            assert video_player.enqueue_playlist_from_folders(["/library"])
+            await asyncio.wait_for(asyncio.to_thread(scan_started.wait), timeout=1)
+            video_player.shutdown()
+            await asyncio.wait_for(asyncio.to_thread(scan_cancelled.wait), timeout=1)
+            await asyncio.sleep(0)
+
+        mock_play.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_shutdown_during_launch_should_suppress_late_signals(
+        self, video_player, tmp_path
+    ):
+        video_file = tmp_path / "movie.mkv"
+        video_file.touch()
+        launch_entered = asyncio.Event()
+        finish_launch = asyncio.Event()
+        started = MagicMock()
+        played = MagicMock()
+        failed = MagicMock()
+        video_player.video_launch_started.connect(started)
+        video_player.video_played.connect(played)
+        video_player.video_launch_failed.connect(failed)
+
+        async def hold_launch(_path):
+            launch_entered.set()
+            await finish_launch.wait()
+            return LaunchOutcome(True)
+
+        with patch.object(
+            video_player.video_launcher,
+            "play_via_external_app",
+            side_effect=hold_launch,
+        ):
+            assert video_player.play_video(str(video_file))
+            await asyncio.wait_for(launch_entered.wait(), timeout=2)
+            video_player.shutdown()
+            finish_launch.set()
+            await asyncio.wait_for(
+                asyncio.gather(*tuple(video_player._launch_tasks)), timeout=2
+            )
+
+        started.assert_not_called()
+        played.assert_not_called()
+        failed.assert_not_called()
 
     def test_apply_theme(self, video_player, qtbot):
         video_player.build()

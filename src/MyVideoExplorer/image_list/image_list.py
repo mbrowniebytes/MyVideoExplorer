@@ -59,7 +59,6 @@ class ImageList(QWidget, ThemableMixin):
         if not image_path:
             self._reset_image_state()
             self._clear_preview()
-            self.clear_nfo()
             return
 
         if image_path == self.selected_image_path:
@@ -76,8 +75,8 @@ class ImageList(QWidget, ThemableMixin):
         else:
             msg = random.choice(self.lang.loading_messages)
             self.image_list_view.show_loading_state(msg)
+            self.clear_nfo()
         self._connect_internal_sigs()
-        self.clear_nfo()
         return self.image_list
 
     def _handle_wheel_step(self, payload: SignalPayload) -> None:
@@ -121,22 +120,44 @@ class ImageList(QWidget, ThemableMixin):
         self.image_list_view.double_click_requested.connect(self._handle_double_click)
         self._signals_connected = True
 
-    def refresh(self, folder_path: str | None) -> None:
-        if self.property("current_folder") == folder_path:
+    def refresh(self, folder_path: str | None, force: bool = False) -> None:
+        """Reload images when the folder changes or a refresh is forced.
+
+        A forced same-folder refresh keeps the current image if it is still
+        present, otherwise falling back to the folder poster or first image.
+        """
+        current_folder = self.property("current_folder")
+        if current_folder == folder_path and not force:
             return
-        self.image_list_view.show_loading_state()
+
+        preferred_image_path = (
+            self.selected_image_path
+            if force and current_folder == folder_path
+            else None
+        )
         self.setProperty("current_folder", folder_path)
-        self.update_image_from_folder(folder_path or "")
+        self.update_image_from_folder(
+            folder_path or "", preferred_image_path=preferred_image_path
+        )
 
     def request_next_image(self, step: int = 1) -> None:
+        """Move cyclically by ``step`` images and publish the chosen image.
+
+        Without a selection, positive steps start at the first image and
+        negative steps start from the last; zero selects the first image.
+        """
         if not self.images:
             return
 
-        current_index = self.selected_image_index
-        current_index = max(current_index, 0)
-
         nbr_images = len(self.images)
-        new_index = 0 if current_index + step >= nbr_images else current_index + step
+        if 0 <= self.selected_image_index < nbr_images:
+            new_index = (self.selected_image_index + step) % nbr_images
+        elif step > 0:
+            new_index = (step - 1) % nbr_images
+        elif step < 0:
+            new_index = step % nbr_images
+        else:
+            new_index = 0
 
         image_path = self.images[new_index]
         if not image_path:
@@ -174,7 +195,6 @@ class ImageList(QWidget, ThemableMixin):
         if not image_path or not self.file_util.is_image_file(image_path):
             self._reset_image_state()
             self._clear_preview()
-            self.clear_nfo()
             return False
 
         folder_path = FileUtils.parent(image_path)
@@ -182,8 +202,7 @@ class ImageList(QWidget, ThemableMixin):
 
         if not images:
             self._reset_image_state()
-            self._clear_preview()
-            self.clear_nfo()
+            self.image_list_view.show_empty_state()
             return False
 
         self.images = images
@@ -199,12 +218,12 @@ class ImageList(QWidget, ThemableMixin):
         return True
 
     def update_image_from_item(self, image_path: str) -> None:
-        # self.clear_nfo()
         self.image_list_view.show_loading_state()
         self._load_folder_images(image_path)
 
-    def update_image_from_folder(self, folder_path: str) -> None:
-        # self.clear_nfo()
+    def update_image_from_folder(
+        self, folder_path: str, preferred_image_path: str | None = None
+    ) -> None:
 
         if not folder_path:
             self._reset_image_state()
@@ -213,16 +232,14 @@ class ImageList(QWidget, ThemableMixin):
                     self.lang.ui.image_list.empty_state_no_media
                 )
             else:
-                self._clear_preview()
+                self.image_list_view.show_empty_state()
             return
 
         if not FileUtils.is_dir_accessible(folder_path):
             self._reset_image_state()
-            self.image_list_view.load_pixmap(None)
             self.image_list_view.show_empty_state(
                 self.lang.ui.image_list.empty_state_missing_folder
             )
-            self.clear_nfo()
             return
 
         self.image_list_view.show_loading_state()
@@ -232,10 +249,13 @@ class ImageList(QWidget, ThemableMixin):
         self.selected_image_path = ""
 
         if not images:
-            self._clear_preview()
+            self.image_list_view.show_empty_state()
             return
 
-        selected_image = poster_path if poster_path in images else images[0]
+        if preferred_image_path in images:
+            selected_image = preferred_image_path
+        else:
+            selected_image = poster_path if poster_path in images else images[0]
         self.selected_image_path = selected_image
         self.selected_image_index = images.index(selected_image)
         self.image_list_view.load_pixmap(selected_image)

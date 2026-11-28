@@ -1,4 +1,6 @@
-import re
+from __future__ import annotations
+
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,9 +17,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from MyVideoExplorer.db.db_scan import DbScanUtil
 from MyVideoExplorer.db.db_scan_worker import ScanWorker
 from MyVideoExplorer.lang.lang_loader import LangLoader
+from MyVideoExplorer.settings.settings_media_db import rename_media_database_file
+from MyVideoExplorer.settings.settings_media_stats_worker import (
+    SettingsMediaStatsWorker,
+)
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    retain_background_worker,
+)
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.file_util import FileUtil
@@ -28,10 +36,13 @@ from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 from MyVideoExplorer.widgets.folder_picker_widget import FolderPickerWidget
 from MyVideoExplorer.widgets.name_widget import NameWidget
 
+logger = logging.getLogger(__name__)
+
 
 class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
     config_changed = Signal(dict, str, Any)
     remove_requested = Signal(dict)
+    scan_started = Signal()
     scan_finished = Signal()
     scan_succeeded = Signal(dict)
     scan_stalled = Signal()
@@ -45,6 +56,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         nfo_util: NfoParseUtil,
         parent: QWidget | None = None,
         scan_timeout_seconds: Callable[[], int] | None = None,
+        validate_media_configs: Callable[[], list[str]] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -55,8 +67,13 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.scan_timeout_seconds = scan_timeout_seconds or (
             lambda: self.SCAN_STALL_TIMEOUT_MS // 1000
         )
+        self.validate_media_configs = validate_media_configs
         self.lang = LangLoader.get_lang("en")
         self.worker = None
+        self._stats_worker: SettingsMediaStatsWorker | None = None
+        self._stats_request_generation = 0
+        self._scan_error = False
+        self._scan_cancelled = False
         self._scan_stall_timer = QTimer(self)
         self._scan_stall_timer.setSingleShot(True)
         self._scan_stall_timer.setInterval(self.SCAN_STALL_TIMEOUT_MS)
@@ -64,6 +81,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
 
         self._build_ui()
         self.apply_theme()
+        self._refresh_stats_labels(self.media_config)
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -178,17 +196,17 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             )
         )
 
-        browse_btn = ActionButton(
+        self.browse_btn = ActionButton(
             self,
             icon_name="fa6s.folder-open",
             tooltip="Browse for media folder",
         )
-        browse_btn.clicked.connect(self.folder_picker.pick_folder)
+        self.browse_btn.clicked.connect(self.folder_picker.pick_folder)
 
         row2_layout = QHBoxLayout()
         row2_layout.setContentsMargins(0, 0, 0, 0)
         row2_layout.addWidget(self.folder_edit)
-        row2_layout.addWidget(browse_btn)
+        row2_layout.addWidget(self.browse_btn)
         row2_layout.addSpacing(10)
         row2_layout.addWidget(self.remove_btn)
 
@@ -198,15 +216,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.stats_layout = QHBoxLayout()
         self.stats_layout.setContentsMargins(0, 5, 0, 0)
 
-        db_path = self.get_db_path_callback(self.media_config)
-        stats = None
-        if db_path and Path(db_path).exists():
-            db_util = DbScanUtil(db_path)
-            stats = db_util.get_stats(self.media_config["path"])
-
-        last_scanned_short, last_scanned_full = self._format_last_scanned(
-            stats.last_scanned if stats else None
-        )
+        last_scanned_short, last_scanned_full = self._format_last_scanned(None)
 
         stats_icons = [
             "fa6s.folder",
@@ -227,15 +237,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             "fa6s.clock": f"Last Scanned: {last_scanned_full}",
         }
 
-        stats_data = [
-            str(stats.subfolders_count) if stats else "-",
-            str(stats.files_count) if stats else "-",
-            str(stats.images_count) if stats else "-",
-            str(stats.videos_count) if stats else "-",
-            str(stats.nfo_count) if stats else "-",
-            str(stats.other_count) if stats else "-",
-            last_scanned_short,
-        ]
+        stats_data = ["-", "-", "-", "-", "-", "-", last_scanned_short]
 
         for i, (icon_name, val) in enumerate(zip(stats_icons, stats_data)):
             pair_layout = QHBoxLayout()
@@ -309,16 +311,17 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         if custom_qss not in self.styleSheet():
             self.setStyleSheet(self.styleSheet() + custom_qss)
 
-    @staticmethod
-    def _safe_db_label(label: str) -> str:
-        text = str(label).strip()
-        if not text:
-            return ""
-        text = re.sub(r"[\\/:*?\"<>|]", "_", text)
-        text = re.sub(r"[^a-zA-Z0-9_.\-\s]", "_", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        text = text.strip(" ._-")
-        return text
+    def set_configuration_enabled(self, enabled: bool) -> None:
+        """Keep row data stable while its worker is scanning."""
+        for widget in (
+            self.label_edit,
+            self.type_combo,
+            self.icon_combo,
+            self.folder_edit,
+            self.browse_btn,
+            self.remove_btn,
+        ):
+            widget.setEnabled(enabled)
 
     def _rename_db_file_if_needed(self, media_config: dict[str, Any]) -> None:
         previous_label = str(media_config.get("_previous_label", "")).strip()
@@ -327,28 +330,9 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             media_config["_previous_label"] = current_label
             return
 
-        previous_db = f"db/media_{self._safe_db_label(previous_label)}.db"
-        current_db = f"db/media_{self._safe_db_label(current_label)}.db"
-
-        if previous_db == current_db:
-            media_config["_previous_label"] = current_label
-            return
-
-        if Path(current_db).exists() and not Path(previous_db).exists():
-            raise ValueError(
-                f"The database file '{Path(current_db).name}' already exists. "
-                "Choose a unique media name."
-            )
-
-        if Path(previous_db).exists():
-            try:
-                Path(previous_db).replace(current_db)
-            except OSError as exc:
-                raise OSError(
-                    f"Unable to rename database file from '{Path(previous_db).name}' to '{Path(current_db).name}'. "
-                    f"Original media name kept. Details: {exc}"
-                ) from exc
-
+        previous_db = Path(self.get_db_path_callback(media_config, previous_label))
+        current_db = Path(self.get_db_path_callback(media_config, current_label))
+        rename_media_database_file(previous_db, current_db)
         media_config["_previous_label"] = current_label
 
     def _refresh_scan_button_state(self) -> None:
@@ -356,7 +340,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             return
 
         label = self.label_edit.text().strip()
-        path = self.folder_edit.text().strip()
+        path = self.folder_edit.text()
         worker = getattr(self, "worker", None)
         is_running = worker is not None and worker.isRunning()
         self.scan_btn.setEnabled(bool(label) and bool(path) and not is_running)
@@ -382,7 +366,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
     @staticmethod
     def _format_scan_error(error: BaseException, media_config: dict[str, Any]) -> str:
         label = str(media_config.get("label", "")).strip()
-        folder = str(media_config.get("path", "")).strip()
+        folder = str(media_config.get("path", ""))
 
         if not label:
             return "Please enter a media name before scanning."
@@ -445,12 +429,42 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             return "n/a", "n/a"
 
     def _refresh_stats_labels(self, media_config: dict[str, Any]) -> None:
-        db_path = self.get_db_path_callback(media_config)
-        stats = None
-        if Path(db_path).exists():
-            db_util = DbScanUtil(db_path)
-            stats = db_util.get_stats(media_config["path"])
+        self._stats_request_generation += 1
+        generation = self._stats_request_generation
+        db_path = Path(str(self.get_db_path_callback(media_config)))
+        if not db_path.is_file():
+            self._apply_stats_values(None)
+            return
 
+        worker = SettingsMediaStatsWorker(
+            str(db_path), str(media_config.get("path", "")), generation
+        )
+        self._stats_worker = worker
+        retain_background_worker(worker)
+        worker.completed.connect(self._on_stats_completed)
+        worker.failed.connect(self._on_stats_failed)
+        worker.cancelled.connect(self._on_stats_cancelled)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_stats_completed(self, generation: int, stats: Any) -> None:
+        if generation != self._stats_request_generation:
+            return
+        self._stats_worker = None
+        self._apply_stats_values(stats)
+
+    def _on_stats_failed(self, generation: int, error: str) -> None:
+        if generation != self._stats_request_generation:
+            return
+        self._stats_worker = None
+        logger.warning("Unable to refresh media-folder statistics: %s", error)
+        self._apply_stats_values(None, error)
+
+    def _on_stats_cancelled(self, generation: int) -> None:
+        if generation == self._stats_request_generation:
+            self._stats_worker = None
+
+    def _apply_stats_values(self, stats: Any, error: str | None = None) -> None:
         last_scanned_short, last_scanned_full = self._format_last_scanned(
             stats.last_scanned if stats else None
         )
@@ -469,11 +483,25 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             if lbl:
                 lbl.setText(val)
                 if i == 6:
-                    lbl.setToolTip(f"Last Scanned: {last_scanned_full}")
+                    tooltip = f"Last Scanned: {last_scanned_full}"
+                    if error:
+                        tooltip = f"{tooltip}\n{error}"
+                    lbl.setToolTip(tooltip)
 
             icon_lbl = self.findChild(QLabel, f"stats_icon_{i}")
             if icon_lbl and i == 6:
-                icon_lbl.setToolTip(f"Last Scanned: {last_scanned_full}")
+                tooltip = f"Last Scanned: {last_scanned_full}"
+                if error:
+                    tooltip = f"{tooltip}\n{error}"
+                icon_lbl.setToolTip(tooltip)
+
+    def closeEvent(self, event) -> None:
+        self._stats_request_generation += 1
+        self._scan_cancelled = True
+        for worker in (self.worker, self._stats_worker):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+        super().closeEvent(event)
 
     def _reset_scan_stall_timeout(self, _progress: int | None = None) -> None:
         if self.worker is not None and self.worker.isRunning():
@@ -484,6 +512,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         if worker is None or not worker.isRunning():
             return
         self._scan_error = True
+        self._scan_cancelled = True
         self.scan_btn.setText("Stopping...")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
@@ -507,7 +536,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
     ) -> bool:
         self.apply_changes()
         label = str(media_config.get("label", "")).strip()
-        folder = str(media_config.get("path", "")).strip()
+        folder = str(media_config.get("path", ""))
         if not label or not folder:
             QMessageBox.warning(
                 self,
@@ -515,6 +544,19 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
                 "Please enter both a media name and a media folder before scanning.",
             )
             self._refresh_scan_button_state()
+            return False
+
+        validation_errors = (
+            self.validate_media_configs()
+            if self.validate_media_configs is not None
+            else []
+        )
+        if validation_errors:
+            QMessageBox.warning(
+                self,
+                self.lang.ui.settings.media.invalid_media_config_title,
+                "\n".join(validation_errors),
+            )
             return False
 
         try:
@@ -528,6 +570,9 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             return False
 
         self._scan_error = False
+        self._scan_cancelled = False
+        self._scan_active = False
+        self._scan_stage = self.lang.scan_progress["scanning_media_subfolders"]
         self.scan_btn.setText("Scan")
         scan_btn.setEnabled(False)
 
@@ -540,39 +585,47 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         progress_bar.setStyleSheet(APP_THEME.progress_bar_qss(active=True))
 
         self.worker = ScanWorker(media_config, self.file_util, self.nfo_util)
-        self.worker.progress_init.connect(lambda _val: progress_bar.setRange(0, 100))
+        retain_background_worker(self.worker)
+        self._scan_active = True
+        self.worker.progress_init.connect(self._on_scan_progress_init)
         self.worker.progress_updated.connect(progress_bar.setValue)
         self.worker.progress_updated.connect(self._reset_scan_stall_timeout)
-        stage_state = {"stage": self.lang.scan_progress["scanning_media_subfolders"]}
-        self.worker.progress_stage.connect(
-            lambda stage: stage_state.__setitem__("stage", stage)
-        )
-        self.worker.progress_updated.connect(
-            lambda val: progress_bar.setFormat(f"{stage_state['stage']} {val}%")
-        )
-        self.worker.error.connect(
-            lambda message: self._show_scan_error(
-                RuntimeError(message), media_config, progress_bar
-            )
-        )
-        self.worker.finished.connect(
-            lambda: self._on_scan_finished(scan_btn, progress_bar, media_config)
-        )
+        self.worker.progress_stage.connect(self._on_scan_progress_stage)
+        self.worker.progress_updated.connect(self._on_scan_progress_updated)
+        self.worker.error.connect(self._on_scan_error)
+        self.worker.cancelled.connect(self._on_scan_cancelled)
+        self.worker.finished.connect(self._on_scan_finished)
         self.worker.start()
+        self.scan_started.emit()
         timeout_seconds = self.scan_timeout_seconds()
         self._scan_stall_timer.setInterval(timeout_seconds * 1000)
         self._scan_stall_timer.start()
         return True
 
-    def _on_scan_finished(
-        self,
-        scan_btn: ActionButton,
-        progress_bar: QProgressBar,
-        media_config: dict[str, Any],
-    ) -> None:
+    def _on_scan_progress_init(self, _total: int) -> None:
+        self.progress_bar.setRange(0, 100)
+
+    def _on_scan_progress_stage(self, stage: str) -> None:
+        self._scan_stage = stage
+
+    def _on_scan_progress_updated(self, value: int) -> None:
+        self.progress_bar.setFormat(f"{self._scan_stage} {value}%")
+
+    def _on_scan_error(self, message: str) -> None:
+        self._show_scan_error(
+            RuntimeError(message), self.media_config, self.progress_bar
+        )
+
+    def _on_scan_cancelled(self) -> None:
+        self._scan_cancelled = True
+
+    def _on_scan_finished(self) -> None:
+        scan_btn = self.scan_btn
+        progress_bar = self.progress_bar
+        media_config = self.media_config
         self._scan_stall_timer.stop()
         try:
-            if getattr(self, "_scan_error", False):
+            if self._scan_error or self._scan_cancelled:
                 scan_btn.setText("Scan")
                 self._refresh_scan_button_state()
                 return
@@ -588,12 +641,17 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             self._refresh_stats_labels(media_config)
             self.scan_succeeded.emit(media_config)
         finally:
+            self._scan_active = False
+            worker = getattr(self, "worker", None)
+            self.worker = None
+            if worker is not None:
+                worker.deleteLater()
             self.scan_finished.emit()
 
     def start_scan(self) -> bool:
         """Programmatically trigger a scan on this media folder section."""
         label = str(self.media_config.get("label", "")).strip()
-        folder = str(self.media_config.get("path", "")).strip()
+        folder = str(self.media_config.get("path", ""))
         if not label or not folder:
             return False
         worker = getattr(self, "worker", None)

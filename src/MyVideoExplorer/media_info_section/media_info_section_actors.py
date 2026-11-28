@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pathlib
+from copy import deepcopy
 
 from PySide6.QtWidgets import QHeaderView, QSizePolicy, QVBoxLayout, QWidget
 
@@ -27,7 +28,7 @@ class MediaInfoActorsSection(ThemableMixin, QWidget):
         super().__init__(parent)
         self.log_util = log_util
 
-        self._current_actor_items: list[dict] = []
+        self._current_actor_items: list[dict] | None = None
         self.actors_title_widget: LabelValueWidget | None = None
         self.actors_table_widget: SimpleTableWidget | None = None
 
@@ -37,23 +38,28 @@ class MediaInfoActorsSection(ThemableMixin, QWidget):
         self._configure_section_layout()
 
     def build(self, actor_items: list[dict]) -> None:
-        if self._current_actor_items == actor_items:
+        actor_snapshot = deepcopy(actor_items)
+        if self._current_actor_items == actor_snapshot:
             return
 
-        self._current_actor_items = actor_items
-        actor_table_rows = self._build_actor_table_rows(actor_items)
+        actor_table_rows = self._build_actor_table_rows(actor_snapshot)
 
         if self.actors_table_widget is None:
             self._build_actors_table_section(actor_table_rows)
-            return
+        else:
+            self.actors_table_widget.update_rows(rows=actor_table_rows)
+            self.apply_theme()
 
-        self.actors_table_widget.update_rows(rows=actor_table_rows)
-        self.apply_theme()
+        self._current_actor_items = actor_snapshot
 
     def apply_theme(self) -> None:
-        super().apply_theme()
-        self.setStyleSheet(APP_THEME.table_qss())
+        if not APP_THEME.is_refreshing:
+            super().apply_theme()
+            return
+
         self.setStyleSheet(APP_THEME.bottom_border_qss())
+        if self.actors_table_widget is not None:
+            self.actors_table_widget.apply_theme()
 
     def _configure_section_frame(self) -> None:
         self.setObjectName("section_actors")

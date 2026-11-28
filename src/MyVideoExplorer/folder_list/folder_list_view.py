@@ -1,10 +1,13 @@
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QThreadPool, Signal
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.folder_list.folder_accessibility_check import (
+    FolderAccessibilityCheck,
+)
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
@@ -19,9 +22,11 @@ class FolderListView(QListWidget):
         self._empty_state_text = "No folders found."
         self._loading_state_text = "Loading..."
         self._signals_connected = False
+        self._accessibility_generation = 0
+        self._accessibility_workers: dict[int, FolderAccessibilityCheck] = {}
         self.connect_sigs()
 
-    def connect_sigs(self):
+    def connect_sigs(self) -> None:
         if self._signals_connected:
             return
         self.itemClicked.connect(self._on_item_clicked)
@@ -59,6 +64,7 @@ class FolderListView(QListWidget):
             del item
 
     def show_loading_state(self, folders: list[str] | None = None) -> None:
+        self._accessibility_generation += 1
         self.setUpdatesEnabled(False)
         try:
             text = self._loading_state_text
@@ -97,7 +103,11 @@ class FolderListView(QListWidget):
             self.setUpdatesEnabled(True)
 
     def add_folder_item(
-        self, item: FileUtilModel, icon_name: str = "fa6s.folder"
+        self,
+        item: FileUtilModel,
+        icon_name: str = "fa6s.folder",
+        *,
+        check_accessibility: bool = True,
     ) -> None:
         icon_name = item.icon_name or icon_name
         prefix = "  " * item.depth
@@ -110,13 +120,48 @@ class FolderListView(QListWidget):
         list_item.setData(Qt.ItemDataRole.UserRole, item.full_path)
         list_item.setData(Qt.ItemDataRole.UserRole + 1, icon_name)
         list_item.setData(Qt.ItemDataRole.UserRole + 2, item.icon_name)
-        if not FileUtils.is_dir_accessible(item.full_path):
-            list_item.setForeground(QColor("gray"))
-            list_item.setToolTip(
+        if check_accessibility:
+            self._set_accessibility_style(
+                list_item, FileUtils.is_dir_accessible(item.full_path)
+            )
+        self.addItem(list_item)
+
+    @staticmethod
+    def _set_accessibility_style(item: QListWidgetItem, is_accessible: bool) -> None:
+        if is_accessible:
+            item.setForeground(QBrush())
+            item.setToolTip("")
+        else:
+            item.setForeground(QColor("gray"))
+            item.setToolTip(
                 "This movie folder is missing or inaccessible. "
                 "Open Settings → Media and rescan your media folders."
             )
-        self.addItem(list_item)
+
+    def _check_accessibility_async(
+        self, generation: int, folder_items: list[FileUtilModel]
+    ) -> None:
+        worker = FolderAccessibilityCheck(
+            generation,
+            list(dict.fromkeys(item.full_path for item in folder_items)),
+        )
+        worker.signals.completed.connect(self._apply_accessibility_results)
+        self._accessibility_workers[generation] = worker
+        QThreadPool.globalInstance().start(worker)
+
+    def _apply_accessibility_results(
+        self, generation: int, results: dict[str, bool]
+    ) -> None:
+        self._accessibility_workers.pop(generation, None)
+        if generation != self._accessibility_generation:
+            return
+        for row in range(self.count()):
+            item = self.item(row)
+            if item is None:
+                continue
+            path = item.data(Qt.ItemDataRole.UserRole)
+            if path in results:
+                self._set_accessibility_style(item, results[path])
 
     def refresh_icons(self, get_icon_func) -> None:
         for row in range(self.count()):
@@ -141,9 +186,14 @@ class FolderListView(QListWidget):
                 self.setCurrentRow(-1)
             return
 
+        target_identity = FileUtils.path_identity(folder_path)
         for row in range(self.count()):
             item = self.item(row)
-            if item and item.data(Qt.ItemDataRole.UserRole) == folder_path:
+            if (
+                item
+                and FileUtils.path_identity(item.data(Qt.ItemDataRole.UserRole) or "")
+                == target_identity
+            ):
                 if self.currentRow() != row:
                     self.setCurrentRow(row)
                     self.scrollToItem(item)
@@ -160,14 +210,12 @@ class FolderListView(QListWidget):
         sort_option: str = "default",
     ) -> None:
         """Sorts and populates the FolderListView."""
-        print(f"FolderListView.populate_view: items={len(items)}")
+        self._accessibility_generation += 1
         self.setUpdatesEnabled(False)
         try:
             folder_items = [item for item in items if item.is_dir]
             if sort_option in {
                 "filter_sort",
-                "a_z",
-                "z_a",
                 "last_played",
                 "qty_played",
             } and any(item.sort_index is not None for item in folder_items):
@@ -177,14 +225,15 @@ class FolderListView(QListWidget):
                         if item.sort_index is not None
                         else float("inf"),
                         item.depth,
-                        FileUtils.normalize_path(item.full_path).casefold(),
+                        FileUtils.path_identity(item.full_path),
                     )
                 )
             else:
                 folder_items.sort(
-                    key=lambda item: FileUtils.normalize_path(
-                        item.full_path
-                    ).casefold(),
+                    key=lambda item: (
+                        FileUtils.normalize_path(item.full_path).casefold(),
+                        FileUtils.normalize_path(item.full_path),
+                    ),
                     reverse=sort_option == "z_a",
                 )
 
@@ -198,21 +247,41 @@ class FolderListView(QListWidget):
                         if get_icon_func
                         else "fa6s.folder"
                     )
-                    self.add_folder_item(item, icon_name)
+                    self.add_folder_item(item, icon_name, check_accessibility=False)
+                generation = self._accessibility_generation
+                self._check_accessibility_async(generation, folder_items)
 
             if on_complete:
-                on_complete(items)
+                on_complete(folder_items)
         finally:
             self.setUpdatesEnabled(True)
 
+    def folder_paths(self) -> list[str]:
+        """Return the folder paths in their current visible order."""
+        return [
+            path
+            for row in range(self.count())
+            if (item := self.item(row)) is not None
+            and (path := item.data(Qt.ItemDataRole.UserRole))
+        ]
+
     def select_next_folder(self, step: int = 1) -> None:
-        if self.count() == 0:
+        folder_rows = [
+            row
+            for row in range(self.count())
+            if (item := self.item(row)) is not None
+            and item.data(Qt.ItemDataRole.UserRole)
+        ]
+        if not folder_rows:
             return
 
         current_row = self.currentRow()
-        current_row = max(current_row, 0)
-
-        new_row = max(0, min(self.count() - 1, current_row + step))
+        if current_row not in folder_rows:
+            new_row = folder_rows[0] if step >= 0 else folder_rows[-1]
+        else:
+            current_index = folder_rows.index(current_row)
+            new_index = max(0, min(len(folder_rows) - 1, current_index + step))
+            new_row = folder_rows[new_index]
         item = self.item(new_row)
         if item is None:
             return

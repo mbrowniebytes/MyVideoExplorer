@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -29,4 +31,6 @@ class App:
         self.state_handler.initialize()
 
     def close(self) -> None:
+        self.container.close_scan_workers()
+        self.container.close_query_workers()
         self.state_handler.close()

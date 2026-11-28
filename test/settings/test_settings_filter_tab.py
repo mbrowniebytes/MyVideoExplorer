@@ -13,6 +13,11 @@ from PySide6.QtWidgets import QMessageBox, QPushButton, QSpinBox, QToolButton, Q
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search.filter_criteria_dialog import FilterCriteriaDialog
+from MyVideoExplorer.settings.export_schemas import (
+    ExportFilterItem,
+    ExportManualItem,
+    FilterExportPayload,
+)
 from MyVideoExplorer.settings.settings_filter_header import SettingsFilterHeader
 from MyVideoExplorer.settings.settings_filter_tab import SettingsFilterTab
 from MyVideoExplorer.settings.settings_state import SettingsState
@@ -366,6 +371,132 @@ def test_row_refresh_button_should_update_movie_count_off_gui_thread(qtbot, tmp_
     assert count_item.text() == "1"
 
 
+def test_refresh_requested_during_active_worker_should_run_afterward(
+    qtbot, tab, state, monkeypatch
+):
+    state.filter_store = MagicMock(spec=DbFilters)
+    workers = []
+
+    def create_worker(_store, names):
+        worker = MagicMock()
+        worker.names = list(names)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.FilterRefreshWorker",
+        create_worker,
+    )
+    tab._start_filter_refresh(["Alpha"], is_bulk=False)
+    tab._start_filter_refresh(["Beta"], is_bulk=False)
+
+    assert getattr(tab, "_pending_refreshes", []) == [(["Beta"], False)]
+
+    tab._on_filter_refresh_finished()
+    qtbot.waitUntil(lambda: len(workers) == 2)
+
+    assert workers[0].names == ["Alpha"]
+    assert workers[1].names == ["Beta"]
+
+
+def test_bulk_filter_refresh_should_notify_count_consumers(tab, state, monkeypatch):
+    state.filter_store = MagicMock(spec=DbFilters)
+    state.filter_counts_changed = MagicMock()
+    worker = MagicMock()
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.FilterRefreshWorker",
+        lambda *_args: worker,
+    )
+    tab._start_filter_refresh(["Alpha", "Beta"], is_bulk=True)
+    tab._on_filter_refreshed("Alpha")
+    state.filter_counts_changed.emit.reset_mock()
+
+    tab._on_filter_refresh_finished()
+
+    state.load_filters.assert_called_once_with()
+    state.filter_counts_changed.emit.assert_called_once_with()
+
+
+def test_filter_save_during_refresh_should_queue_latest_criteria_refresh(
+    qtbot, tab, state, monkeypatch
+):
+    state.filter_store = MagicMock(spec=DbFilters)
+    workers = []
+
+    def create_worker(_store, names):
+        worker = MagicMock()
+        worker.names = list(names)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.FilterRefreshWorker",
+        create_worker,
+    )
+    tab._start_filter_refresh(["Alpha"], is_bulk=False)
+    tab._persist_save(
+        "Alpha",
+        "Alpha",
+        [{"filter": "Title", "value": "latest"}],
+        "default",
+        [],
+        None,
+        True,
+    )
+
+    state.save_filter.assert_called_once_with(
+        "Alpha",
+        [{"filter": "Title", "value": "latest"}],
+        original_name="Alpha",
+        sort_option="default",
+        manual_items=None,
+        group_id=None,
+        is_visible=True,
+    )
+    assert tab._pending_refreshes == [(["Alpha"], False)]
+
+    tab._on_filter_refreshed("Alpha")
+    tab._on_filter_refresh_finished()
+    qtbot.waitUntil(lambda: len(workers) == 2)
+
+    assert workers[1].names == ["Alpha"]
+
+
+def test_filter_import_should_report_partial_application_failures(
+    tab, state, monkeypatch
+):
+    state.filter_store = MagicMock(spec=DbFilters)
+    state.filter_store.list_groups.return_value = []
+    state.filter_store.resolve_manual_items.side_effect = lambda items: items
+    state.save_filter.side_effect = [
+        None,
+        ValueError("Invalid filter criteria"),
+        RuntimeError("Catalog write failed"),
+    ]
+    payload = FilterExportPayload(
+        app_version="1.0",
+        groups=[],
+        filters=[
+            ExportFilterItem(name=name, filters=[], sort_option="default")
+            for name in ("Imported", "Invalid", "Unavailable")
+        ],
+    )
+    messages = []
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.QMessageBox.warning",
+        lambda *_args: messages.append(_args[-1]),
+    )
+
+    tab._on_import_data_ready(payload)
+    tab._on_import_finished()
+
+    assert state.save_filter.call_count == 3
+    assert len(messages) == 1
+    assert "1 filter imported" in messages[0]
+    assert "Invalid filter criteria" in messages[0]
+    assert "Catalog write failed" in messages[0]
+
+
 def test_add_filter_button_should_share_row_with_search_controls(tab):
     search_edit = tab._search_edit
     assert search_edit is not None
@@ -519,9 +650,10 @@ def test_manual_sort_editor_displays_video_order_controls(qtbot, tab, state):
         },
     ]
     state.filter_store = SimpleNamespace(
+        list_groups=list,
         db_filter=SimpleNamespace(
             matching_videos=lambda _filters, sort_option: list(results)
-        )
+        ),
     )
     tab.open_add_filter()
     dialog = _active_dialog(tab)
@@ -572,6 +704,42 @@ def test_manual_sort_editor_displays_video_order_controls(qtbot, tab, state):
     dialog.saved.connect(lambda *args: saved.append(args))
     dialog._on_save()
     assert [item["media_id"] for item in saved[0][3]] == [2, 1]
+
+
+def test_import_should_honor_manual_order_and_clear_group(tab, state):
+    state.filter_store = MagicMock()
+    state.filter_store.list_groups.return_value = []
+    state.filter_store.resolve_manual_items.side_effect = lambda items: items
+    payload = FilterExportPayload(
+        app_version="1.0",
+        groups=[],
+        filters=[
+            ExportFilterItem(
+                name="Imported",
+                filters=[],
+                sort_option="manual",
+                manual_items=[
+                    ExportManualItem(
+                        order_index=2, media_folder="/library", rel_path="two.mkv"
+                    ),
+                    ExportManualItem(
+                        order_index=1, media_folder="/library", rel_path="one.mkv"
+                    ),
+                ],
+            )
+        ],
+    )
+
+    tab._on_import_data_ready(payload)
+
+    resolved_items = state.filter_store.resolve_manual_items.call_args.args[0]
+    assert [item["rel_path"] for item in resolved_items] == ["one.mkv", "two.mkv"]
+    call_kwargs = state.save_filter.call_args.kwargs
+    assert call_kwargs["group_id"] is None
+    assert [item["rel_path"] for item in call_kwargs["manual_items"]] == [
+        "one.mkv",
+        "two.mkv",
+    ]
 
 
 def test_rebuild_needed_manual_filter_should_show_warning_icon(tab, state):
@@ -683,3 +851,343 @@ def test_system_filter_should_allow_sort_visibility_and_save_without_editing_cri
     assert saved_results[0][1] == [{"filter": "Folder", "value": "abc"}]
     assert saved_results[0][2] == "qty_played"
     assert saved_results[0][5] is False
+
+
+def test_copy_should_create_filter_from_latest_manual_preview(qtbot, tab, state):
+    old_item = {
+        "media_folder": "/media",
+        "media_id": 1,
+        "rel_path": "Film/old.mkv",
+        "file_path": "/media/Film/old.mkv",
+        "title": "Old",
+        "status": "exists",
+    }
+    new_item = {
+        "media_folder": "/media",
+        "media_id": 2,
+        "rel_path": "Film/new.mkv",
+        "file_path": "/media/Film/new.mkv",
+        "title": "New",
+        "status": "exists",
+    }
+
+    def matching_videos(filters, sort_option):
+        assert sort_option == "default"
+        value = filters[0]["value"]
+        return [old_item if value == "old" else new_item]
+
+    state.filter_store = SimpleNamespace(
+        list_groups=lambda: [{"name": "Favorites", "group_id": 17}],
+        get_manual_items=lambda _name: [old_item],
+        db_filter=SimpleNamespace(matching_videos=matching_videos),
+    )
+    state.saved_filters = [
+        {
+            "name": "Original",
+            "filters": [{"filter": "Title", "value": "old"}],
+            "sort_option": "manual",
+            "group_id": 17,
+            "is_visible": True,
+        }
+    ]
+    tab.open_edit_dialog(state.saved_filters[0])
+    dialog = _active_dialog(tab)
+    assert dialog._filter_table is not None
+    dialog._filter_table.setRowCount(0)
+    dialog._filter_table.add_filter("Title", "new")
+    dialog._filter_table._check_empty_state()
+
+    qtbot.mouseClick(_dialog_button(dialog, "Copy filter"), Qt.MouseButton.LeftButton)
+
+    qtbot.waitUntil(lambda: state.save_filter.called)
+    assert state.save_filter.call_args.args[0] == "Original - Copy"
+    assert state.save_filter.call_args.args[1] == [{"filter": "Title", "value": "new"}]
+    assert state.save_filter.call_args.kwargs["original_name"] is None
+    assert state.save_filter.call_args.kwargs["group_id"] == 17
+    assert [
+        item["media_id"] for item in state.save_filter.call_args.kwargs["manual_items"]
+    ] == [2]
+    assert state.saved_filters[0]["name"] == "Original"
+
+
+def test_failed_filter_save_should_restore_editor_for_retry(
+    qtbot, monkeypatch, tab, state
+):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    state.filter_store = SimpleNamespace(list_groups=list)
+    state.save_filter.side_effect = ValueError("A filter with this name already exists")
+    original = state.saved_filters[0]
+    tab.open_edit_dialog(original)
+    dialog = _active_dialog(tab)
+    assert dialog._name_edit is not None
+    dialog._name_edit.setText("Alpha Renamed")
+    assert dialog._filter_table is not None
+    dialog._filter_table.setRowCount(0)
+    dialog._filter_table.add_filter("Title", "pending edit")
+    dialog._filter_table._check_empty_state()
+
+    qtbot.mouseClick(_dialog_button(dialog, "Save"), Qt.MouseButton.LeftButton)
+
+    qtbot.waitUntil(
+        lambda: tab._active_dialog is not None and tab._active_dialog is not dialog
+    )
+    restored = _active_dialog(tab)
+    assert restored.original_name == "Alpha"
+    assert restored._name_edit is not None
+    assert restored._name_edit.text() == "Alpha Renamed"
+    assert state.saved_filters[0] is original
+
+    state.save_filter.side_effect = None
+    qtbot.mouseClick(_dialog_button(restored, "Save"), Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: state.save_filter.call_count == 2)
+    assert state.save_filter.call_args.kwargs["original_name"] == "Alpha"
+    assert state.save_filter.call_args.args[1] == [
+        {"filter": "Title", "value": "pending edit"}
+    ]
+
+
+def test_failed_copy_creation_should_restore_new_filter_for_retry(
+    qtbot, monkeypatch, tab, state
+):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    state.filter_store = SimpleNamespace(
+        list_groups=list,
+        get_manual_items=lambda _name: [],
+    )
+    state.save_filter.side_effect = ValueError("A filter with this name already exists")
+    original = state.saved_filters[0]
+    tab.open_edit_dialog(original)
+    dialog = _active_dialog(tab)
+
+    qtbot.mouseClick(_dialog_button(dialog, "Copy filter"), Qt.MouseButton.LeftButton)
+
+    qtbot.waitUntil(
+        lambda: tab._active_dialog is not None and tab._active_dialog is not dialog
+    )
+    restored = _active_dialog(tab)
+    assert restored.original_name == "Alpha - Copy"
+    assert restored._name_edit is not None
+    assert restored._name_edit.text() == "Alpha - Copy"
+    assert state.save_filter.call_args.kwargs["original_name"] is None
+    assert state.saved_filters[0] is original
+
+    state.save_filter.side_effect = None
+    qtbot.mouseClick(_dialog_button(restored, "Save"), Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: state.save_filter.call_count == 2)
+    assert state.save_filter.call_args.kwargs["original_name"] is None
+    assert state.saved_filters[0] is original
+
+
+def test_invalid_filter_name_should_keep_editor_open(qtbot, monkeypatch, tab, state):
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    state.filter_store = SimpleNamespace(list_groups=list)
+    tab.open_add_filter()
+    dialog = _active_dialog(tab)
+    assert dialog._name_edit is not None
+    dialog._name_edit.setText("invalid/name")
+
+    qtbot.mouseClick(_dialog_button(dialog, "Save"), Qt.MouseButton.LeftButton)
+
+    assert tab._active_dialog is dialog
+    state.save_filter.assert_not_called()
+
+
+def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
+    item = {
+        "media_folder": "/media",
+        "media_id": 7,
+        "rel_path": "Film/existing.mkv",
+        "file_path": "/media/Film/existing.mkv",
+        "title": "Existing",
+        "status": "exists",
+    }
+    new_item = {
+        "media_folder": "/library/one",
+        "media_id": 8,
+        "rel_path": "Film/new.mkv",
+        "file_path": "/library/one/Film/new.mkv",
+        "title": "New",
+        "status": "exists",
+    }
+
+    def matching_videos(filters, sort_option):
+        if filters and filters[0]["value"] == "after":
+            if not preview_restored[0]:
+                raise FileNotFoundError("/library/two/media.duckdb is unavailable")
+            return [item, new_item]
+        return [item]
+
+    preview_restored = [False]
+    db_filter = SimpleNamespace(matching_videos=matching_videos)
+    dialog = FilterCriteriaDialog(
+        genres=[],
+        media_configs=[
+            {"path": "/library/one"},
+            {"path": "/library/two"},
+        ],
+        state=SimpleNamespace(
+            filter_store=SimpleNamespace(list_groups=list, db_filter=db_filter)
+        ),
+        filters=[{"filter": "Title", "value": "before"}],
+        sort_option="manual",
+        manual_items=[item],
+        edit_mode=False,
+        lang=LangEn(),
+    )
+    qtbot.addWidget(dialog)
+    assert dialog._name_edit is not None
+    dialog._name_edit.setText("Manual filter")
+    saved = []
+    dialog.saved.connect(lambda *args: saved.append(args))
+    assert dialog._filter_table is not None
+    dialog._filter_table.setRowCount(0)
+    dialog._filter_table.add_filter("Title", "after")
+    dialog._filter_table._check_empty_state()
+    dialog._refresh_results()
+
+    assert dialog._results_complete is False
+    assert dialog._results_error_label is not None
+    assert (
+        "/library/two/media.duckdb is unavailable" in dialog._results_error_label.text()
+    )
+    assert [result["media_id"] for result in dialog._result_items] == [7]
+    dialog._on_save()
+    assert dialog.result() == 0
+    assert saved == []
+
+    preview_restored[0] = True
+    dialog._refresh_results()
+    assert dialog._results_complete is True
+    dialog._on_save()
+    assert len(saved) == 1
+    assert saved[0][1] == [{"filter": "Title", "value": "after"}]
+    assert [result["media_id"] for result in saved[0][3]] == [7, 8]
+
+
+def test_manual_order_capture_should_flatten_nested_drop_shapes(qtbot, tab, state):
+    items = [
+        {
+            "media_folder": "/media",
+            "media_id": media_id,
+            "rel_path": f"Film/{title}.mkv",
+            "file_path": f"/media/Film/{title}.mkv",
+            "title": title,
+            "status": "exists",
+        }
+        for media_id, title in ((1, "First"), (2, "Second"))
+    ]
+    state.filter_store = SimpleNamespace(
+        list_groups=list,
+        db_filter=SimpleNamespace(matching_videos=lambda _filters, sort_option: items),
+    )
+    tab.open_add_filter()
+    dialog = _active_dialog(tab)
+    assert dialog._sort_combo is not None
+    dialog._sort_combo.setCurrentIndex(dialog._sort_combo.findData("manual"))
+    tree = dialog._results_tree
+    assert tree is not None
+    folder = tree.topLevelItem(0)
+    assert folder is not None and folder.childCount() == 2
+    first = folder.takeChild(0)
+    second = folder.child(0)
+    assert first is not None and second is not None
+    second.addChild(first)
+
+    dialog._capture_results_order()
+
+    assert [item["media_id"] for item in dialog._result_items] == [2, 1]
+    saved = []
+    assert dialog._name_edit is not None
+    dialog._name_edit.setText("Manual order")
+    dialog.saved.connect(lambda *args: saved.append(args))
+    dialog._on_save()
+    assert [item["media_id"] for item in saved[0][3]] == [2, 1]
+
+
+def test_manual_order_capture_should_preserve_cross_folder_and_repeated_groups(
+    qtbot, tab, state
+):
+    items = [
+        {
+            "media_folder": "/media",
+            "media_id": media_id,
+            "rel_path": f"{folder}/{title}.mkv",
+            "file_path": f"/media/{folder}/{title}.mkv",
+            "title": title,
+            "status": "exists",
+        }
+        for media_id, folder, title in (
+            (1, "A", "First"),
+            (2, "B", "Second"),
+            (3, "A", "Third"),
+        )
+    ]
+    state.filter_store = SimpleNamespace(
+        list_groups=list,
+        db_filter=SimpleNamespace(matching_videos=lambda _filters, sort_option: items),
+    )
+    tab.open_add_filter()
+    dialog = _active_dialog(tab)
+    assert dialog._sort_combo is not None
+    dialog._sort_combo.setCurrentIndex(dialog._sort_combo.findData("manual"))
+    tree = dialog._results_tree
+    assert tree is not None and tree.topLevelItemCount() == 3
+    first_group = tree.topLevelItem(0)
+    second_group = tree.topLevelItem(1)
+    assert first_group is not None and second_group is not None
+    moved_video = second_group.takeChild(0)
+    assert moved_video is not None
+    first_group.addChild(moved_video)
+
+    dialog._capture_results_order()
+
+    assert [item["media_id"] for item in dialog._result_items] == [1, 2, 3]
+    assert tree.topLevelItemCount() == 3
+    saved = []
+    assert dialog._name_edit is not None
+    dialog._name_edit.setText("Interleaved folders")
+    dialog.saved.connect(lambda *args: saved.append(args))
+    dialog._on_save()
+    assert [item["media_id"] for item in saved[0][3]] == [1, 2, 3]
+
+
+def test_group_selection_should_reject_unknown_text_and_report_load_errors(
+    qtbot, caplog
+):
+    store = SimpleNamespace(list_groups=lambda: [{"name": "Favorites", "group_id": 17}])
+    dialog = FilterCriteriaDialog(
+        genres=[],
+        media_configs=[],
+        state=SimpleNamespace(filter_store=store),
+        group_id=17,
+        lang=LangEn(),
+    )
+    qtbot.addWidget(dialog)
+    assert dialog._group_combo is not None
+    assert dialog._get_selected_group_id() == 17
+    dialog._group_combo.setEditText("Unknown group")
+    with pytest.raises(ValueError, match="Unknown group"):
+        dialog._get_selected_group_id()
+    dialog._group_combo.setEditText("")
+    assert dialog._get_selected_group_id() is None
+
+    def fail_to_load_groups():
+        raise OSError("catalog is unavailable")
+
+    failed_dialog = FilterCriteriaDialog(
+        genres=[],
+        media_configs=[],
+        state=SimpleNamespace(
+            filter_store=SimpleNamespace(list_groups=fail_to_load_groups)
+        ),
+        lang=LangEn(),
+    )
+    qtbot.addWidget(failed_dialog)
+    assert failed_dialog._group_error_label is not None
+    assert "catalog is unavailable" in failed_dialog._group_error_label.text()
+    assert "catalog is unavailable" in caplog.text
+    assert failed_dialog._name_edit is not None
+    failed_dialog._name_edit.setText("Filter")
+    failed_dialog._on_save()
+    assert failed_dialog.result() == 0
+    assert not hasattr(failed_dialog._state, "save_filter")

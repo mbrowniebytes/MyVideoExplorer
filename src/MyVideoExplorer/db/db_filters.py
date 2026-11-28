@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any, cast
@@ -28,6 +29,13 @@ FILTER_SORT_OPTIONS = {
 }
 
 
+class _UnsetValue:
+    __slots__ = ()
+
+
+GROUP_ID_UNSET = _UnsetValue()
+
+
 class DbFilters:
     """Persist saved filters, cached counts, and optional manual video ordering."""
 
@@ -44,6 +52,14 @@ class DbFilters:
         self.db_filter = DbFilter(settings_state, self.path_utils)
         self._lock = threading.Lock()
         self._initialize()
+
+    def _path_match_sql(self, column: str) -> str:
+        return f"lower({column}) = lower(?)" if os.name == "nt" else f"{column} = ?"
+
+    def _path_list_match_sql(self, column: str) -> str:
+        if os.name == "nt":
+            return f"lower({column}) IN (SELECT lower(unnest(?::VARCHAR[])))"
+        return f"{column} IN (SELECT unnest(?::VARCHAR[]))"
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
         return duckdb.connect(self.path_utils.normalize_path(self.db_path))
@@ -64,27 +80,20 @@ class DbFilters:
         sort_option = str(record.get("sort_option", "default"))
         if not name or not isinstance(criteria, list):
             raise ValueError("Saved filters must have a name and a criteria list.")
+        is_valid, error_message = validate_name(name)
+        if not is_valid:
+            raise ValueError(error_message)
         if sort_option not in FILTER_SORT_OPTIONS:
             raise ValueError(f"Unknown saved-filter sort option: {sort_option}")
         return name, criteria, sort_option
 
     @staticmethod
-    def _replace_manual_list(
-        con: duckdb.DuckDBPyConnection,
-        filter_id: int,
+    def _normalize_manual_items(
         items: list[dict[str, Any]],
-    ) -> None:
-        con.execute(
-            """
-            UPDATE filter_manual_list
-            SET order_index = -order_index - 1
-            WHERE filter_id = ?
-            """,
-            (filter_id,),
-        )
-        con.execute("DELETE FROM filter_manual_list WHERE filter_id = ?", (filter_id,))
-        for order_index, item in enumerate(items, start=1):
-            media_folder = str(item.get("media_folder", "")).strip()
+    ) -> list[dict[str, Any]]:
+        normalized_items = []
+        for item in items:
+            media_folder = str(item.get("media_folder", ""))
             rel_path = FileUtils.normalize_path(str(item.get("rel_path", "")))
             media_id = item.get("media_id")
             status = str(item.get("status", "exists"))
@@ -94,11 +103,39 @@ class DbFilters:
                 )
             if status not in {"exists", "missing"}:
                 raise ValueError(f"Invalid manual filter entry status: {status}")
-            # media_id may be None for entries imported from older exports;
-            # store 0 as a placeholder — the entry will be resolved on next refresh
-            effective_media_id = int(media_id) if media_id is not None else 0
             if media_id is None:
                 status = "missing"
+                effective_media_id = 0
+            else:
+                effective_media_id = int(media_id)
+            normalized_items.append(
+                {
+                    **item,
+                    "media_folder": FileUtils.normalize_path(media_folder),
+                    "media_id": effective_media_id,
+                    "rel_path": rel_path,
+                    "status": status,
+                }
+            )
+        return normalized_items
+
+    @staticmethod
+    def _replace_manual_list(
+        con: duckdb.DuckDBPyConnection,
+        filter_id: int,
+        items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        normalized_items = DbFilters._normalize_manual_items(items)
+        con.execute(
+            """
+            UPDATE filter_manual_list
+            SET order_index = -order_index - 1
+            WHERE filter_id = ?
+            """,
+            (filter_id,),
+        )
+        con.execute("DELETE FROM filter_manual_list WHERE filter_id = ?", (filter_id,))
+        for order_index, item in enumerate(normalized_items, start=1):
             con.execute(
                 """
                 INSERT INTO filter_manual_list
@@ -108,12 +145,13 @@ class DbFilters:
                 (
                     filter_id,
                     order_index,
-                    media_folder,
-                    effective_media_id,
-                    rel_path,
-                    status,
+                    item["media_folder"],
+                    item["media_id"],
+                    item["rel_path"],
+                    item["status"],
                 ),
             )
+        return normalized_items
 
     def _replace_all(
         self, con: duckdb.DuckDBPyConnection, records: list[dict[str, Any]]
@@ -123,9 +161,10 @@ class DbFilters:
             "sort_option, needs_rebuild, group_id, is_system, is_visible, last_modified "
             "FROM media_filters"
         ).fetchall()
-        existing = {
-            row[1]: {
+        existing: dict[str, dict[str, Any]] = {
+            row[1].casefold(): {
                 "filter_id": row[0],
+                "name": row[1],
                 "criteria": json.loads(row[2]),
                 "folder_counts": row[3] or {},
                 "total_count": row[4],
@@ -140,71 +179,118 @@ class DbFilters:
         }
 
         seen: set[str] = set()
+        retained_ids: list[int] = []
         for order, record in enumerate(records):
             name, criteria, sort_option = self._normalize_record(record)
-            group_id = record.get("group_id")
-            is_system = bool(record.get("is_system", False))
-            is_visible = bool(record.get("is_visible", True))
-            if name in seen:
+            name_key = name.casefold()
+            if name_key in seen:
                 raise ValueError(f"Duplicate saved filter name: {name}")
-            seen.add(name)
-            old = existing.get(name)
+            seen.add(name_key)
+            old = existing.get(name_key)
+            group_id = (
+                record["group_id"]
+                if "group_id" in record
+                else old.get("group_id")
+                if old
+                else None
+            )
+            if group_id is not None:
+                group_id = int(group_id)
+            is_system = bool(
+                record.get("is_system", old.get("is_system", False) if old else False)
+            )
+            if old and old["is_system"]:
+                is_system = True
+            is_visible = bool(
+                record["is_visible"]
+                if "is_visible" in record
+                else old.get("is_visible", True)
+                if old
+                else True
+            )
             folder_counts: dict[str, int] = {}
             total_count: int | None = None
             if old and old["criteria"] == criteria:
                 folder_counts = cast("dict[str, int]", old["folder_counts"])
                 total_count = cast("int | None", old["total_count"])
-            filter_id = old["filter_id"] if old else SnowflakeIdGenerator().generate()
-            needs_rebuild = bool(old and old["needs_rebuild"])
-            if old and old["criteria"] != criteria and sort_option == "manual":
-                needs_rebuild = True
-            # Preserve group/is_system/is_visible from existing record if not provided
-            if old and group_id is None:
-                group_id = old.get("group_id")
-            if old and not is_system and old.get("is_system"):
-                is_system = True
-            if old and is_visible and not old.get("is_visible", True):
-                is_visible = False
+            filter_id = (
+                int(old["filter_id"]) if old else SnowflakeIdGenerator().generate()
+            )
+            retained_ids.append(filter_id)
+            manual_items = record.get("manual_items")
+            normalized_manual_items: list[dict[str, Any]] | None = None
+            if manual_items is not None and sort_option == "manual":
+                if not isinstance(manual_items, list):
+                    raise ValueError("Manual filter entries must be a list.")
+                normalized_manual_items = self._normalize_manual_items(manual_items)
+            if normalized_manual_items is not None:
+                needs_rebuild = any(
+                    item["status"] == "missing" for item in normalized_manual_items
+                )
+            else:
+                needs_rebuild = bool(old and old["needs_rebuild"])
+                if sort_option == "manual" and (
+                    old is None or old["criteria"] != criteria
+                ):
+                    needs_rebuild = True
             keys = list(folder_counts)
             values = [int(folder_counts[key]) for key in keys]
-            con.execute(
-                """
-                INSERT INTO media_filters
-                    (filter_id, name, criteria, folder_counts, total_count, sort_order,
-                     sort_option, needs_rebuild, group_id, is_system, is_visible, last_modified)
-                VALUES (?, ?, ?::JSON, map(?::VARCHAR[], ?::BIGINT[]), ?, ?, ?, ?, ?, ?, ?, now())
-                ON CONFLICT (name) DO UPDATE SET
-                    criteria = excluded.criteria,
-                    folder_counts = excluded.folder_counts,
-                    total_count = excluded.total_count,
-                    sort_order = excluded.sort_order,
-                    sort_option = excluded.sort_option,
-                    needs_rebuild = excluded.needs_rebuild,
-                    group_id = excluded.group_id,
-                    is_system = excluded.is_system,
-                    is_visible = excluded.is_visible,
-                    last_modified = now()
-                """,
-                (
-                    filter_id,
-                    name,
-                    self._serialize_criteria(criteria),
-                    keys,
-                    values,
-                    total_count,
-                    order,
-                    sort_option,
-                    needs_rebuild,
-                    group_id,
-                    is_system,
-                    is_visible,
-                ),
-            )
+            if old:
+                con.execute(
+                    """
+                    UPDATE media_filters
+                    SET name = ?, criteria = ?::JSON,
+                        folder_counts = map(?::VARCHAR[], ?::BIGINT[]),
+                        total_count = ?, sort_order = ?, sort_option = ?,
+                        needs_rebuild = ?, group_id = ?, is_system = ?,
+                        is_visible = ?, last_modified = now()
+                    WHERE filter_id = ?
+                    """,
+                    (
+                        name,
+                        self._serialize_criteria(criteria),
+                        keys,
+                        values,
+                        total_count,
+                        order,
+                        sort_option,
+                        needs_rebuild,
+                        group_id,
+                        is_system,
+                        is_visible,
+                        filter_id,
+                    ),
+                )
+            else:
+                con.execute(
+                    """
+                    INSERT INTO media_filters
+                        (filter_id, name, criteria, folder_counts, total_count, sort_order,
+                         sort_option, needs_rebuild, group_id, is_system, is_visible, last_modified)
+                    VALUES (?, ?, ?::JSON, map(?::VARCHAR[], ?::BIGINT[]), ?, ?, ?, ?, ?, ?, ?, now())
+                    """,
+                    (
+                        filter_id,
+                        name,
+                        self._serialize_criteria(criteria),
+                        keys,
+                        values,
+                        total_count,
+                        order,
+                        sort_option,
+                        needs_rebuild,
+                        group_id,
+                        is_system,
+                        is_visible,
+                    ),
+                )
+            if normalized_manual_items is not None:
+                self._replace_manual_list(con, filter_id, normalized_manual_items)
 
-        if seen:
+        if retained_ids:
             con.execute(
-                "DELETE FROM media_filters WHERE name NOT IN (SELECT unnest(?))",
-                (list(seen),),
+                "DELETE FROM media_filters WHERE filter_id NOT IN (SELECT unnest(?::BIGINT[]))",
+                (retained_ids,),
             )
         else:
             con.execute("DELETE FROM media_filters")
@@ -240,6 +326,26 @@ class DbFilters:
             for name, criteria, folder_counts, total_count, sort_option, needs_rebuild, group_id, is_system, is_visible, last_modified, group_name in rows
         ]
 
+    def is_data_migration_complete(self, migration_key: str) -> bool:
+        """Check whether a one-time catalog data migration has completed."""
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT 1 FROM filter_data_migrations WHERE migration_key = ?",
+                (migration_key,),
+            ).fetchone()
+        return row is not None
+
+    def mark_data_migration_complete(self, migration_key: str) -> None:
+        """Persist completion only after a catalog data migration succeeds."""
+        if not migration_key.strip():
+            raise ValueError("A data migration requires a non-empty key.")
+        with self._connect() as con:
+            con.execute(
+                "INSERT INTO filter_data_migrations (migration_key) VALUES (?) "
+                "ON CONFLICT (migration_key) DO NOTHING",
+                (migration_key,),
+            )
+
     def replace_all(self, records: list[dict[str, Any]]) -> None:
         backup_database(str(self.db_path))
         with self._connect() as con:
@@ -258,21 +364,14 @@ class DbFilters:
         original_name: str | None = None,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,
-        group_id: int | None = None,
+        group_id: int | None | _UnsetValue = GROUP_ID_UNSET,
         is_system: bool = False,
         is_visible: bool = True,
     ) -> None:
         backup_database(str(self.db_path))
-        name = name.strip()
-        if not name:
-            raise ValueError("A saved filter name cannot be empty.")
-
-        # Validate name characters
-        is_valid, error_msg = validate_name(name)
-        if not is_valid:
-            raise ValueError(error_msg)
-        if sort_option not in FILTER_SORT_OPTIONS:
-            raise ValueError(f"Unknown saved-filter sort option: {sort_option}")
+        name, criteria, sort_option = self._normalize_record(
+            {"name": name, "filters": criteria, "sort_option": sort_option}
+        )
 
         serialized = self._serialize_criteria(criteria)
 
@@ -282,9 +381,18 @@ class DbFilters:
                 old_name = original_name or name
                 old = con.execute(
                     "SELECT filter_id, criteria, group_id, is_system, is_visible "
-                    "FROM media_filters WHERE name = ?",
+                    "FROM media_filters WHERE lower(name) = lower(?)",
                     (old_name,),
                 ).fetchone()
+                exact_match = con.execute(
+                    "SELECT 1 FROM media_filters WHERE name = ?",
+                    (name,),
+                ).fetchone()
+                if old is not None and exact_match is None and original_name is None:
+                    raise ValueError(
+                        f"A filter with the name '{name}' already exists. "
+                        "Filter names must be unique (case-insensitive)."
+                    )
 
                 # Check for case-insensitive duplicate names
                 existing_names = con.execute(
@@ -314,6 +422,9 @@ class DbFilters:
                 if old:
                     old_filter_id = old[0]
                     old_group_id = old[2] if len(old) > 2 else None
+                    stored_group_id = (
+                        old_group_id if group_id is GROUP_ID_UNSET else group_id
+                    )
                     same_criteria = json.loads(old[1]) == criteria
                     if same_criteria:
                         con.execute(
@@ -323,7 +434,7 @@ class DbFilters:
                             (
                                 name,
                                 sort_option,
-                                group_id if group_id is not None else old_group_id,
+                                stored_group_id,
                                 is_visible,
                                 old_filter_id,
                             ),
@@ -347,7 +458,7 @@ class DbFilters:
                                 [],
                                 sort_option,
                                 sort_option == "manual",
-                                group_id if group_id is not None else old_group_id,
+                                stored_group_id,
                                 is_visible,
                                 old_filter_id,
                             ),
@@ -355,14 +466,16 @@ class DbFilters:
                     # Always update manual_items when provided for manual sort filters,
                     # even if criteria are unchanged (e.g. during import)
                     if manual_items is not None and sort_option == "manual":
-                        self._replace_manual_list(con, int(old_filter_id), manual_items)
+                        normalized_items = self._replace_manual_list(
+                            con, int(old_filter_id), manual_items
+                        )
                         con.execute(
                             "UPDATE media_filters SET needs_rebuild = ? "
                             "WHERE filter_id = ?",
                             (
                                 any(
-                                    item.get("status", "exists") == "missing"
-                                    for item in manual_items
+                                    item["status"] == "missing"
+                                    for item in normalized_items
                                 ),
                                 old_filter_id,
                             ),
@@ -375,6 +488,7 @@ class DbFilters:
                         raise RuntimeError("Unable to determine saved-filter ordering.")
                     next_order = order_row[0]
                     filter_id = SnowflakeIdGenerator().generate()
+                    stored_group_id = None if group_id is GROUP_ID_UNSET else group_id
                     con.execute(
                         """
                         INSERT INTO media_filters
@@ -393,20 +507,22 @@ class DbFilters:
                             next_order,
                             sort_option,
                             sort_option == "manual" and manual_items is None,
-                            group_id,
+                            stored_group_id,
                             is_system,
                             is_visible,
                         ),
                     )
                     if manual_items is not None and sort_option == "manual":
-                        self._replace_manual_list(con, filter_id, manual_items)
+                        normalized_items = self._replace_manual_list(
+                            con, filter_id, manual_items
+                        )
                         con.execute(
                             "UPDATE media_filters SET needs_rebuild = ? "
                             "WHERE filter_id = ?",
                             (
                                 any(
-                                    item.get("status", "exists") == "missing"
-                                    for item in manual_items
+                                    item["status"] == "missing"
+                                    for item in normalized_items
                                 ),
                                 filter_id,
                             ),
@@ -499,25 +615,27 @@ class DbFilters:
         if not items:
             return items
 
-        # Group items by media_folder so we can query each media database once
-        items_by_folder: dict[str, list[dict[str, Any]]] = {}
-        for item in items:
-            folder = self.path_utils.normalize_path(
-                str(item.get("media_folder", "")).strip()
-            )
-            if folder:
-                items_by_folder.setdefault(folder, []).append(item)
+        # Group item indices by media_folder so batched lookups retain input order.
+        items_by_folder: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        resolved_items: list[dict[str, Any] | None] = [None] * len(items)
+        for index, item in enumerate(items):
+            folder = self.path_utils.normalize_path(str(item.get("media_folder", "")))
+            if not folder:
+                item["media_id"] = 0
+                item["status"] = "missing"
+                resolved_items[index] = item
+                continue
+            items_by_folder.setdefault(folder, []).append((index, item))
 
-        resolved_items: list[dict[str, Any]] = []
-        for folder, folder_items in items_by_folder.items():
+        for folder, indexed_items in items_by_folder.items():
             # Find the matching media config and database
-            root = folder.casefold()
+            root = self.path_utils.path_identity(folder)
             configs = [
                 config
                 for config in (getattr(self.settings_state, "media_configs", []) or [])
-                if self.path_utils.normalize_path(
-                    str(config.get("path", ""))
-                ).casefold()
+                if self.path_utils.path_identity(
+                    self.path_utils.normalize_path(str(config.get("path", "")))
+                )
                 == root
             ]
             if not configs:
@@ -525,10 +643,10 @@ class DbFilters:
                     "No configured media folder matches: %s — manual items will be marked missing",
                     folder,
                 )
-                for item in folder_items:
+                for index, item in indexed_items:
                     item["media_id"] = 0
                     item["status"] = "missing"
-                resolved_items.extend(folder_items)
+                    resolved_items[index] = item
                 continue
 
             db_path = self.settings_state.get_db_path(configs[0])
@@ -538,18 +656,16 @@ class DbFilters:
                     "Media database does not exist: %s — manual items will be marked missing",
                     normalized_db_path,
                 )
-                for item in folder_items:
+                for index, item in indexed_items:
                     item["media_id"] = 0
                     item["status"] = "missing"
-                resolved_items.extend(folder_items)
+                    resolved_items[index] = item
                 continue
 
             # Build full file paths and query the media database
             file_paths: list[str] = []
-            for item in folder_items:
-                rel_path = self.path_utils.normalize_path(
-                    str(item.get("rel_path", "")).strip()
-                )
+            for index, item in indexed_items:
+                rel_path = self.path_utils.normalize_path(str(item.get("rel_path", "")))
                 full_path = self.path_utils.normalize_path(
                     f"{folder}/{rel_path.lstrip('/')}"
                 )
@@ -557,51 +673,48 @@ class DbFilters:
 
             with duckdb.connect(normalized_db_path) as media_con:
                 resolved_rows = media_con.execute(
-                    """
+                    f"""
                     SELECT id, file_path
                     FROM media_file
-                    WHERE lower(file_path) IN (
-                        SELECT lower(unnest(?::VARCHAR[]))
-                    )
+                    WHERE {self._path_list_match_sql("file_path")}
                     """,
                     (file_paths,),
                 ).fetchall()
 
             resolved_map = {
-                self.path_utils.normalize_path(file_path).casefold(): int(media_id)
+                self.path_utils.path_identity(
+                    self.path_utils.normalize_path(file_path)
+                ): int(media_id)
                 for media_id, file_path in resolved_rows
             }
 
-            for item in folder_items:
-                rel_path = self.path_utils.normalize_path(
-                    str(item.get("rel_path", "")).strip()
-                )
+            for index, item in indexed_items:
+                rel_path = self.path_utils.normalize_path(str(item.get("rel_path", "")))
                 full_path = self.path_utils.normalize_path(
                     f"{folder}/{rel_path.lstrip('/')}"
                 )
-                media_id = resolved_map.get(full_path.casefold())
+                media_id = resolved_map.get(self.path_utils.path_identity(full_path))
                 if media_id is not None:
                     item["media_id"] = media_id
                     item["status"] = "exists"
                 else:
                     item["media_id"] = 0
                     item["status"] = "missing"
+                resolved_items[index] = item
 
-            resolved_items.extend(folder_items)
-
-        return resolved_items
+        return [item for item in resolved_items if item is not None]
 
     def mark_manual_items_stale(self, media_folder: str) -> list[str]:
         """Mark manual entries missing when a scan removed or replaced their media ID."""
         with self._lock:
             root_path = self.path_utils.normalize_path(media_folder)
-            root = root_path.casefold()
+            root = self.path_utils.path_identity(root_path)
             configs = [
                 config
                 for config in (getattr(self.settings_state, "media_configs", []) or [])
-                if self.path_utils.normalize_path(
-                    str(config.get("path", ""))
-                ).casefold()
+                if self.path_utils.path_identity(
+                    self.path_utils.normalize_path(str(config.get("path", "")))
+                )
                 == root
             ]
             if not configs:
@@ -615,10 +728,10 @@ class DbFilters:
 
             with self._connect() as con:
                 entries = con.execute(
-                    """
+                    f"""
                     SELECT m.filter_id, m.media_id, m.rel_path, m.status
                     FROM filter_manual_list AS m
-                    WHERE lower(m.media_folder) = ?
+                    WHERE {self._path_match_sql("m.media_folder")}
                     """,
                     (root,),
                 ).fetchall()
@@ -631,17 +744,17 @@ class DbFilters:
             ]
             with duckdb.connect(normalized_db_path) as media_con:
                 resolved_rows = media_con.execute(
-                    """
+                    f"""
                     SELECT id, file_path
                     FROM media_file
-                    WHERE lower(file_path) IN (
-                        SELECT lower(unnest(?::VARCHAR[]))
-                    )
+                    WHERE {self._path_list_match_sql("file_path")}
                     """,
                     (expected_paths,),
                 ).fetchall()
             resolved = {
-                self.path_utils.normalize_path(file_path).casefold(): int(media_id)
+                self.path_utils.path_identity(
+                    self.path_utils.normalize_path(file_path)
+                ): int(media_id)
                 for media_id, file_path in resolved_rows
             }
 
@@ -650,9 +763,11 @@ class DbFilters:
                 for filter_id, media_id, rel_path, status in entries
                 if status != "missing"
                 and resolved.get(
-                    self.path_utils.normalize_path(
-                        f"{root_path}/{str(rel_path).lstrip('/')}"
-                    ).casefold()
+                    self.path_utils.path_identity(
+                        self.path_utils.normalize_path(
+                            f"{root_path}/{str(rel_path).lstrip('/')}"
+                        )
+                    )
                 )
                 != int(media_id)
             ]
@@ -665,11 +780,11 @@ class DbFilters:
                 try:
                     for filter_id, media_id in stale_rows:
                         con.execute(
-                            """
+                            f"""
                             UPDATE filter_manual_list
                             SET status = 'missing'
                             WHERE filter_id = ? AND media_id = ?
-                              AND lower(media_folder) = ?
+                              AND {self._path_match_sql("media_folder")}
                             """,
                             (filter_id, media_id, root),
                         )
@@ -705,20 +820,24 @@ class DbFilters:
             return None
 
         configured = {
-            self.path_utils.normalize_path(str(config.get("path", ""))).casefold()
+            self.path_utils.path_identity(
+                self.path_utils.normalize_path(str(config.get("path", "")))
+            )
             for config in (getattr(self.settings_state, "media_configs", []) or [])
             if config.get("path")
         }
         selected = {
-            self.path_utils.normalize_path(str(path)).casefold()
+            self.path_utils.path_identity(self.path_utils.normalize_path(str(path)))
             for path in (selected_folders or [])
-            if str(path).strip()
+            if path
         }
         if not selected or configured.issubset(selected):
             return int(total_count)
 
         counts_by_path = {
-            self.path_utils.normalize_path(str(path)).casefold(): int(count)
+            self.path_utils.path_identity(
+                self.path_utils.normalize_path(str(path))
+            ): int(count)
             for path, count in folder_counts.items()
         }
         return sum(counts_by_path.get(path, 0) for path in selected)
@@ -766,40 +885,89 @@ class DbFilters:
                         for mf, mid, rp, st in mrows
                     ]
 
-            # Query media databases outside the lock (different DB files)
-            counts = self.db_filter.count_filtered_media_folders(filters_criteria)
-            manual_items: list[dict[str, Any]] | None = None
-            if sort_option == "manual":
-                matches = self.db_filter.matching_videos(filters_criteria)
-                match_by_identity = {
-                    (item["media_folder"].casefold(), int(item["media_id"])): item
-                    for item in matches
-                }
-                manual_items = []
-                seen: set[tuple[str, int]] = set()
-                for item in existing_manual or []:
-                    identity = (item["media_folder"].casefold(), int(item["media_id"]))
-                    match = match_by_identity.get(identity)
-                    if match is None or match["rel_path"] != item["rel_path"]:
-                        continue
+        # Query media databases outside the lock (different DB files)
+        self.db_filter.validate_media_databases(filters_criteria)
+        counts = self.db_filter.count_filtered_media_folders(filters_criteria)
+        manual_items: list[dict[str, Any]] | None = None
+        if sort_option == "manual":
+            matches = self.db_filter.matching_videos(filters_criteria)
+            match_by_identity = {
+                (
+                    self.path_utils.path_identity(item["media_folder"]),
+                    int(item["media_id"]),
+                ): item
+                for item in matches
+            }
+            manual_items = []
+            seen: set[tuple[str, int]] = set()
+            for item in existing_manual or []:
+                identity = (
+                    self.path_utils.path_identity(item["media_folder"]),
+                    int(item["media_id"]),
+                )
+                match = match_by_identity.get(identity)
+                if match is None or match["rel_path"] != item["rel_path"]:
+                    continue
+                manual_items.append(match)
+                seen.add(identity)
+            for match in matches:
+                identity = (
+                    self.path_utils.path_identity(match["media_folder"]),
+                    int(match["media_id"]),
+                )
+                if identity not in seen:
                     manual_items.append(match)
                     seen.add(identity)
-                for match in matches:
-                    identity = (
-                        match["media_folder"].casefold(),
-                        int(match["media_id"]),
-                    )
-                    if identity not in seen:
-                        manual_items.append(match)
-                        seen.add(identity)
 
-            # Write back updated counts in a single connection
-            keys = list(counts)
-            values = [counts[key] for key in keys]
-            total = sum(values)
+        # Write back updated counts in a single connection
+        keys = list(counts)
+        values = [counts[key] for key in keys]
+        total = sum(values)
+        with self._lock:
             with self._connect() as con:
                 con.begin()
                 try:
+                    current = con.execute(
+                        "SELECT name, criteria, sort_option, needs_rebuild, "
+                        "last_modified FROM media_filters WHERE filter_id = ?",
+                        (filter_id,),
+                    ).fetchone()
+                    if (
+                        current is None
+                        or current[0] != row[1]
+                        or json.loads(current[1]) != filters_criteria
+                        or current[2] != sort_option
+                        or bool(current[3]) != bool(row[6])
+                        or current[4] != row[10]
+                    ):
+                        raise RuntimeError(
+                            f"Saved filter changed during refresh: {name}"
+                        )
+
+                    if manual_items is not None:
+                        current_manual_rows = con.execute(
+                            """
+                            SELECT media_folder, media_id, rel_path, status
+                            FROM filter_manual_list
+                            WHERE filter_id = ?
+                            ORDER BY order_index
+                            """,
+                            (filter_id,),
+                        ).fetchall()
+                        current_manual = [
+                            {
+                                "media_folder": media_folder,
+                                "media_id": int(media_id),
+                                "rel_path": rel_path,
+                                "status": status,
+                            }
+                            for media_folder, media_id, rel_path, status in current_manual_rows
+                        ]
+                        if current_manual != existing_manual:
+                            raise RuntimeError(
+                                f"Saved filter changed during refresh: {name}"
+                            )
+
                     con.execute(
                         """
                         UPDATE media_filters
@@ -809,9 +977,9 @@ class DbFilters:
                                 WHEN sort_option = 'manual' THEN FALSE
                                 ELSE needs_rebuild
                             END
-                        WHERE name = ?
+                        WHERE filter_id = ?
                         """,
-                        (keys, values, total, name),
+                        (keys, values, total, filter_id),
                     )
                     if manual_items is not None:
                         self._replace_manual_list(con, filter_id, manual_items)
@@ -820,23 +988,23 @@ class DbFilters:
                     con.rollback()
                     raise
 
-            logger.debug("Refreshed saved filter %s: %s media folders", name, total)
+        logger.debug("Refreshed saved filter %s: %s media folders", name, total)
 
-            # Build the return dict from data we already have (no extra connection)
-            folder_counts = dict(counts)
-            return {
-                "name": name,
-                "filters": filters_criteria,
-                "folder_counts": folder_counts,
-                "total_count": total,
-                "sort_option": sort_option,
-                "needs_rebuild": False if sort_option == "manual" else bool(row[6]),
-                "group_id": row[7],
-                "group_name": row[11],
-                "is_system": bool(row[8]),
-                "is_visible": bool(row[9]),
-                "last_modified": row[10],
-            }
+        # Build the return dict from data we already have (no extra connection)
+        folder_counts = dict(counts)
+        return {
+            "name": name,
+            "filters": filters_criteria,
+            "folder_counts": folder_counts,
+            "total_count": total,
+            "sort_option": sort_option,
+            "needs_rebuild": False if sort_option == "manual" else bool(row[6]),
+            "group_id": row[7],
+            "group_name": row[11],
+            "is_system": bool(row[8]),
+            "is_visible": bool(row[9]),
+            "last_modified": row[10],
+        }
 
     # ---- Filter Group management ----
 

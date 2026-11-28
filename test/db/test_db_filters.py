@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import duckdb
+
+from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.utils.file_util import FileUtils
+
+
+def _create_media_db(
+    path: Path, media_root: str, records: list[tuple[str, str, str]]
+) -> None:
+    with duckdb.connect(path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE media_file "
+            "(media_path TEXT, file_path TEXT, type TEXT, title TEXT)"
+        )
+        con.executemany(
+            "INSERT INTO media_file (media_path, file_path, type, title) "
+            "VALUES (?, ?, ?, ?)",
+            [(media_root, *record) for record in records],
+        )
+
+
+def test_saved_filter_store_migrates_once_and_preserves_criteria(tmp_path):
+    db_path = tmp_path / "filter_catalog.db"
+    settings = SimpleNamespace(media_configs=[])
+
+    store = DbFilters(settings, db_path)
+    store.save_filter("Legacy", [{"filter": "title", "value": "old"}])
+    assert store.list_filters()[0]["name"] == "Legacy"
+
+    store.save_filter("New", [])
+    reopened = DbFilters(settings, db_path)
+
+    assert [item["name"] for item in reopened.list_filters()] == ["Legacy", "New"]
+
+
+def test_filter_catalog_migration_adds_manual_fields_to_existing_catalog(tmp_path):
+    db_path = tmp_path / "existing_filters.db"
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.executemany(
+            "INSERT INTO schema_migrations (version) VALUES (?)",
+            [
+                ("20261101_create_filter_catalog.sql",),
+                ("20261102_filter_snowflake_ids.sql",),
+            ],
+        )
+        con.execute(
+            """
+            CREATE TABLE media_filters (
+                filter_id BIGINT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                criteria JSON NOT NULL,
+                folder_counts MAP(VARCHAR, BIGINT) NOT NULL,
+                total_count BIGINT,
+                sort_order INTEGER NOT NULL
+            )
+            """
+        )
+        con.execute(
+            """
+            INSERT INTO media_filters
+            VALUES (1, 'Existing', '[]'::JSON, map([]::VARCHAR[], []::BIGINT[]), NULL, 0)
+            """
+        )
+
+    store = DbFilters(SimpleNamespace(media_configs=[]), db_path)
+
+    existing = store.get_filter("Existing")
+    assert existing is not None
+    assert {
+        key: existing[key]
+        for key in (
+            "name",
+            "filters",
+            "folder_counts",
+            "total_count",
+            "sort_option",
+            "needs_rebuild",
+        )
+    } == {
+        "name": "Existing",
+        "filters": [],
+        "folder_counts": {},
+        "total_count": None,
+        "sort_option": "default",
+        "needs_rebuild": False,
+    }
+    assert existing["group_id"] is None
+    assert existing["group_name"] is None
+    assert existing["is_system"] is False
+    assert existing["is_visible"] is True
+    assert existing["last_modified"] is not None
+    assert store.get_manual_items("Existing") == []
+
+
+def test_refresh_filter_counts_stores_folder_map_total_and_selected_count(tmp_path):
+    media_a_db = tmp_path / "media_a.db"
+    media_b_db = tmp_path / "media_b.db"
+    _create_media_db(
+        media_a_db,
+        "/media/a",
+        [
+            ("/media/a/Movie/Feature/one.mp4", "video", "Alpha"),
+            ("/media/a/Other/two.mp4", "video", "Beta"),
+            ("/media/a/Movie/Feature/part2.mp4", "video", "Alpha"),
+            ("/media/a/Movie/Feature/poster.jpg", "image", "Alpha"),
+        ],
+    )
+    _create_media_db(
+        media_b_db,
+        "/media/b",
+        [("/media/b/Movie/three.mp4", "video", "Alpha")],
+    )
+
+    settings = SimpleNamespace(
+        media_configs=[
+            {"path": "/media/a", "db": media_a_db.as_posix()},
+            {"path": "/media/b", "db": media_b_db.as_posix()},
+        ],
+        get_db_path=lambda config: config["db"],
+    )
+    store = DbFilters(
+        settings,
+        tmp_path / "filters.db",
+        FileUtils(),
+    )
+    store.save_filter("Alpha", [{"filter": "title", "value": "alpha"}])
+
+    result = store.refresh_filter("Alpha")
+    assert result["folder_counts"] == {"/media/a": 2, "/media/b": 1}
+    assert result["total_count"] == 3
+    assert store.get_display_count("Alpha") == 3
+    assert store.get_display_count("Alpha", ["/media/a"]) == 2
+    assert store.get_display_count("Alpha", ["/media/a", "/media/b"]) == 3
+
+
+def test_renaming_filter_preserves_cached_counts_when_criteria_are_unchanged(
+    tmp_path,
+):
+    db_path = tmp_path / "filter_catalog.db"
+    settings = SimpleNamespace(media_configs=[])
+    store = DbFilters(settings, db_path)
+    store.save_filter("Old", [])
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "UPDATE media_filters SET folder_counts = map(['root'], [12]), "
+            "total_count = 12 WHERE name = 'Old'"
+        )
+
+    store.save_filter("Renamed", [], original_name="Old")
+
+    renamed = store.get_filter("Renamed")
+    assert renamed is not None
+    assert renamed["folder_counts"] == {"root": 12}
+    assert renamed["total_count"] == 12
+
+
+def _create_manual_filter_store(tmp_path: Path) -> DbFilters:
+    media_db = tmp_path / "manual_media.db"
+    from MyVideoExplorer.db.db_migrations import DbMigrations
+
+    DbMigrations(str(media_db)).run_migrations()
+    with duckdb.connect(media_db.as_posix()) as con:
+        con.executemany(
+            """
+            INSERT INTO media_file
+                (id, media_path, file_path, type, title, qty_played)
+            VALUES (?, '/media/a', ?, 'video', ?, ?)
+            """,
+            [
+                (101, "/media/a/Group/Alpha.mp4", "Alpha", 2),
+                (102, "/media/a/Group/Beta.mp4", "Beta", 9),
+            ],
+        )
+    settings = SimpleNamespace(
+        media_configs=[{"path": "/media/a", "db": media_db.as_posix()}],
+        get_db_path=lambda config: config["db"],
+    )
+    return DbFilters(settings, tmp_path / "manual_filters.db")
+
+
+def test_manual_filter_refresh_preserves_order_and_appends_new_matches(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    store.save_filter(
+        "Playlist",
+        [],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 102,
+                "rel_path": "Group/Beta.mp4",
+            }
+        ],
+    )
+
+    refreshed = store.refresh_filter("Playlist")
+
+    assert refreshed["sort_option"] == "manual"
+    assert refreshed["needs_rebuild"] is False
+    assert [
+        (item["media_id"], item["rel_path"])
+        for item in store.get_manual_items("Playlist")
+    ] == [
+        (102, "Group/Beta.mp4"),
+        (101, "Group/Alpha.mp4"),
+    ]
+    with duckdb.connect(store.path_utils.normalize_path(store.db_path)) as con:
+        assert con.execute(
+            "SELECT order_index FROM filter_manual_list ORDER BY order_index"
+        ).fetchall() == [(1,), (2,)]
+
+
+def test_scan_marks_only_missing_manual_rows_and_refresh_removes_them(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    store.save_filter(
+        "Playlist",
+        [],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 101,
+                "rel_path": "Group/Alpha.mp4",
+            },
+            {
+                "media_folder": "/media/a",
+                "media_id": 102,
+                "rel_path": "Group/Beta.mp4",
+            },
+        ],
+    )
+    media_db = store.settings_state.media_configs[0]["db"]
+    with duckdb.connect(media_db) as con:
+        con.execute("DELETE FROM media_file WHERE id = 102")
+
+    assert store.mark_manual_items_stale("/media/a") == ["Playlist"]
+    assert [item["status"] for item in store.get_manual_items("Playlist")] == [
+        "exists",
+        "missing",
+    ]
+    stale_filter = store.get_filter("Playlist")
+    assert stale_filter is not None
+    assert stale_filter["needs_rebuild"] is True
+
+    store.refresh_filter("Playlist")
+
+    assert [item["media_id"] for item in store.get_manual_items("Playlist")] == [101]
+    refreshed_filter = store.get_filter("Playlist")
+    assert refreshed_filter is not None
+    assert refreshed_filter["needs_rebuild"] is False
+
+
+def test_scan_marks_changed_media_id_missing_without_relinking(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    store.save_filter(
+        "Playlist",
+        [],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 101,
+                "rel_path": "Group/Alpha.mp4",
+            }
+        ],
+    )
+    media_db = store.settings_state.media_configs[0]["db"]
+    with duckdb.connect(media_db) as con:
+        con.execute("UPDATE media_file SET id = 103 WHERE id = 101")
+
+    assert store.mark_manual_items_stale("/media/a") == ["Playlist"]
+    assert store.get_manual_items("Playlist") == [
+        {
+            "media_folder": "/media/a",
+            "media_id": 101,
+            "rel_path": "Group/Alpha.mp4",
+            "status": "missing",
+        }
+    ]
+
+
+def test_live_sort_modes_return_ordered_video_results(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+
+    results = store.db_filter.matching_videos([], sort_option="qty_played")
+
+    assert [item["media_id"] for item in results] == [102, 101]
+    assert all(item["status"] == "exists" for item in results)
+
+
+def test_filter_rename_preserves_manual_rows_and_delete_cleans_them(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    store.save_filter(
+        "Before",
+        [],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 101,
+                "rel_path": "Group/Alpha.mp4",
+            }
+        ],
+    )
+
+    store.save_filter("After", [], original_name="Before", sort_option="manual")
+    assert len(store.get_manual_items("After")) == 1
+    store.delete_filter("After")
+
+    with duckdb.connect(store.path_utils.normalize_path(store.db_path)) as con:
+        assert con.execute("SELECT count(*) FROM filter_manual_list").fetchone() == (0,)
+
+
+def test_non_manual_refresh_does_not_change_persisted_manual_rows(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    store.save_filter(
+        "Changed Mode",
+        [],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 102,
+                "rel_path": "Group/Beta.mp4",
+            }
+        ],
+    )
+    store.save_filter(
+        "Changed Mode",
+        [],
+        original_name="Changed Mode",
+        sort_option="a_z",
+    )
+    before = store.get_manual_items("Changed Mode")
+
+    refreshed = store.refresh_filter("Changed Mode")
+
+    assert refreshed["sort_option"] == "a_z"
+    assert store.get_manual_items("Changed Mode") == before

@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from MyVideoExplorer.app.app_container import AppContainer
+from MyVideoExplorer.app.app_signals_model import SignalPayload
 
 _CONTAINER_PATCHES = [
     "MyVideoExplorer.app.app_container.FolderFilters",
@@ -29,8 +30,12 @@ def mock_log():
 
 
 @pytest.fixture
-def container_patches(mock_log):
+def container_patches(mock_log, monkeypatch, tmp_path):
     """Return an ExitStack with all container dependency patches applied (no Settings)."""
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_state.DEFAULT_FILTER_DB_PATH",
+        tmp_path / "filter_catalog.db",
+    )
     with contextlib.ExitStack() as stack:
         stack.enter_context(
             patch(
@@ -49,6 +54,22 @@ def _make_container(container_patches):
     window = QMainWindow()
     container = AppContainer(window)
     return window, container
+
+
+def test_play_history_should_record_only_after_player_process_starts(
+    container_patches,
+):
+    QApplication.instance() or QApplication([])
+    patches, _mock_log = container_patches
+    _, container = _make_container(patches)
+    container.db_play_history.record_playback = MagicMock(return_value=True)
+    file_path = "C:/media/movie.mkv"
+
+    container.video_player.video_played.emit(file_path)
+    container.db_play_history.record_playback.assert_not_called()
+
+    container.video_player.video_launch_started.emit(file_path)
+    container.db_play_history.record_playback.assert_called_once_with(file_path)
 
 
 def test_app_container_creates_settings_app_from_defaults(
@@ -249,3 +270,56 @@ def test_window_pos_changed_does_not_reapply_window_size(
         if len(call.args) > 0 and call.args[0] == "Applying window size"
     ]
     assert len(apply_size_logs) == 0
+
+
+def test_media_root_change_updates_controller_once(
+    tmp_path, monkeypatch, container_patches
+):
+    QApplication.instance() or QApplication([])
+
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    defaults_app_file = tmp_path / "defaults_app.json"
+    settings_app_file = cfg_dir / "settings_app.json"
+    default_data = {
+        "launch_app_size": "app_size_1600x900",
+        "launch_app_pos": "app_pos_center_center",
+        "log_level": "info",
+    }
+    defaults_app_file.write_text(json.dumps(default_data), encoding="utf-8")
+    settings_app_file.write_text(json.dumps(default_data), encoding="utf-8")
+
+    monkeypatch.setattr(
+        "MyVideoExplorer.app.app_container.DEFAULTS_APP_FILE", defaults_app_file
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.app.app_container.SETTINGS_APP_FILE", settings_app_file
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_state.DEFAULTS_APP_FILE", defaults_app_file
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_state.SETTINGS_APP_FILE", settings_app_file
+    )
+    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
+
+    _, container = _make_container(container_patches)
+    roots = ["/media/Movies", "/media/TV"]
+    set_root_folders = MagicMock(wraps=container.controller.set_root_folders)
+    container.controller.set_root_folders = set_root_folders
+    emitted_root_changes = []
+    container.signals.root_folders_changed.connect(emitted_root_changes.append)
+
+    with patch(
+        "MyVideoExplorer.app.app_controller.FileUtils.normalize_path",
+        side_effect=lambda path: path,
+    ):
+        container.settings.media_settings_tab.root_folders_changed.emit(
+            SignalPayload(data=roots, sender="test")
+        )
+
+    set_root_folders.assert_called_once_with(roots)
+    assert len(emitted_root_changes) == 1
+    assert emitted_root_changes[0].data == roots
+    assert container.controller.state.root_folders == roots
+    container.folder_nav.set_root_folders.assert_called_once_with(roots)

@@ -6,7 +6,8 @@ from PySide6.QtCore import QObject
 
 from MyVideoExplorer.app.app_signals import SignalRegistry
 from MyVideoExplorer.app.app_state import AppState
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
+from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.log_util import LogUtil
 
 
@@ -39,13 +40,14 @@ class AppController(QObject):
         for folder_path in iterable:
             if not isinstance(folder_path, str):
                 continue
-            candidate = str(folder_path).strip()
+            candidate = folder_path
             if not candidate:
                 continue
-            canonical = FileUtil.normalize_path(candidate)
-            if canonical in seen:
+            canonical = FileUtils.normalize_path(candidate)
+            identity = FileUtils.path_identity(canonical)
+            if identity in seen:
                 continue
-            seen.add(canonical)
+            seen.add(identity)
             normalized.append(canonical)
         return normalized
 
@@ -108,11 +110,11 @@ class AppController(QObject):
         self._emit_signal("image_changed", image_path)
         self.log_util.debug(f"image_changed emitted for: {image_path}")
 
-    def set_current_tab(self, tab_index: int) -> None:
-        if self.state.current_tab == tab_index:
+    def set_current_tab(self, tab_id: MediaInfoTab) -> None:
+        if self.state.current_tab == tab_id:
             return
-        self.state.current_tab = tab_index
-        self._emit_signal("tab_changed", tab_index)
+        self.state.current_tab = tab_id
+        self._emit_signal("tab_changed", tab_id)
 
     def emit_current_selection(self) -> None:
         if self.state.current_folder:

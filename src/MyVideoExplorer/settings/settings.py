@@ -18,6 +18,9 @@ from MyVideoExplorer.settings.settings_player_tab import SettingsPlayerTab
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_tags import SettingsTagsTab
 from MyVideoExplorer.settings.settings_ui_tab import SettingsUITab
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    interrupt_background_workers,
+)
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.file_util import FileUtil
@@ -49,54 +52,53 @@ class Settings(QWidget, ThemableMixin):
         self._tags_settings_tab: SettingsTagsTab | None = None
         self._player_settings_tab: SettingsPlayerTab | None = None
         self._compare_tab: CompareTab | None = None
+        self._signals_connected = False
 
     @property
     def app_settings_tab(self) -> SettingsAppTab:
         if self._app_settings_tab is None:
-            self._build_ui()
-            self._connect_signals()
+            self._ensure_built()
         assert self._app_settings_tab is not None
         return self._app_settings_tab
 
     @property
     def ui_settings_tab(self) -> SettingsUITab:
         if self._ui_settings_tab is None:
-            self._build_ui()
-            self._connect_signals()
+            self._ensure_built()
         assert self._ui_settings_tab is not None
         return self._ui_settings_tab
 
     @property
     def media_settings_tab(self) -> SettingsMediaTab:
         if self._media_settings_tab is None:
-            self._build_ui()
-            self._connect_signals()
+            self._ensure_built()
         assert self._media_settings_tab is not None
         return self._media_settings_tab
 
     @property
     def filter_settings_tab(self) -> SettingsFilterTab:
         if self._filter_settings_tab is None:
-            self._build_ui()
-            self._connect_signals()
+            self._ensure_built()
         assert self._filter_settings_tab is not None
         return self._filter_settings_tab
 
     @property
     def tags_settings_tab(self) -> SettingsTagsTab:
         if self._tags_settings_tab is None:
-            self._build_ui()
-            self._connect_signals()
+            self._ensure_built()
         assert self._tags_settings_tab is not None
         return self._tags_settings_tab
 
     @property
     def player_settings_tab(self) -> SettingsPlayerTab:
         if self._player_settings_tab is None:
-            self._build_ui()
-            self._connect_signals()
+            self._ensure_built()
         assert self._player_settings_tab is not None
         return self._player_settings_tab
+
+    def _ensure_built(self) -> None:
+        self._build_ui()
+        self._connect_signals()
 
     @property
     def tag_store(self) -> DbTags | None:
@@ -222,23 +224,28 @@ class Settings(QWidget, ThemableMixin):
 
         self.apply_theme()
 
-    def _add_spacer_tab(self, tab_widget: QTabWidget, tab_bar: QTabBar) -> None:
+    def _add_spacer_tab(
+        self, tab_widget: QTabWidget, tab_bar: RightAlignedTabBar
+    ) -> None:
         """Adds a disabled spacer tab to align other tabs to the right."""
         spacer = QWidget(self)
         spacer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        tab_widget.addTab(spacer, "")
-        tab_widget.setTabEnabled(0, False)
+        spacer_index = tab_widget.addTab(spacer, "")
+        tab_bar.setSpacerIndex(spacer_index)
         tab_bar.setTabButton(0, QTabBar.ButtonPosition.LeftSide, None)
         tab_bar.setTabButton(0, QTabBar.ButtonPosition.RightSide, None)
 
     def _connect_signals(self) -> None:
         """Wires up signals between tabs, state, and the container."""
+        if self._signals_connected:
+            return
         self.settings_data_model.settings_changed.connect(lambda p: self.apply_theme())
 
         for tab in self.managed_tabs:
             # Use default argument to capture current loop variable correctly
             tab.changed.connect(lambda _, t=tab: self._mark_tab_dirty(t))
             tab.saved.connect(self._check_all_tabs_saved)
+        self._signals_connected = True
 
     def _mark_tab_dirty(self, tab: SettingsBaseTab) -> None:
         """Marks a specific tab as dirty and notifies the container."""
@@ -272,9 +279,34 @@ class Settings(QWidget, ThemableMixin):
                 )
             )
 
-    def save_all_settings(self) -> None:
+    def save_all_settings(self) -> bool:
         """Persists settings from all tabs and resets dirty states."""
-        self.settings_data_model.save_settings()
+        self._ensure_built()
+        assert self._app_settings_tab is not None
+        assert self._ui_settings_tab is not None
+        assert self._media_settings_tab is not None
+        assert self._player_settings_tab is not None
+
+        if not self._media_settings_tab._save_media_settings():
+            return False
+        if (
+            self._media_settings_tab.meta_tab is not None
+            and not self._media_settings_tab.meta_tab._save_meta_settings()
+        ):
+            return False
+        if not self._app_settings_tab._save_app_settings():
+            return False
+        if not self._ui_settings_tab._save_ui_settings():
+            return False
+        if not self._player_settings_tab._save_player_settings():
+            return False
+        try:
+            self.settings_data_model.save_settings()
+        except Exception as error:
+            self._app_settings_tab._show_save_failure(error)
+            for tab in self.managed_tabs:
+                tab.highlight_save_button()
+            return False
 
         for tab in self.managed_tabs:
             if hasattr(tab, "reset_save_button"):
@@ -282,6 +314,14 @@ class Settings(QWidget, ThemableMixin):
 
         self.log_util.info("All Settings saved")
         self._check_all_tabs_saved()
+        return True
+
+    def open_add_filter(self, filters: list[dict[str, str]]) -> None:
+        """Open the filter editor without exposing the settings tab layout."""
+        self._ensure_built()
+        assert self._filter_settings_tab is not None
+        self.settings_tabs_container.setCurrentWidget(self._filter_settings_tab)
+        self._filter_settings_tab.open_add_filter(filters)
 
     def apply_theme(self) -> None:
         """Applies current theme to the settings container and all managed tabs."""
@@ -297,7 +337,13 @@ class Settings(QWidget, ThemableMixin):
             tab.apply_theme()
 
         self.setStyleSheet(APP_THEME.app_qss())
+        tabs_qss = APP_THEME.tabs_qss()
         self.settings_tabs_container.setFont(font)
+        self.settings_tabs_container.setStyleSheet(tabs_qss)
+
+        tab_bar = self.settings_tabs_container.tabBar()
+        tab_bar.setFont(font)
+        tab_bar.setStyleSheet(tabs_qss)
 
         # remove border around tab pane
         # qss pane border did not affect
@@ -305,8 +351,12 @@ class Settings(QWidget, ThemableMixin):
 
     def build(self) -> QWidget:
         """Ensures UI is constructed and returns the widget"""
-        self._build_ui()
+        self._ensure_built()
         return self
+
+    def closeEvent(self, event) -> None:
+        interrupt_background_workers()
+        super().closeEvent(event)
 
     # --- Data Model Delegation ---
     def get_media_configs(self):

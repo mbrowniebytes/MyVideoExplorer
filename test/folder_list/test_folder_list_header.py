@@ -30,3 +30,18 @@ def test_sort_combo_should_expose_requested_sort_options(qtbot):
     with qtbot.waitSignal(header.sort_changed) as blocker:
         combo.setCurrentIndex(5)
     assert blocker.args == ["last_played"]
+
+
+def test_select_filter_sort_mode_should_emit_one_sort_change(qtbot):
+    header = FolderListHeader(LangEn())
+    qtbot.addWidget(header)
+    sort_changes = []
+    header.sort_changed.connect(sort_changes.append)
+
+    header.select_filter_sort_mode()
+
+    assert header.sort_combo.currentData(Qt.ItemDataRole.UserRole) == "filter_sort"
+    assert sort_changes == ["filter_sort"]
+
+    header.select_filter_sort_mode()
+    assert sort_changes == ["filter_sort"]

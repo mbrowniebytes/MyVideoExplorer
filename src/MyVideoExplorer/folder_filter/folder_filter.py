@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from copy import deepcopy
+from typing import Any, cast
 
+import shiboken6
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QStandardItemModel
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMenu,
@@ -28,6 +30,7 @@ from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.file_util_worker import FileScanFailure, FileScanHandle
 from MyVideoExplorer.utils.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
@@ -46,6 +49,7 @@ class FolderFilters(QWidget, ThemableMixin):
     genre_changed = Signal(object)
     root_folder = Signal(object)
     loading_started = Signal(object)
+    scan_failed = Signal(str)
     edit_filter_requested = Signal(str)
 
     GENRES = sorted(
@@ -104,6 +108,9 @@ class FolderFilters(QWidget, ThemableMixin):
 
         self.root_folders: list[str] = []
         self.folder_sort_option = "default"
+        self._filter_request_id = 0
+        self._active_scan_handle: FileScanHandle | None = None
+        self._signals_connected = False
         self.folder_nav_filters_filter = filter_engine_engine
         self.file_util = file_util
         self.db_filter = DbFilter(
@@ -111,7 +118,7 @@ class FolderFilters(QWidget, ThemableMixin):
             getattr(self.file_util, "path_utils", None) or FileUtils(),
         )
 
-    def build(self) -> QWidget:
+    def build(self) -> FolderFilters:
         filter_container = QWidget(self)
 
         self.build_nav_combo()
@@ -245,70 +252,69 @@ class FolderFilters(QWidget, ThemableMixin):
             action.setChecked(gid == group_id)
         self._refresh_saved_filters_combo()
 
-    def _refresh_saved_filters_combo(self) -> None:
+    def _refresh_saved_filters_combo(self, *, reconcile: bool = True) -> None:
+        combo = self.saved_filters_combo
         selected_name = (
-            self.saved_filters_combo.currentData()
-            if self.saved_filters_combo.currentIndex() > 0
+            str(combo.currentData())
+            if combo.currentIndex() > 0 and combo.currentData() != "__GROUP_HEADER__"
             else None
         )
-        self.saved_filters_combo.blockSignals(True)
-        self.saved_filters_combo.clear()
-        self.saved_filters_combo.addItem(
-            self.lang.ui.folder_filter.show_all_filter, userData=""
-        )
-        selected_folders = [
-            str(path)
-            for media_filter in self.collect_media_filters()
-            for path in media_filter.get("value", [])
-        ]
-        saved = sorted(
-            self.settings.settings_data_model.saved_filters,
-            key=lambda item: str(item.get("name", "")).casefold(),
-        )
-        # Group filters by group_name for optgroup organization
-        from collections import OrderedDict
-
-        grouped_filters: OrderedDict[
-            str | None, list[tuple[dict[str, Any], int | None]]
-        ] = OrderedDict()
-        for filter_cfg in saved:
-            name = str(filter_cfg.get("name", ""))
-            if not name:
-                continue
-            # Skip invisible filters
-            if not filter_cfg.get("is_visible", True):
-                continue
-            # Skip filters with 0 count
-            store = getattr(self.settings.settings_data_model, "filter_store", None)
-            if isinstance(store, DbFilters):
-                count = store.get_display_count(name, selected_folders)
-            else:
-                count = filter_cfg.get("total_count")
-            if count is not None and count == 0:
-                continue
-            # Respect group filter
-            if self._selected_group_id is not None:
-                filter_group_id = filter_cfg.get("group_id")
-                if filter_group_id != self._selected_group_id:
-                    continue
-            group_name = filter_cfg.get("group_name") or "Ungrouped"
-            if group_name not in grouped_filters:
-                grouped_filters[group_name] = []
-            grouped_filters[group_name].append((filter_cfg, count))
-        # Add filters organized by group
-        for group_name, filter_entries in grouped_filters.items():
-            # Add group header as a non-selectable item
-            group_header = f"📁 {group_name}"
-            self.saved_filters_combo.addItem(group_header, userData="__GROUP_HEADER__")
-            for filter_cfg, count in filter_entries:
+        signals_were_blocked = combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItem(self.lang.ui.folder_filter.show_all_filter, userData="")
+            selected_folders = [
+                str(path)
+                for media_filter in self.collect_media_filters()
+                for path in media_filter.get("value", [])
+            ]
+            saved = sorted(
+                self.settings.settings_data_model.saved_filters,
+                key=lambda item: str(item.get("name", "")).casefold(),
+            )
+            grouped_filters: dict[str, list[tuple[dict[str, Any], int | None]]] = {}
+            for filter_cfg in saved:
                 name = str(filter_cfg.get("name", ""))
-                label = f"{name} ({count})" if count is not None else name
-                self.saved_filters_combo.addItem(label, userData=name)
-        if selected_name:
-            selected_index = self.saved_filters_combo.findData(selected_name)
-            if selected_index > 0:
-                self.saved_filters_combo.setCurrentIndex(selected_index)
-        self.saved_filters_combo.blockSignals(False)
+                if not name or not filter_cfg.get("is_visible", True):
+                    continue
+                store = getattr(self.settings.settings_data_model, "filter_store", None)
+                if isinstance(store, DbFilters):
+                    count = store.get_display_count(name, selected_folders)
+                else:
+                    count = filter_cfg.get("total_count")
+                if count is not None and count == 0:
+                    continue
+                if (
+                    self._selected_group_id is not None
+                    and filter_cfg.get("group_id") != self._selected_group_id
+                ):
+                    continue
+                group_name = str(filter_cfg.get("group_name") or "Ungrouped")
+                grouped_filters.setdefault(group_name, []).append((filter_cfg, count))
+
+            for group_name, filter_entries in grouped_filters.items():
+                header_index = combo.count()
+                combo.addItem(f"📁 {group_name}", userData="__GROUP_HEADER__")
+                model = cast(QStandardItemModel, combo.model())
+                header_item = model.item(header_index)
+                header_item.setFlags(
+                    header_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+                )
+                for filter_cfg, count in filter_entries:
+                    name = str(filter_cfg.get("name", ""))
+                    label = f"{name} ({count})" if count is not None else name
+                    combo.addItem(label, userData=name)
+
+            selected_index = combo.findData(selected_name) if selected_name else 0
+            combo.setCurrentIndex(max(0, selected_index))
+        finally:
+            combo.blockSignals(signals_were_blocked)
+
+        new_selected_name = (
+            str(combo.currentData()) if combo.currentIndex() > 0 else None
+        )
+        if reconcile and selected_name is not None and new_selected_name is None:
+            self._load_saved_filter(combo.currentIndex())
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         combo = self.saved_filters_combo
@@ -392,15 +398,7 @@ class FolderFilters(QWidget, ThemableMixin):
             for label, paths in label_to_paths.items()
             if any(p in selected_folders for p in paths)
         ]
-        if selected_labels:
-            for label in selected_labels:
-                action = self.media_filter_combo._actions.get(label)
-                if action is not None:
-                    action.setChecked(True)
-            self.media_filter_combo._update_display()
-
-        # Wire the button to show the combo's menu
-        self.media_filter_button.clicked.connect(self._show_media_filter_menu)
+        self.media_filter_combo.set_selected_items(selected_labels)
 
     def collect_media_filters(self) -> list[dict]:
         """Collect media folder filters from the checkbox combo box."""
@@ -418,14 +416,13 @@ class FolderFilters(QWidget, ThemableMixin):
 
     def _show_media_filter_menu(self) -> None:
         """Show the media folder checkbox menu for the button."""
-        self.media_filter_combo._menu.exec(
-            self.media_filter_button.mapToGlobal(
-                self.media_filter_button.rect().bottomLeft()
-            )
-        )
+        self.media_filter_combo.show_popup(self.media_filter_button)
 
     def _connect_sigs(self) -> None:
+        if self._signals_connected:
+            return
         self.nav_combo.currentIndexChanged.connect(self._handle_media_selection)
+        self.media_filter_button.clicked.connect(self._show_media_filter_menu)
         self.media_filter_combo.selection_changed.connect(
             self._on_media_filter_selection_changed
         )
@@ -445,35 +442,32 @@ class FolderFilters(QWidget, ThemableMixin):
         )
 
         def refresh_all():
+            current_filter_name = (
+                str(self.saved_filters_combo.currentData())
+                if self.saved_filters_combo.currentIndex() > 0
+                and self.saved_filters_combo.currentData() != "__GROUP_HEADER__"
+                else ""
+            )
             self.build_nav_combo()
             self.refresh_media_combo()
-            self._on_media_filter_selection_changed()
-            # Preserve the currently selected filter name before rebuilding the combo
-            current_filter_name = ""
-            if self.saved_filters_combo.currentIndex() > 0:
-                current_filter_name = str(
-                    self.saved_filters_combo.currentData()
-                    or self.saved_filters_combo.currentText()
-                )
-            self._refresh_saved_filters_combo()
-            # Restore the selected filter if it still exists
-            if current_filter_name:
-                restored_index = self.saved_filters_combo.findData(current_filter_name)
-                if restored_index > 0:
-                    self.saved_filters_combo.setCurrentIndex(restored_index)
-                    self._load_saved_filter(restored_index)
-                else:
-                    # Filter was deleted; clear selection
-                    self._load_saved_filter(0)
-            else:
-                self._load_saved_filter(self.saved_filters_combo.currentIndex())
-            self.apply_filters()
+            self._on_media_filter_selection_changed(notify=False)
+            restored_index = (
+                self.saved_filters_combo.findData(current_filter_name)
+                if current_filter_name
+                else 0
+            )
+            restored_index = max(restored_index, 0)
+            self._load_saved_filter(restored_index, notify=False)
+            self.settings.settings_data_model.media_folder_selection_changed.emit(
+                self.settings.settings_data_model.selected_media_folders
+            )
             self.filters_requested.emit()
 
         self.settings.settings_data_model.settings_changed.connect(refresh_all)
         self.settings.settings_data_model.filter_counts_changed.connect(
             self._refresh_saved_filters_combo
         )
+        self._signals_connected = True
 
     def _update_clear_search_enabled(self, text: str) -> None:
         """Enable clear button only when search text exists."""
@@ -487,7 +481,7 @@ class FolderFilters(QWidget, ThemableMixin):
             line_edit.setFocus()
 
     def _on_media_filter_selection_changed(
-        self, _selected: list[str] | None = None
+        self, _selected: list[str] | None = None, *, notify: bool = True
     ) -> None:
         selected_folders = [
             str(path)
@@ -496,9 +490,11 @@ class FolderFilters(QWidget, ThemableMixin):
         ]
         state = self.settings.settings_data_model
         state.selected_media_folders = selected_folders
-        state.media_folder_selection_changed.emit(selected_folders)
-        self._refresh_saved_filters_combo()
-        self.filters_requested.emit()
+        if notify:
+            state.media_folder_selection_changed.emit(selected_folders)
+        self._refresh_saved_filters_combo(reconcile=notify)
+        if notify:
+            self.filters_requested.emit()
 
     def _handle_media_selection(self, index: int) -> None:
         if index < 0:
@@ -517,75 +513,82 @@ class FolderFilters(QWidget, ThemableMixin):
         )
         self.root_folder.emit(payload)
 
-    def _load_saved_filter(self, index: int) -> None:
+    def _load_saved_filter(self, index: int, *, notify: bool = True) -> None:
         # Skip group header items
         data = self.saved_filters_combo.itemData(index)
         if data == "__GROUP_HEADER__":
             return
 
         has_filter = index > 0
-        self.saved_filter_selection_changed.emit(has_filter)
-        # Enable/disable View Filter Criteria button based on selection
-        self.filter_criteria_button.setEnabled(has_filter)
-        if not has_filter:
-            self.filter_sort_label_changed.emit(self.lang.ui.folder_filter.default_sort)
-            self.filter_table.setRowCount(0)
-            self.filter_table._check_empty_state()
-            self.filters_requested.emit()
-            return
-
-        name = str(
-            self.saved_filters_combo.itemData(index)
-            or self.saved_filters_combo.itemText(index)
-        )
         filters = None
         sort_option = "default"
-        for f in self.settings.settings_data_model.saved_filters:
-            if f.get("name") == name:
-                filters = f.get("filters")
-                sort_option = str(f.get("sort_option", "default"))
-                break
+        if has_filter:
+            name = str(data or self.saved_filters_combo.itemText(index))
+            for filter_cfg in self.settings.settings_data_model.saved_filters:
+                if filter_cfg.get("name") == name:
+                    filters = filter_cfg.get("filters")
+                    sort_option = str(filter_cfg.get("sort_option", "default"))
+                    break
 
-        self.filter_sort_label_changed.emit(self._sort_option_label(sort_option))
-        self.filter_sort_option_changed.emit(sort_option)
         self.filter_table.setRowCount(0)
-        if filters:
+        if has_filter and filters:
             for filter_item in filters:
                 self.filter_table.add_filter(
                     filter_item["filter"], filter_item["value"]
                 )
         self.filter_table._check_empty_state()
-        # Auto-apply the filter when selected
-        self.filters_requested.emit()
+
+        # Publish only after the visible selection and criteria are coherent.
+        self.filter_criteria_button.setEnabled(has_filter)
+        self.saved_filter_selection_changed.emit(has_filter)
+        self.filter_sort_label_changed.emit(
+            self._sort_option_label(sort_option)
+            if has_filter
+            else self.lang.ui.folder_filter.default_sort
+        )
+        self.filter_sort_option_changed.emit(sort_option)
+        if notify:
+            self.filters_requested.emit()
 
     def _apply_saved_filter_sort(
-        self, results: list[FileUtilModel], filters: list[dict[str, Any]]
+        self,
+        results: list[FileUtilModel],
+        filters: list[dict[str, Any]],
+        sort_context: tuple[bool, str, str, str] | None = None,
     ) -> list[FileUtilModel]:
-        if self.folder_sort_option == "default":
+        if sort_context is None:
+            sort_context = self._get_saved_filter_sort_context()
+        db_enabled, folder_sort_option, name, saved_sort_option = sort_context
+        if folder_sort_option == "default":
             return results
 
-        index = self.saved_filters_combo.currentIndex()
-        name = ""
-        filter_cfg = None
-        if index > 0:
-            name = str(
-                self.saved_filters_combo.itemData(index)
-                or self.saved_filters_combo.itemText(index)
-            )
-            filter_cfg = next(
-                (
-                    item
-                    for item in self.settings.settings_data_model.saved_filters
-                    if item.get("name") == name
-                ),
-                None,
-            )
         sort_option = (
-            str((filter_cfg or {}).get("sort_option", "default"))
-            if self.folder_sort_option == "filter_sort"
-            else self.folder_sort_option
+            saved_sort_option
+            if folder_sort_option == "filter_sort"
+            else folder_sort_option
         )
         if sort_option == "default":
+            return results
+
+        if not db_enabled:
+            if sort_option in {"a_z", "z_a"}:
+                ordered_results = sorted(
+                    results,
+                    key=lambda folder: (
+                        folder.name.casefold(),
+                        FileUtils.path_identity(folder.full_path),
+                    ),
+                    reverse=sort_option == "z_a",
+                )
+                for index, folder in enumerate(ordered_results):
+                    folder.sort_index = index
+            else:
+                for folder in results:
+                    folder.sort_index = None
+                self.log_util.warning(
+                    f"Saved-filter sort '{sort_option}' requires database metadata; "
+                    "using folder path order instead."
+                )
             return results
 
         store = getattr(self.settings.settings_data_model, "filter_store", None)
@@ -596,35 +599,64 @@ class FolderFilters(QWidget, ThemableMixin):
         if sort_option == "manual" and store is not None:
             manual_items = store.get_manual_items(name)
             manual_order = {
-                (str(item["media_folder"]).casefold(), int(item["media_id"])): index
+                (
+                    FileUtils.path_identity(str(item["media_folder"])),
+                    int(item["media_id"]),
+                ): index
                 for index, item in enumerate(manual_items)
             }
             matching_videos.sort(
                 key=lambda item: manual_order.get(
-                    (str(item["media_folder"]).casefold(), int(item["media_id"])),
+                    (
+                        FileUtils.path_identity(str(item["media_folder"])),
+                        int(item["media_id"]),
+                    ),
                     len(manual_order),
                 )
             )
 
         ranks = {
-            self.db_filter.path_utils.normalize_path(str(video["file_path"]))
-            .casefold()
-            .rstrip("/"): index
+            self.db_filter.path_utils.path_identity(str(video["file_path"])): index
             for index, video in enumerate(matching_videos)
         }
         for folder in results:
-            folder_path = (
-                self.db_filter.path_utils.normalize_path(folder.full_path)
-                .casefold()
-                .rstrip("/")
-            )
+            folder_path = self.db_filter.path_utils.path_identity(folder.full_path)
             matching_ranks = [
                 rank
                 for file_path, rank in ranks.items()
-                if file_path == folder_path or file_path.startswith(folder_path + "/")
+                if self.db_filter.path_utils.is_same_or_descendant(
+                    file_path, folder_path
+                )
             ]
             folder.sort_index = min(matching_ranks) if matching_ranks else None
         return results
+
+    def _get_saved_filter_sort_context(
+        self, db_enabled: bool | None = None
+    ) -> tuple[bool, str, str, str]:
+        if db_enabled is None:
+            db_enabled = self.settings.settings_data_model.db_enabled()
+        index = self.saved_filters_combo.currentIndex()
+        name = ""
+        if index > 0:
+            name = str(
+                self.saved_filters_combo.itemData(index)
+                or self.saved_filters_combo.itemText(index)
+            )
+        filter_cfg = next(
+            (
+                item
+                for item in self.settings.settings_data_model.saved_filters
+                if item.get("name") == name
+            ),
+            None,
+        )
+        return (
+            db_enabled,
+            self.folder_sort_option,
+            name,
+            str((filter_cfg or {}).get("sort_option", "default")),
+        )
 
     @staticmethod
     def _sort_option_label(sort_option: str) -> str:
@@ -694,6 +726,8 @@ class FolderFilters(QWidget, ThemableMixin):
         filter_name = ""
         filters: list[dict[str, str]] = []
         sort_option = "default"
+        group_id: int | None = None
+        is_visible = True
         if index > 0:
             filter_name = str(
                 self.saved_filters_combo.itemData(index)
@@ -703,8 +737,12 @@ class FolderFilters(QWidget, ThemableMixin):
                 if f.get("name") == filter_name:
                     filters = f.get("filters", [])
                     sort_option = str(f.get("sort_option", "default"))
+                    group_id = f.get("group_id")
+                    is_visible = f.get("is_visible", True)
                     break
-        self._criteria_popup.set_filter_data(filter_name, filters, sort_option)
+        self._criteria_popup.set_filter_data(
+            filter_name, filters, sort_option, group_id, is_visible
+        )
         # Refresh theme after data change
         self._criteria_popup.apply_theme()
 
@@ -714,6 +752,8 @@ class FolderFilters(QWidget, ThemableMixin):
         filter_name = ""
         filters: list[dict[str, str]] = []
         sort_option = "default"
+        group_id: int | None = None
+        is_visible = True
         if index > 0:
             filter_name = str(
                 self.saved_filters_combo.itemData(index)
@@ -723,6 +763,8 @@ class FolderFilters(QWidget, ThemableMixin):
                 if f.get("name") == filter_name:
                     filters = f.get("filters", [])
                     sort_option = str(f.get("sort_option", "default"))
+                    group_id = f.get("group_id")
+                    is_visible = f.get("is_visible", True)
                     break
 
         dialog = FilterCriteriaDialog(
@@ -734,8 +776,10 @@ class FolderFilters(QWidget, ThemableMixin):
             filter_name=filter_name,
             filters=filters,
             sort_option=sort_option,
+            group_id=group_id,
             edit_mode=False,
             readonly=True,
+            is_visible=is_visible,
             parent=self.window(),
         )
         # Use Popup window type to match original behavior
@@ -749,13 +793,16 @@ class FolderFilters(QWidget, ThemableMixin):
         selected_folders: list[str] | None = None,
         on_complete: Callable[[list[FileUtilModel]], None] | None = None,
     ) -> None:
+        self._filter_request_id += 1
+        request_id = self._filter_request_id
+        if self._active_scan_handle is not None:
+            self._active_scan_handle.cancel()
+            self._active_scan_handle = None
+
         # Collect items from all configured roots: explicit selection takes
         # precedence, otherwise gather from all root_folders.
-        items: list[FileUtilModel] = []
-
-        # Gather items from all configured root folders
         if selected_folders:
-            folder_paths = selected_folders
+            folder_paths = list(selected_folders)
         else:
             folder_paths = [
                 config["path"]
@@ -763,31 +810,50 @@ class FolderFilters(QWidget, ThemableMixin):
                 if config.get("path")
             ]
 
-        if self.settings.settings_data_model.db_enabled():
+        filters = deepcopy(self.filter_table.collect_filters())
+        filters.extend(deepcopy(self.collect_media_filters()))
+        db_enabled = self.settings.settings_data_model.db_enabled()
+        sort_context = self._get_saved_filter_sort_context(db_enabled)
+
+        if db_enabled:
             # Use fast vectorized database filtering
             for folder_path in folder_paths:
                 self.loading_started.emit([folder_path])
 
-            filters = self.filter_table.collect_filters()
-            filters.extend(self.collect_media_filters())
-
+            if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                return
             results = self.db_filter.filter(
                 filters=filters,
                 selected_folders=folder_paths,
             )
-            results = self._apply_saved_filter_sort(results, filters)
-            if on_complete:
+            if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                return
+            results = self._apply_saved_filter_sort(results, filters, sort_context)
+            if (
+                on_complete
+                and shiboken6.isValid(self)
+                and request_id == self._filter_request_id
+            ):
                 on_complete(results)
             return
 
+        items: list[FileUtilModel] = []
+
         # Sequential processing helper
         def run_scan(index: int):
+            if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                return
             if index >= len(folder_paths):
                 if on_complete:
-                    results = self._apply_filters_internal(items)
-                    filters = self.filter_table.collect_filters()
-                    filters.extend(self.collect_media_filters())
-                    on_complete(self._apply_saved_filter_sort(results, filters))
+                    results = self._apply_filters_internal(items, filters)
+                    if (
+                        not shiboken6.isValid(self)
+                        or request_id != self._filter_request_id
+                    ):
+                        return
+                    on_complete(
+                        self._apply_saved_filter_sort(results, filters, sort_context)
+                    )
                 return
 
             folder_path = folder_paths[index]
@@ -796,24 +862,56 @@ class FolderFilters(QWidget, ThemableMixin):
                 return
 
             self.loading_started.emit([folder_path])
+            if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                return
+
+            scan_handle: FileScanHandle | None = None
+            scan_finished = False
 
             def folder_scanned(path_items: list[FileUtilModel]):
+                nonlocal scan_finished
+                scan_finished = True
+                if self._active_scan_handle is scan_handle:
+                    self._active_scan_handle = None
+                if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                    return
                 items.extend(path_items)
                 run_scan(index + 1)
 
-            self.file_util.get_files_from_path_async(
-                folder_path, on_complete=folder_scanned
+            def folder_scan_failed(error: FileScanFailure) -> None:
+                nonlocal scan_finished
+                scan_finished = True
+                if self._active_scan_handle is scan_handle:
+                    self._active_scan_handle = None
+                if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                    return
+                self.scan_failed.emit(str(error))
+
+            def folder_scan_cancelled() -> None:
+                nonlocal scan_finished
+                scan_finished = True
+                if self._active_scan_handle is scan_handle:
+                    self._active_scan_handle = None
+
+            scan_handle = self.file_util.get_files_from_path_async(
+                folder_path,
+                on_complete=folder_scanned,
+                on_error=folder_scan_failed,
+                on_cancelled=folder_scan_cancelled,
             )
+            if not scan_finished:
+                self._active_scan_handle = scan_handle
 
         run_scan(0)
 
     def _apply_filters_internal(
-        self, items: list[FileUtilModel]
+        self,
+        items: list[FileUtilModel],
+        filters: list[dict[str, Any]] | None = None,
     ) -> list[FileUtilModel]:
-        filters = self.filter_table.collect_filters()
-
-        # Add active media filters
-        filters.extend(self.collect_media_filters())
+        if filters is None:
+            filters = self.filter_table.collect_filters()
+            filters.extend(self.collect_media_filters())
 
         return self.folder_nav_filters_filter.apply_filters(
             items=items,

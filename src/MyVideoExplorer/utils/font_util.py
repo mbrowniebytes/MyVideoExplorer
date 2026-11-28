@@ -27,9 +27,6 @@ class FontUtil:
         for font_file in fonts_dir.glob("*.ttf"):
             if QFontDatabase.addApplicationFont(str(font_file)) != -1:
                 loaded_fonts.append(font_file.name)
-        # for font_file in fonts_dir.glob("*.otf"):
-        #     if QFontDatabase.addApplicationFont(str(font_file)) != -1:
-        #         loaded_fonts.append(font_file.name)
 
         if loaded_fonts:
             self.log_util.debug(f"Using font: {loaded_fonts[0]}")

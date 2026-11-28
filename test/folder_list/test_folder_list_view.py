@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+from threading import Event, Lock
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
+from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
 
 
@@ -94,8 +96,78 @@ class TestFolderListView:
             view.item(row).data(Qt.ItemDataRole.UserRole) for row in range(view.count())
         ] == ["/root/Alpha", "/root/Zulu"]
 
-    def test_add_folder_item_missing_path_should_be_greyed_out_with_rescan_guidance(
-        self, view
+    @pytest.mark.parametrize(
+        ("sort_option", "expected_paths"),
+        [
+            ("default", ["/root/Alpha", "/root/Alpha/Child", "/root/Zulu"]),
+            ("a_z", ["/root/Alpha", "/root/Alpha/Child", "/root/Zulu"]),
+            ("z_a", ["/root/Zulu", "/root/Alpha/Child", "/root/Alpha"]),
+            (
+                "last_played",
+                ["/root/Zulu", "/root/Alpha/Child", "/root/Alpha"],
+            ),
+            (
+                "qty_played",
+                ["/root/Zulu", "/root/Alpha/Child", "/root/Alpha"],
+            ),
+            (
+                "filter_sort",
+                ["/root/Zulu", "/root/Alpha/Child", "/root/Alpha"],
+            ),
+        ],
+    )
+    def test_populate_view_should_follow_each_sort_mode(
+        self, view, sort_option, expected_paths
+    ):
+        view.populate_view(
+            [
+                FileUtilModel(
+                    type="dir", name="Alpha", full_path="/root/Alpha", sort_index=2
+                ),
+                FileUtilModel(
+                    type="dir",
+                    name="Child",
+                    full_path="/root/Alpha/Child",
+                    depth=1,
+                    sort_index=1,
+                ),
+                FileUtilModel(
+                    type="dir", name="Zulu", full_path="/root/Zulu", sort_index=0
+                ),
+            ],
+            sort_option=sort_option,
+        )
+
+        assert view.folder_paths() == expected_paths
+
+    def test_populate_view_completion_should_receive_visible_folder_order(self, view):
+        completed_items = []
+        folders = [
+            FileUtilModel(type="dir", name="Zulu", full_path="/root/Zulu"),
+            FileUtilModel(type="dir", name="Alpha", full_path="/root/Alpha"),
+        ]
+
+        view.populate_view(folders, on_complete=completed_items.extend)
+
+        assert [item.full_path for item in completed_items] == [
+            "/root/Alpha",
+            "/root/Zulu",
+        ]
+
+    @pytest.mark.parametrize(("step", "expected_row"), [(1, 0), (-1, 2)])
+    def test_select_next_folder_without_selection_should_start_at_directional_edge(
+        self, view, qtbot, step, expected_row
+    ):
+        view.populate_view(_folders(3))
+
+        with qtbot.waitSignal(view.folder_selected) as blocker:
+            view.select_next_folder(step)
+
+        assert view.currentRow() == expected_row
+        assert blocker.args[0].data == f"/root/Folder {expected_row}"
+
+    def test_populate_view_missing_path_should_be_greyed_out_with_rescan_guidance(
+        self, view, qtbot
     ):
         missing_path = "/root/Missing"
         view.populate_view(
@@ -104,8 +176,70 @@ class TestFolderListView:
 
         item = view.item(0)
         assert item is not None
+        qtbot.waitUntil(lambda: item.foreground().color() == QColor("gray"))
         assert item.foreground().color() == QColor("gray")
         assert "Settings → Media" in item.toolTip()
+
+    def test_populate_view_should_not_wait_for_slow_accessibility_check(
+        self, view, qtbot, monkeypatch
+    ):
+        check_started = Event()
+        release_check = Event()
+
+        def slow_check(_path: str) -> bool:
+            check_started.set()
+            release_check.wait(2)
+            return False
+
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", slow_check)
+        try:
+            view.populate_view(_folders(1))
+
+            assert view.folder_paths() == ["/root/Folder 0"]
+            assert check_started.wait(1)
+            assert view.item(0).foreground().color() != QColor("gray")
+        finally:
+            release_check.set()
+
+        qtbot.waitUntil(lambda: view.item(0).foreground().color() == QColor("gray"))
+
+    def test_stale_accessibility_result_should_not_style_refreshed_rows(
+        self, view, qtbot, monkeypatch
+    ):
+        first_check_started = Event()
+        release_first_check = Event()
+        second_check_finished = Event()
+        first_check_finished = Event()
+        check_lock = Lock()
+        checks = 0
+
+        def changing_check(_path: str) -> bool:
+            nonlocal checks
+            with check_lock:
+                checks += 1
+                check_number = checks
+            if check_number == 1:
+                first_check_started.set()
+                release_first_check.wait(2)
+                first_check_finished.set()
+                return False
+            second_check_finished.set()
+            return True
+
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", changing_check)
+        folders = [FileUtilModel("dir", "Folder", "/root/Folder")]
+        view.populate_view(folders)
+        assert first_check_started.wait(1)
+
+        view.populate_view(folders)
+        assert second_check_finished.wait(1)
+        qtbot.wait(50)
+        assert view.item(0).foreground().color() != QColor("gray")
+
+        release_first_check.set()
+        assert first_check_finished.wait(1)
+        qtbot.wait(50)
+        assert view.item(0).foreground().color() != QColor("gray")
 
     def test_repeated_loading_and_populate_with_gc_should_keep_items_consistent(
         self, view

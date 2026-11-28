@@ -22,8 +22,9 @@ class SettingsImportWorker(QThread):
     progress = Signal(int, int, str)
     validated = Signal(int)
     data_ready = Signal(object)
+    completed = Signal()
+    cancelled = Signal()
     failed = Signal(str)
-    finished = Signal()
 
     def __init__(
         self,
@@ -36,11 +37,17 @@ class SettingsImportWorker(QThread):
 
     def run(self) -> None:
         try:
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.progress.emit(0, 2, "Reading file...")
             if not self._file_path.exists():
                 self.failed.emit(f"File not found: {self._file_path.name}")
                 return
             raw = self._file_path.read_bytes()
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.progress.emit(1, 2, "Parsing JSON...")
             try:
                 data = msgspec.json.decode(raw, type=self._decode_type)
@@ -49,9 +56,12 @@ class SettingsImportWorker(QThread):
                 return
 
             self.validated.emit(1)
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             self.data_ready.emit(data)
             self.progress.emit(2, 2, "Import validation complete.")
-            self.finished.emit()
+            self.completed.emit()
         except Exception as exc:
             logger.exception("Import failed")
             self.failed.emit(str(exc))

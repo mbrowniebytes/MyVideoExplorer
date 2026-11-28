@@ -1,6 +1,6 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
-import datetime
+import datetime as dt
 from pathlib import Path
 
 import duckdb
@@ -88,7 +88,7 @@ def test_nfo_year_takes_precedence_over_filename_and_parent(tmp_path):
 
 
 def test_year_fallback_range_and_filename_precedence(tmp_path):
-    current_year = datetime.datetime.now(datetime.UTC).year
+    current_year = dt.datetime.now(dt.UTC).year
     accepted_future = current_year + 10
     rejected_future = current_year + 11
 
@@ -119,8 +119,8 @@ def test_scan_normalizes_windows_paths_to_posix(tmp_path):
     )
 
     with duckdb.connect(Path(db_path).as_posix()) as con:
-        file_path, media_path = con.execute(
-            "SELECT file_path, media_path FROM media_file"
-        ).fetchone()
+        row = con.execute("SELECT file_path, media_path FROM media_file").fetchone()
+        assert row is not None
+        file_path, media_path = row
     assert file_path == "C:/Media/Film (2020)/movie.mkv"
     assert media_path == "C:/Media/Film (2020)"

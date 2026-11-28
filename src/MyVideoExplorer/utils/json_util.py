@@ -3,6 +3,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import shutil
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,13 @@ class JsonUtil:
 
     def __init__(self, log_util: LogUtil) -> None:
         self.log_util = log_util
+        self._replace_locks: dict[Path, threading.Lock] = {}
+        self._replace_locks_guard = threading.Lock()
+
+    def _replace_lock(self, file_path: Path) -> threading.Lock:
+        key = file_path.resolve(strict=False)
+        with self._replace_locks_guard:
+            return self._replace_locks.setdefault(key, threading.Lock())
 
     def ensure_defaults(
         self, cfg_dir: Path, defaults_file: Path, default_data: dict[str, Any]
@@ -33,30 +42,47 @@ class JsonUtil:
 
     def load_json(self, file_path: Path) -> dict[str, Any]:
         """Load JSON data from a file. Returns empty dict on error or missing file."""
+        data = self.load_json_value(file_path)
+        if isinstance(data, dict):
+            return data
+        self.log_util.error(f"Failed to load {file_path}: expected a JSON object")
+        return {}
+
+    def load_json_value(self, file_path: Path) -> Any:
+        """Load any valid JSON root value, including packaged array documents."""
         if not file_path.exists():
             return {}
         try:
-            raw = file_path.read_bytes()
-            data: dict[str, Any] = msgspec.json.decode(raw, type=dict)
-            return data
+            return msgspec.json.decode(file_path.read_bytes())
         except (OSError, msgspec.DecodeError) as e:
             self.log_util.error(f"Failed to load {file_path}: {e}")
             return {}
 
     def save_json(self, file_path: Path, data: dict[str, Any]) -> None:
-        """Atomically write JSON to avoid partially-written settings files."""
+        """Atomically write JSON or raise when persistence fails."""
+        temp_path: Path | None = None
         try:
             file_path.parent.mkdir(parents=True, exist_ok=True)
-            temp_path = file_path.parent / f".{file_path.name}.{os.getpid()}.tmp"
             raw = msgspec.json.encode(data)
             formatted = msgspec.json.format(raw, indent=self.DEFAULT_INDENT)
-            temp_path.write_bytes(formatted)
-            temp_path.replace(file_path)
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                prefix=f".{file_path.name}.",
+                suffix=".tmp",
+                dir=file_path.parent,
+                delete=False,
+            ) as temp_file:
+                temp_path = Path(temp_file.name)
+                temp_file.write(formatted)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+            with self._replace_lock(file_path):
+                temp_path.replace(file_path)
         except OSError as e:
             self.log_util.error(f"Failed to save {file_path}: {e}")
+            raise
         finally:
-            temp_path = file_path.parent / f".{file_path.name}.{os.getpid()}.tmp"
-            if temp_path.exists():
+            if temp_path is not None and temp_path.exists():
                 try:
                     temp_path.unlink()
                 except OSError:
@@ -100,13 +126,18 @@ class JsonUtil:
         today_str = dt.datetime.now(dt.UTC).astimezone().strftime("%Y-%m-%d")
         backup_name = backup_dir / f"{file_path.stem}_{today_str}{file_path.suffix}"
 
-        # Only create one backup per day
-        if not backup_name.exists():
-            try:
-                shutil.copy2(file_path, backup_name)
-            except OSError as e:
-                self.log_util.error(f"Failed to backup {file_path}: {e}")
-                return
+        suffix_index = 2
+        while backup_name.exists():
+            backup_name = backup_dir / (
+                f"{file_path.stem}_{today_str}_{suffix_index}{file_path.suffix}"
+            )
+            suffix_index += 1
+
+        try:
+            shutil.copy2(file_path, backup_name)
+        except OSError as e:
+            self.log_util.error(f"Failed to backup {file_path}: {e}")
+            return
 
         # Keep only the max_backups most recent backups
         backups = sorted(

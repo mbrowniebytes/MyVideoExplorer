@@ -1,10 +1,17 @@
-import shutil
+from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QStandardItemModel
+import shutil
+from collections.abc import Callable
+from copy import deepcopy
+from typing import Any, cast
+
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QMainWindow
 
 from MyVideoExplorer.app.app_controller import AppController
+from MyVideoExplorer.app.app_query_dispatcher import AppQueryDispatcher
+from MyVideoExplorer.app.app_query_worker import AppQueryWorker
 from MyVideoExplorer.app.app_signals import SignalRegistry
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
@@ -23,11 +30,12 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info.media_info import MediaInfo
 from MyVideoExplorer.media_info.media_info_view import MediaInfoView
 from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideView
+from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 from MyVideoExplorer.media_info_tabs.media_info_tabs import MediaInfoTabs
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_state import DEFAULTS_APP_FILE, SETTINGS_APP_FILE
 from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.file_util_model import FileUtilModel, FileUtilModelType
 from MyVideoExplorer.utils.font_util import FontUtil
 from MyVideoExplorer.utils.json_util import JsonUtil
 from MyVideoExplorer.utils.log_util import LogUtil
@@ -37,6 +45,10 @@ from MyVideoExplorer.video_player.video_player import VideoPlayer
 
 DEFAULT_WINDOW_SIZE = (1200, 700)
 MIN_WINDOW_SIZE = (1000, 500)
+SearchItemSnapshot = tuple[
+    FileUtilModelType, str, str, int, str | None, str | None, int | None
+]
+PlaylistPlayerConfig = tuple[str, str, str] | None
 
 
 class AppContainer:
@@ -106,6 +118,12 @@ class AppContainer:
             self.media_nav_search_service = MediaNavSearch(
                 self.settings.settings_data_model, self.path_utils
             )
+            self._active_media_nav_search_criteria: MediaNavSearchCriteria | None = None
+            self._query_dispatcher = AppQueryDispatcher(self, self.window)
+            self._query_workers: dict[tuple[str, int], AppQueryWorker] = {}
+            self._query_shutdown = False
+            self._latest_search_request_id = 0
+            self._latest_playlist_request_id = 0
             self.folder_list = FolderList(
                 self.file_util, self.settings, self.log_util, self.lang
             )
@@ -144,7 +162,11 @@ class AppContainer:
             self.media_info.setParent(self.window)
 
             self.image_list_view = ImageListView(
-                self.str_util, self.media_info_side_view, self.file_list, self.log_util
+                self.str_util,
+                self.media_info_side_view,
+                self.file_list,
+                self.log_util,
+                self.lang,
             )
             self.image_list_view.setParent(self.window)
             self.image_list = ImageList(
@@ -171,6 +193,11 @@ class AppContainer:
             self.media_info_tabs.setParent(self.window)
 
             self._wire_all_signals()
+            application = QCoreApplication.instance()
+            if application is not None:
+                application.aboutToQuit.connect(self.close_query_workers)
+                application.aboutToQuit.connect(self.close_scan_workers)
+                application.aboutToQuit.connect(self.video_player.shutdown)
 
             # Apply saved launch size and position immediately so the app opens
             # using the user's preferred settings (if present).
@@ -200,7 +227,7 @@ class AppContainer:
         self._wire_component_interactions()
 
     @staticmethod
-    def _connect(signal, slot) -> None:
+    def _connect(signal: Any, slot: Callable[..., None]) -> None:
         signal.connect(slot)
 
     def _wire_user_inputs(self) -> None:
@@ -277,10 +304,6 @@ class AppContainer:
                 self.window, app_pos=p.data, apply_resize=False
             ),
         )
-        self._connect(
-            self.settings.media_settings_tab.root_folders_changed,
-            lambda p: self.controller.set_root_folders(p.data),
-        )
 
     def _wire_component_interactions(self) -> None:
         """Component-to-component interactions (local, not via controller)."""
@@ -300,7 +323,9 @@ class AppContainer:
             self.image_list_view.play_video_requested,
             lambda p: self._play_video_from_current_folder(),
         )
-        self._connect(self.video_player.video_played, self._record_video_playback)
+        self._connect(
+            self.video_player.video_launch_started, self._record_video_launch_started
+        )
         self._connect(
             self.media_info.play_video_requested,
             lambda p: self._play_video_from_current_folder(),
@@ -321,6 +346,7 @@ class AppContainer:
             self.folder_nav.filtered_items_updated,
             lambda p: self._on_filtered_items(p.data),
         )
+        self._connect(self.folder_nav.filter_failed, self.folder_list.show_scan_error)
         self._connect(
             self.folder_list.clear_filter_requested, self.folder_nav.clear_saved_filter
         )
@@ -346,7 +372,7 @@ class AppContainer:
         )
         self._connect(
             self.folder_list.media_nav_clear_search_requested,
-            self.folder_nav.apply_filters,
+            self._on_media_nav_clear_search_requested,
         )
         self._connect(
             self.media_info_side_view.side_content_widget.tag_cloud_widget.tag_clicked,
@@ -371,60 +397,66 @@ class AppContainer:
 
     def _on_filter_sort_option_changed(self, sort_option: str) -> None:
         """When a filter is selected, auto-set the folder sort to use the filter's sort setting."""
-        combo = self.folder_list.header.sort_combo
-        model = combo.model()
-        if isinstance(model, QStandardItemModel):
-            for i in range(model.rowCount()):
-                item = model.item(i)
-                if (
-                    item is not None
-                    and item.data(Qt.ItemDataRole.UserRole) == "filter_sort"
-                ):
-                    combo.setCurrentIndex(i)
-                    break
+        self.folder_list.select_filter_sort_mode()
 
     def _on_tag_clicked_for_filter(self, tag: str) -> None:
         """Handle tag click from media info panel: clear search, add tag, and submit search."""
         self.folder_nav.clear_saved_filter()
-        self.folder_list.media_nav_search_box.clear()
-        self.folder_list.media_nav_search._selected_tags.clear()
-        self.folder_list.media_nav_search.add_selected_tag(tag)
-        self.folder_list.media_nav_search.submit_search()
+        self.folder_list.search_for_tag(
+            tag, replace_selected_tags=True, clear_query=True
+        )
 
     def _on_tag_search_requested(self, tag: str) -> None:
         """Handle search button click from Settings Tags: add tag to search criteria and refresh."""
-        self.folder_list.media_nav_search.add_selected_tag(tag)
-        self.folder_list.media_nav_search.submit_search()
+        self.folder_list.search_for_tag(tag)
 
     def _on_create_filter_from_search(self, filters: list[dict[str, str]]) -> None:
-        """Handle Create Filter from Search: switch to Settings → Filters and open add dialog."""
-        # Switch to the Settings tab
+        """Handle Create Filter from Search by opening the filter editor."""
         self.media_info_tabs.show_settings_tab()
-        # Switch to the Filters sub-tab (index 3: spacer=0, App=1, UI=2, Media=3, Filters=4)
-        self.settings.settings_tabs_container.setCurrentIndex(4)
-        # Open the add filter dialog pre-filled with the search criteria
-        self.settings.filter_settings_tab.open_add_filter(filters)
+        self.settings.open_add_filter(filters)
 
     def _on_media_nav_search_requested(self, criteria: MediaNavSearchCriteria) -> None:
-        try:
-            items = self.media_nav_search_service.search(criteria)
-        except Exception as error:
-            self.log_util.error(
-                f"Media navigation search failed: {error}",
-                extra_info={"criteria": criteria},
-            )
-            self.folder_list.media_nav_search.show_error(f"Search failed: {error}")
-            return
-        self._on_filtered_items(items)
+        self._latest_search_request_id += 1
+        request_id = self._latest_search_request_id
+        self._cancel_query_workers("search")
+        self._invalidate_playlist_queries()
+        self.folder_list.media_nav_search.show_searching()
+        self._start_query_worker(
+            "search",
+            request_id,
+            lambda: (
+                criteria,
+                tuple(
+                    (
+                        item.type,
+                        item.name,
+                        item.full_path,
+                        item.depth,
+                        item.file_type,
+                        item.icon_name,
+                        item.sort_index,
+                    )
+                    for item in self.media_nav_search_service.search(criteria)
+                ),
+            ),
+        )
 
-    def _on_tab_changed(self, tab_index: int) -> None:
+    def _on_media_nav_clear_search_requested(self) -> None:
+        self._invalidate_search_queries()
+        self._invalidate_playlist_queries()
+        self._active_media_nav_search_criteria = None
+        self.folder_list.media_nav_search.show_error("")
+        self.folder_nav.apply_filters()
+
+    def _on_tab_changed(self, tab_id: MediaInfoTab) -> None:
         """Bridge: translate controller signal to component method."""
-        self.media_info.refresh(self.controller.state.current_folder, tab_index)
+        self.media_info.refresh(self.controller.state.current_folder, tab_id)
 
     def _play_video_from_current_folder(self) -> None:
-        self.video_player.play_folder_with_external_app(
-            self.controller.state.current_folder
-        )
+        folder_path = self.controller.state.current_folder
+        if not folder_path:
+            return
+        self.video_player.play_folder_with_external_app(folder_path)
 
     def _play_video_with_default_player(self) -> None:
         config = next(
@@ -452,44 +484,200 @@ class AppContainer:
         )
         filters = self.folder_nav_filters.filter_table.collect_filters()
         filters.extend(self.folder_nav_filters.collect_media_filters())
-        matching_videos = self.folder_nav_filters.db_filter.matching_videos(filters)
+        filters = deepcopy(filters)
         folder_order: dict[str, int] = {}
         for row in range(self.folder_list.folder_list_view.count()):
             item = self.folder_list.folder_list_view.item(row)
             folder_path = item.data(Qt.ItemDataRole.UserRole)
             if folder_path:
-                folder_order[FileUtils.normalize_path(folder_path).casefold()] = row
+                folder_order[FileUtils.path_identity(folder_path)] = row
 
-        def playlist_sort_key(video: dict[str, str]) -> tuple[int, str]:
+        search_criteria = getattr(self, "_active_media_nav_search_criteria", None)
+        config = deepcopy(config) if config is not None else None
+        player_config = (
+            (
+                str(config["id"]),
+                str(config.get("executable", "")),
+                str(config.get("arguments", "")),
+            )
+            if config is not None
+            else None
+        )
+        self._latest_playlist_request_id += 1
+        request_id = self._latest_playlist_request_id
+        self._cancel_query_workers("playlist")
+        self._start_query_worker(
+            "playlist",
+            request_id,
+            lambda: (
+                tuple(
+                    self._build_filtered_playlist_paths(
+                        self.folder_nav_filters.db_filter,
+                        self.media_nav_search_service,
+                        filters,
+                        folder_order,
+                        search_criteria,
+                    )
+                ),
+                player_config,
+            ),
+        )
+
+    @staticmethod
+    def _build_filtered_playlist_paths(
+        db_filter: Any,
+        media_nav_search_service: MediaNavSearch,
+        filters: list[dict[str, Any]],
+        folder_order: dict[str, int],
+        search_criteria: MediaNavSearchCriteria | None,
+    ) -> list[str]:
+        matching_videos = db_filter.matching_videos(filters)
+        matching_search_paths = (
+            {
+                FileUtils.path_identity(path)
+                for path in media_nav_search_service.matching_file_paths(
+                    search_criteria
+                )
+            }
+            if search_criteria is not None
+            else None
+        )
+        visible_videos: list[tuple[int, str, dict[str, Any]]] = []
+        for video in matching_videos:
             video_path = FileUtils.normalize_path(str(video["file_path"]))
-            parent_path = FileUtils.parent(video_path).casefold()
+            parent_path = FileUtils.parent(video_path)
             matching_folder_rank = max(
                 (
                     rank
                     for folder_path, rank in folder_order.items()
                     if FileUtils.is_same_or_descendant(parent_path, folder_path)
                 ),
-                default=len(folder_order),
+                default=None,
             )
-            return matching_folder_rank, video_path.casefold()
+            if matching_folder_rank is None:
+                continue
+            if (
+                matching_search_paths is not None
+                and FileUtils.path_identity(video_path) not in matching_search_paths
+            ):
+                continue
+            visible_videos.append(
+                (matching_folder_rank, FileUtils.path_identity(video_path), video)
+            )
+        visible_videos.sort(key=lambda item: (item[0], item[1]))
+        return [video["file_path"] for _, _, video in visible_videos]
 
-        matching_videos.sort(key=playlist_sort_key)
-        video_paths = [video["file_path"] for video in matching_videos]
-        self.log_util.info(
-            f"Enqueue filtered playlist: {len(video_paths)} filtered videos"
-        )
-        if config is None or config["id"] == "os_default":
-            self.video_player.enqueue_video_paths(video_paths)
+    def _start_query_worker(
+        self,
+        query_type: str,
+        request_id: int,
+        operation: Callable[[], object],
+    ) -> None:
+        if self._query_shutdown:
             return
-        self.video_player.enqueue_video_paths(
-            video_paths,
-            config["executable"],
-            config.get("arguments", ""),
+        worker = AppQueryWorker(query_type, request_id, operation, parent=self.window)
+        key = (query_type, request_id)
+        self._query_workers[key] = worker
+        worker.completed.connect(self._query_dispatcher.dispatch_result)
+        worker.failed.connect(self._query_dispatcher.dispatch_error)
+        worker.finished.connect(self._query_dispatcher.dispatch_finished)
+        worker.start()
+
+    def _cancel_query_workers(self, query_type: str) -> None:
+        for (active_type, _), worker in tuple(
+            getattr(self, "_query_workers", {}).items()
+        ):
+            if active_type == query_type and worker.isRunning():
+                worker.requestInterruption()
+
+    def _invalidate_search_queries(self) -> None:
+        self._latest_search_request_id = (
+            getattr(self, "_latest_search_request_id", 0) + 1
         )
+        self._cancel_query_workers("search")
+
+    def _invalidate_playlist_queries(self) -> None:
+        self._latest_playlist_request_id = (
+            getattr(self, "_latest_playlist_request_id", 0) + 1
+        )
+        self._cancel_query_workers("playlist")
+
+    def _on_query_worker_result(
+        self, query_type: str, request_id: int, result: Any
+    ) -> None:
+        if self._query_shutdown:
+            return
+        if query_type == "search":
+            if request_id != self._latest_search_request_id:
+                return
+            criteria, item_snapshots = cast(
+                tuple[MediaNavSearchCriteria, tuple[SearchItemSnapshot, ...]], result
+            )
+            items = [FileUtilModel(*item) for item in item_snapshots]
+            self.folder_list.media_nav_search.show_error("")
+            self._on_filtered_items(items, search_criteria=criteria)
+        elif query_type == "playlist":
+            if request_id != self._latest_playlist_request_id:
+                return
+            video_paths, config = cast(
+                tuple[tuple[str, ...], PlaylistPlayerConfig], result
+            )
+            video_paths = list(video_paths)
+            self.log_util.info(
+                f"Enqueue filtered playlist: {len(video_paths)} filtered videos"
+            )
+            if config is None or config[0] == "os_default":
+                self.video_player.enqueue_video_paths(video_paths)
+            else:
+                self.video_player.enqueue_video_paths(
+                    video_paths,
+                    config[1],
+                    config[2],
+                )
+
+    def _on_query_worker_error(
+        self, query_type: str, request_id: int, error: str
+    ) -> None:
+        if self._query_shutdown:
+            return
+        if query_type == "search":
+            if request_id != self._latest_search_request_id:
+                return
+            self.log_util.error(
+                f"Media navigation search failed: {error}",
+                extra_info={"request_id": request_id},
+            )
+            self.folder_list.media_nav_search.show_error(f"Search failed: {error}")
+        elif query_type == "playlist":
+            if request_id == self._latest_playlist_request_id:
+                self.log_util.error(f"Filtered playlist query failed: {error}")
+
+    def _on_query_worker_finished(self, worker: AppQueryWorker) -> None:
+        self._query_workers.pop((worker.query_type, worker.request_id), None)
+        worker.deleteLater()
+
+    def close_query_workers(self) -> None:
+        if self._query_shutdown:
+            return
+        self._query_shutdown = True
+        workers = tuple(self._query_workers.values())
+        for worker in workers:
+            worker.requestInterruption()
+        for worker in workers:
+            worker.wait()
+        self._query_workers.clear()
+
+    def close_scan_workers(self) -> None:
+        """Stop background filesystem scans before releasing the UI."""
+        self.file_util.close()
 
     def _play_video_with_configured_player(self, player_id: str) -> None:
         if player_id == "os_default":
             self._play_video_from_current_folder()
+            return
+
+        folder_path = self.controller.state.current_folder
+        if not folder_path:
             return
 
         config = next(
@@ -508,32 +696,44 @@ class AppContainer:
 
         self.video_player.play_folder_with_player(
             config["executable"],
-            self.controller.state.current_folder,
+            folder_path,
             config.get("arguments", ""),
         )
 
-    def _record_video_playback(self, file_path: str) -> None:
+    def _record_video_launch_started(self, file_path: str) -> None:
+        """Record that the OS created a player process; playback itself is unobservable."""
         if not self.db_play_history.record_playback(file_path):
             self.log_util.warning(f"Could not record playback for {file_path}")
             return
         if self.media_info_side_view.media_file_path == file_path:
             self.media_info_side_view.refresh_play_history()
 
-    def _on_filtered_items(self, items: list[FileUtilModel]) -> None:
+    def _on_filtered_items(
+        self,
+        items: list[FileUtilModel],
+        *,
+        search_criteria: MediaNavSearchCriteria | None = None,
+    ) -> None:
+        self._invalidate_playlist_queries()
+        if search_criteria is None:
+            self._invalidate_search_queries()
+            self.folder_list.media_nav_search.show_error("")
+        self._active_media_nav_search_criteria = search_criteria
         current_folder = self.controller.state.current_folder
-        folder_paths = sorted(
-            (item.full_path for item in items if item.is_dir),
-            key=lambda path: FileUtils.normalize_path(path).casefold(),
-        )
-        self.folder_list.populate_view(items)
+        folder_paths = self.folder_list.populate_view(items)
+        if not isinstance(folder_paths, list):
+            folder_paths = sorted(
+                (item.full_path for item in items if item.is_dir),
+                key=lambda path: (path.casefold(), path),
+            )
 
         if folder_paths:
-            current_folder_key = FileUtils.normalize_path(current_folder).casefold()
+            current_folder_key = FileUtils.path_identity(current_folder or "")
             selected_folder = next(
                 (
                     path
                     for path in folder_paths
-                    if FileUtils.normalize_path(path).casefold() == current_folder_key
+                    if FileUtils.path_identity(path) == current_folder_key
                 ),
                 folder_paths[0],
             )
@@ -545,16 +745,17 @@ class AppContainer:
                 },
             )
             self.folder_list.set_selected_folder(selected_folder)
-            if (
-                FileUtils.normalize_path(selected_folder).casefold()
-                != current_folder_key
-            ):
+            folder_changed = (
+                FileUtils.path_identity(selected_folder) != current_folder_key
+            )
+            if folder_changed:
                 self.controller.set_current_folder(selected_folder, force=True)
             # Refresh media content for the selected folder
-            self.file_list.refresh(selected_folder)
-            self.image_list.refresh(selected_folder)
+            self.file_list.refresh(selected_folder, force=not folder_changed)
+            self.image_list.refresh(selected_folder, force=not folder_changed)
         else:
-            self.image_list.update_image_from_folder("")
+            if current_folder:
+                self.controller.set_current_folder("", force=True)
 
     def _on_file_changed(self, file_path: str) -> None:
         self.file_list.set_selected_file(file_path)
@@ -590,6 +791,8 @@ class AppContainer:
         self.video_player.set_folder_path(folder_path)
         video_path = self.video_player.video_finder.find_associated_video(folder_path)
         self.media_info_side_view.set_media_file_path(video_path)
+        if not folder_path:
+            self.media_info.set_image_path("")
         self.media_info.refresh(folder_path, self.controller.state.current_tab)
 
     @staticmethod

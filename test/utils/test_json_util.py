@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -41,6 +44,12 @@ class TestJsonUtil:
 
         loaded_data = json_util.load_json(file_path)
         assert loaded_data == test_data
+
+    def test_load_json_value_should_accept_root_arrays(self, tmp_path, json_util):
+        file_path = tmp_path / "playlists.json"
+        file_path.write_text('[{"name":"Favorites"}]', encoding="utf-8")
+
+        assert json_util.load_json_value(file_path) == [{"name": "Favorites"}]
 
     def test_load_json_non_existent(self, tmp_path, json_util, mock_log_util):
         file_path = tmp_path / "non_existent.json"
@@ -83,6 +92,55 @@ class TestJsonUtil:
         assert len(calls) == 1
         assert Path(calls[0][1]) == file_path
         assert json.loads(file_path.read_text(encoding="utf-8")) == {"font_size": 21}
+
+    def test_save_json_should_raise_when_atomic_replace_fails(
+        self, tmp_path, json_util, monkeypatch
+    ):
+        file_path = tmp_path / "settings.json"
+
+        def fail_replace(_source, _destination):
+            raise OSError("read-only destination")
+
+        monkeypatch.setattr(Path, "replace", fail_replace)
+
+        with pytest.raises(OSError, match="read-only destination"):
+            json_util.save_json(file_path, {"value": 1})
+        assert list(tmp_path.glob(".settings.json.*.tmp")) == []
+
+    def test_concurrent_json_saves_should_use_independent_staging_files(
+        self, tmp_path, json_util, monkeypatch
+    ):
+        file_path = tmp_path / "settings.json"
+        write_barrier = threading.Barrier(2)
+        original_named_temporary_file = tempfile.NamedTemporaryFile
+        staged_paths = []
+
+        def synchronized_temp_file(*args, **kwargs):
+            temp_file = original_named_temporary_file(*args, **kwargs)
+            staged_paths.append(Path(temp_file.name))
+            write_barrier.wait(timeout=5)
+            return temp_file
+
+        monkeypatch.setattr(
+            "MyVideoExplorer.utils.json_util.tempfile.NamedTemporaryFile",
+            synchronized_temp_file,
+        )
+        values = [
+            {"writer": 1, "payload": "a" * 10000},
+            {"writer": 2, "payload": "b" * 10000},
+        ]
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(json_util.save_json, file_path, value)
+                for value in values
+            ]
+            for future in futures:
+                future.result(timeout=10)
+
+        assert json.loads(file_path.read_text(encoding="utf-8")) in values
+        assert len(set(staged_paths)) == 2
+        assert list(tmp_path.glob(".settings.json.*.tmp")) == []
 
     def test_backup_file(self, tmp_path, json_util):
         file_path = tmp_path / "settings_ui.json"
@@ -156,3 +214,19 @@ class TestJsonUtil:
         today_backup = backup_dir / f"settings_ui_{today_str}.json"
         assert today_backup.exists()
         assert today_backup.read_text() == content
+
+    def test_backup_file_should_preserve_multiple_same_day_versions(
+        self, tmp_path, json_util
+    ):
+        file_path = tmp_path / "settings_ui.json"
+        file_path.write_text("first", encoding="utf-8")
+        json_util.backup_file(file_path)
+        file_path.write_text("second", encoding="utf-8")
+
+        json_util.backup_file(file_path)
+
+        backups = list((tmp_path / "backups").glob("settings_ui_*.json"))
+        assert {backup.read_text(encoding="utf-8") for backup in backups} == {
+            "first",
+            "second",
+        }

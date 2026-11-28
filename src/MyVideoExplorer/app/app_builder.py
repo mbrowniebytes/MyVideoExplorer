@@ -1,5 +1,6 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QMainWindow,
     QSplitter,
@@ -14,7 +15,9 @@ DEFAULT_SPLITTER_SIZES = (300, 500)
 
 
 class AppBuilder:
-    def __init__(self, container: AppContainer, app, window: QMainWindow) -> None:
+    def __init__(
+        self, container: AppContainer, app: QApplication, window: QMainWindow
+    ) -> None:
         self.container = container
         self.app = app
         self.window = window
