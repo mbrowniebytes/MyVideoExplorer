@@ -45,7 +45,11 @@ def _load_application_icon() -> QIcon | None:
         return None
 
 
-def _emergency_log(message: str, exc_info: bool = False) -> None:
+def _emergency_log(
+    message: str,
+    exc_info: bool = False,
+    error: Exception | None = None,
+) -> None:
     """Fallback file logger used if configured logging isn't available."""
     try:
         log_dir = Path("log")
@@ -54,13 +58,42 @@ def _emergency_log(message: str, exc_info: bool = False) -> None:
         with log_file.open("a", encoding="utf-8") as f:
             ts = dt.datetime.now(dt.UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
             f.write(f"{ts} - EMERGENCY - {message}\n")
-            if exc_info:
+            if error is not None:
+                f.write("".join(traceback.format_exception(error)))
+                f.write("\n")
+                f.flush()
+            elif exc_info:
                 f.write(traceback.format_exc())
                 f.write("\n")
                 f.flush()
     except Exception:
         # Nothing we can reasonably do if emergency logging fails
         pass
+
+
+def _report_startup_error(error: Exception, container: AppContainer | None) -> None:
+    """Report startup or cleanup errors without replacing their traceback."""
+    formatted_traceback = "".join(
+        traceback.format_exception(type(error), error, error.__traceback__)
+    )
+    if container is None:
+        _emergency_log(f"Unhandled exception: {error}", error=error)
+        return
+
+    try:
+        container.log_util.error(
+            "Unhandled exception in main",
+            extra_info={
+                "exc_type": type(error).__name__,
+                "exc_value": str(error),
+            },
+        )
+        container.log_util.error(formatted_traceback)
+    except Exception as logging_error:
+        _emergency_log(
+            f"Logging during exception failed: {logging_error}",
+            error=error,
+        )
 
 
 def _run_event_loop() -> int:
@@ -71,9 +104,18 @@ def _run_event_loop() -> int:
 
 def run() -> int:
     """Run the application and return the process exit code."""
-    container = None
-    app_instance = None
-
+    container: AppContainer | None = None
+    app_instance: App | None = None
+    loading_ctrl: AppLoadingController | None = None
+    qapp: QApplication | None = None
+    window: QMainWindow | None = None
+    startup_log_util: LogUtil | None = None
+    startup_error: Exception | None = None
+    cleanup_errors: list[Exception] = []
+    exit_code = -1
+    previous_excepthook = sys.excepthook
+    updates_disabled = False
+    splash_removal_started = False
     try:
         qapp = QApplication(sys.argv)
         qapp.setApplicationName(_APP_NAME)
@@ -84,9 +126,9 @@ def run() -> int:
 
         # Configure early logging and settings (used to decide whether to show splash)
         log_util = LogUtil.get_default().configure("error")
+        startup_log_util = log_util
         show_loading = SettingsState.prepare_startup(log_util)
 
-        loading_ctrl = None
         if show_loading:
             loading_ctrl = AppLoadingController()
             # Show top-level splash before creating the main window to avoid flicker
@@ -103,6 +145,7 @@ def run() -> int:
         if show_loading:
             # Suppress updates while building UI to avoid intermediate repaints
             window.setUpdatesEnabled(False)
+            updates_disabled = True
 
         # Create container (sets up logging hooks, DI, etc.)
         container = AppContainer(window)
@@ -116,39 +159,81 @@ def run() -> int:
 
         if show_loading and loading_ctrl is not None:
             window.setUpdatesEnabled(True)
+            updates_disabled = False
             window.show()
             qapp.processEvents()
             loading_ctrl.remove(None, qapp)
+            splash_removal_started = True
         else:
             window.show()
 
         # Run the event loop integrated with asyncio
         exit_code = _run_event_loop()
+    except Exception as error:  # pragma: no cover - top-level guard
+        startup_error = error
+        _report_startup_error(error, container)
 
-        # Clean shutdown
-        app_instance.close()
-        return exit_code
-
-    except Exception as exc:  # pragma: no cover - top-level guard
-        if container is None:
-            _emergency_log(f"Unhandled exception: {exc}", exc_info=True)
-        else:
+    if container is not None:
+        if app_instance is not None:
             try:
-                container.log_util.error(
-                    "Unhandled exception in main",
-                    extra_info={
-                        "exc_type": type(exc).__name__,
-                        "exc_value": str(exc),
-                    },
-                )
-                tb = "".join(
-                    traceback.format_exception(type(exc), exc, exc.__traceback__)
-                )
-                container.log_util.error(tb)
-            except Exception:
-                _emergency_log(f"Logging during exception failed: {exc}", exc_info=True)
+                app_instance.close()
+            except Exception as error:
+                cleanup_errors.append(error)
+        else:
+            for close_action in (
+                container.close,
+                container.log_util.close,
+            ):
+                try:
+                    close_action()
+                except Exception as error:
+                    cleanup_errors.append(error)
+    elif startup_log_util is not None:
+        try:
+            startup_log_util.close()
+        except Exception as error:
+            cleanup_errors.append(error)
 
+    if loading_ctrl is not None and qapp is not None and not splash_removal_started:
+        try:
+            loading_ctrl.remove(None, qapp, duration=0)
+            qapp.processEvents()
+        except Exception as error:
+            cleanup_errors.append(error)
+
+    if updates_disabled and window is not None:
+        try:
+            window.setUpdatesEnabled(True)
+        except Exception as error:
+            cleanup_errors.append(error)
+
+    if container is not None:
+        current_excepthook = getattr(
+            getattr(container, "log_util", None), "handle_exception", None
+        )
+        if sys.excepthook == current_excepthook:
+            sys.excepthook = previous_excepthook
+
+    if startup_error is not None:
+        for error in cleanup_errors:
+            startup_error.add_note(f"Cleanup also failed: {error}")
+            _emergency_log(
+                f"Cleanup after startup failure also failed: {error}",
+                error=error,
+            )
         if IS_DEVELOPMENT:
-            raise
+            raise startup_error.with_traceback(startup_error.__traceback__)
+        return -1
 
-    return -1
+    if cleanup_errors:
+        cleanup_error: Exception = (
+            cleanup_errors[0]
+            if len(cleanup_errors) == 1
+            else ExceptionGroup("Application cleanup failed", cleanup_errors)
+        )
+        _report_startup_error(cleanup_error, container)
+        if IS_DEVELOPMENT:
+            raise cleanup_error.with_traceback(cleanup_error.__traceback__)
+        return -1
+
+    return exit_code

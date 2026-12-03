@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any
 
 import duckdb
 
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.folder_list.folder_hierarchy import (
     build_folder_rows,
     merge_folder_rows,
@@ -16,6 +18,7 @@ from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.filter_criteria_value import (
     TAG_MATCH_ALL_EXACT,
+    encode_custom_filter_value,
     encode_tag_filter_value,
 )
 
@@ -124,11 +127,15 @@ class MediaNavSearch:
         self.settings_state = settings_state
         self.path_utils = path_utils or FileUtils()
 
-    def search(self, criteria: MediaNavSearchCriteria) -> list[FileUtilModel]:
+    def search(
+        self,
+        criteria: MediaNavSearchCriteria,
+        cancellation: QueryCancellation | None = None,
+    ) -> list[FileUtilModel]:
         folder_items: list[FileUtilModel] = []
         folders_by_root: dict[str, dict[str, FileUtilModel]] = {}
 
-        for media_root, file_path in self._iter_matching_files(criteria):
+        for media_root, file_path in self._iter_matching_files(criteria, cancellation):
             normalized_root = self.path_utils.path_identity(media_root)
             folders_by_path = folders_by_root.setdefault(normalized_root, {})
             merge_folder_rows(
@@ -145,16 +152,24 @@ class MediaNavSearch:
             ),
         )
 
-    def matching_file_paths(self, criteria: MediaNavSearchCriteria) -> set[str]:
+    def matching_file_paths(
+        self,
+        criteria: MediaNavSearchCriteria,
+        cancellation: QueryCancellation | None = None,
+    ) -> set[str]:
         """Return normalized media paths matching the visible search criteria."""
         return {
             self.path_utils.normalize_path(file_path)
-            for _, file_path in self._iter_matching_files(criteria)
+            for _, file_path in self._iter_matching_files(criteria, cancellation)
         }
 
     def _iter_matching_files(
-        self, criteria: MediaNavSearchCriteria
+        self,
+        criteria: MediaNavSearchCriteria,
+        cancellation: QueryCancellation | None = None,
     ) -> Iterator[tuple[str, str]]:
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         if not self.settings_state.db_enabled():
             raise RuntimeError(
                 "Media database search requires an enabled, configured media database."
@@ -167,6 +182,8 @@ class MediaNavSearch:
 
         visited_databases: set[tuple[str, str]] = set()
         for config in media_configs:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             media_root = str(config.get("path", "")).strip()
             if not media_root:
                 raise RuntimeError("A configured media database has no media root.")
@@ -190,9 +207,17 @@ class MediaNavSearch:
             with duckdb.connect(
                 self.path_utils.normalize_path(db_path), read_only=True
             ) as connection:
-                rows = connection.execute(sql, parameters).fetchall()
+                connection_scope = (
+                    cancellation.register_connection(connection)
+                    if cancellation is not None
+                    else nullcontext()
+                )
+                with connection_scope:
+                    rows = connection.execute(sql, parameters).fetchall()
 
             for (file_path,) in rows:
+                if cancellation is not None:
+                    cancellation.raise_if_cancelled()
                 if file_path:
                     yield media_root, str(file_path)
 
@@ -275,7 +300,10 @@ def media_nav_search_criteria_as_filters(
         filters.append(
             {
                 "filter": "Year",
-                "value": f"custom|{criteria.year_operator}|{criteria.year}",
+                "value": encode_custom_filter_value(
+                    criteria.year_operator,
+                    criteria.year,
+                ),
             }
         )
 
@@ -289,19 +317,33 @@ def media_nav_search_criteria_as_filters(
             }
         )
 
-    if "qty_played" in criteria.fields and criteria.qty_value is not None:
+    if (
+        "qty_played" in criteria.fields
+        and criteria.qty_operator is not None
+        and criteria.qty_value is not None
+    ):
         filters.append(
             {
                 "filter": "Qty Played",
-                "value": f"custom|{criteria.qty_operator}|{criteria.qty_value}",
+                "value": encode_custom_filter_value(
+                    criteria.qty_operator,
+                    criteria.qty_value,
+                ),
             }
         )
 
-    if "last_played" in criteria.fields and criteria.date_start:
+    if (
+        "last_played" in criteria.fields
+        and criteria.date_operator is not None
+        and criteria.date_start
+    ):
         filters.append(
             {
                 "filter": "Last Played",
-                "value": f"custom|{criteria.date_operator}|{criteria.date_start}",
+                "value": encode_custom_filter_value(
+                    criteria.date_operator,
+                    criteria.date_start,
+                ),
             }
         )
     return filters

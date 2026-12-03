@@ -79,6 +79,7 @@ class TestFolderNavFiltersDB:
             nav_filters.apply_filters(
                 selected_folders=["movies"], on_complete=on_complete_mock
             )
+            qtbot.waitUntil(lambda: on_complete_mock.called)
 
             # Verify that duckdb was called
             mock_connect.assert_called_with((tmp_path / "Test.db").as_posix())

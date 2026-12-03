@@ -7,6 +7,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 
 from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.video_player.video_finder import RecursiveDiscoveryResult
 from MyVideoExplorer.video_player.video_launcher import LaunchOutcome
 from MyVideoExplorer.video_player.video_player import VideoPlayer
 
@@ -44,6 +45,25 @@ class TestVideoPlayer:
             (tmp_path / "Episode 10.mkv").as_posix(),
             (tmp_path / "featurette.avi").as_posix(),
         ]
+
+    def test_recursive_discovery_should_report_partial_after_traversal_error(
+        self, video_player, tmp_path
+    ):
+        first_video = tmp_path / "Episode 1.mkv"
+        first_video.touch()
+
+        def interrupted_rglob(_folder, _pattern):
+            yield first_video
+            raise OSError("access denied")
+
+        with patch("pathlib.Path.rglob", interrupted_rglob):
+            result = video_player.video_finder.find_videos_in_folder_recursive(
+                str(tmp_path)
+            )
+
+        assert result.status == "partial"
+        assert result.videos == (first_video.as_posix(),)
+        assert result.error == "access denied"
 
     def test_associated_video_should_reject_missing_explicit_file(
         self, video_player, tmp_path
@@ -169,7 +189,10 @@ class TestVideoPlayer:
     ):
         videos = [f"/media/Movie {index}.mkv" for index in range(25)]
         video_player.video_finder.find_videos_in_folder_recursive = MagicMock(
-            side_effect=[videos, videos[10:]]
+            side_effect=[
+                RecursiveDiscoveryResult("complete", tuple(videos)),
+                RecursiveDiscoveryResult("complete", tuple(videos[10:])),
+            ]
         )
         launch_finished = asyncio.Event()
 
@@ -373,6 +396,33 @@ class TestVideoPlayer:
             f"{first_folder}/Episode 10.mkv",
             f"{second_folder}/Episode 1.mkv",
         ]
+
+    @pytest.mark.asyncio
+    async def test_partial_recursive_discovery_should_not_launch_player(
+        self, video_player
+    ):
+        video_player.video_finder.find_videos_in_folder_recursive = MagicMock(
+            return_value=RecursiveDiscoveryResult(
+                status="partial",
+                videos=("/library/Movie 1.mkv",),
+                error="access denied",
+            )
+        )
+        failed = asyncio.Event()
+        video_player.video_launch_failed.connect(
+            lambda _request, _message: failed.set()
+        )
+
+        with patch.object(
+            video_player.video_launcher,
+            "play_videos_via_external_app",
+            new_callable=AsyncMock,
+        ) as mock_play:
+            assert video_player.enqueue_playlist_from_folders(["/library"])
+            await asyncio.wait_for(failed.wait(), timeout=2)
+            await asyncio.sleep(0)
+
+        mock_play.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_cancelled_recursive_discovery_should_not_launch_player(

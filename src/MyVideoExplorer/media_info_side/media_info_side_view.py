@@ -36,6 +36,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
     """
 
     info_side_play_video_btn_clicked = Signal(object)
+    tag_clicked = Signal(str)
 
     def __init__(
         self,
@@ -78,6 +79,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         )
         self.side_content_widget.hide()
         self.side_content_widget.column_widths_changed.connect(self.setFixedWidth)
+        self.side_content_widget.tag_cloud_widget.tag_clicked.connect(self.tag_clicked)
 
         self.empty_nfo_placeholder_widget = LabelValueWidget(
             name="",

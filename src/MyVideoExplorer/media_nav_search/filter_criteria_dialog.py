@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QStandardItemModel
+from PySide6.QtGui import QCloseEvent, QColor, QFont, QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QAbstractItemView,
@@ -25,6 +25,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.db.db_filter_worker import (
+    DbFilterWorker,
+    retain_db_filter_worker,
+)
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
@@ -127,6 +131,9 @@ class FilterCriteriaDialog(QDialog):
         self._results_error_label: QLabel | None = None
         self._result_items: list[dict[str, Any]] = []
         self._results_complete = True
+        self._results_stale = True
+        self._results_request_id = 0
+        self._preview_worker: DbFilterWorker | None = None
         self._group_load_failed = False
         self._group_load_error = ""
         self._results_timer = QTimer(self)
@@ -554,6 +561,7 @@ class FilterCriteriaDialog(QDialog):
         self._refresh_results()
 
     def _schedule_results_refresh(self, *_args: Any) -> None:
+        self._results_stale = True
         self._results_timer.start()
 
     def _is_valid_name(self, name: str) -> bool:
@@ -573,30 +581,45 @@ class FilterCriteriaDialog(QDialog):
         filters = table.collect_filters()
         store = self._filter_store()
         db_filter = getattr(store, "db_filter", None)
-        try:
-            matches = (
-                db_filter.matching_videos(
-                    filters,
-                    sort_option=(
-                        self._sort_option
-                        if self._sort_option != "manual"
-                        else "default"
-                    ),
-                )
-                if db_filter is not None
-                else []
-            )
-        except Exception as error:
-            logger.exception("Unable to refresh filter preview")
-            self._results_complete = False
-            if self._results_error_label is not None:
-                self._results_error_label.setText(
-                    self.lang.ui.filter_criteria.preview_error.format(error=error)
-                )
-                self._results_error_label.show()
+        self._results_request_id += 1
+        request_id = self._results_request_id
+        if self._preview_worker is not None and self._preview_worker.isRunning():
+            self._preview_worker.cancel()
+        self._preview_worker = None
+        self._results_complete = False
+        self._results_stale = False
+        if self._results_error_label is not None:
+            self._results_error_label.clear()
+            self._results_error_label.hide()
+        if db_filter is None:
+            self._complete_results(request_id, [])
             return
 
+        sort_option = self._sort_option
+        worker = DbFilterWorker(
+            request_id,
+            lambda cancellation: db_filter.matching_videos(
+                filters,
+                sort_option=sort_option if sort_option != "manual" else "default",
+                cancellation=cancellation,
+            ),
+        )
+        self._preview_worker = worker
+        worker.completed.connect(self._complete_results)
+        worker.failed.connect(self._fail_results)
+        retain_db_filter_worker(worker)
+        worker.start()
+
+    def _complete_results(self, request_id: int, result: object) -> None:
+        if request_id != self._results_request_id:
+            return
+        matches = result
+        if not isinstance(matches, list):
+            self._fail_results(request_id, "Filter preview returned invalid results.")
+            return
+        self._preview_worker = None
         self._results_complete = True
+        self._results_stale = False
         if self._results_error_label is not None:
             self._results_error_label.clear()
             self._results_error_label.hide()
@@ -641,6 +664,31 @@ class FilterCriteriaDialog(QDialog):
             self._result_items = matches
 
         self._populate_results_tree()
+
+    def _fail_results(self, request_id: int, error: str) -> None:
+        if request_id != self._results_request_id:
+            return
+        self._preview_worker = None
+        self._results_complete = False
+        self._results_stale = False
+        logger.error("Unable to refresh filter preview: %s", error)
+        if self._results_error_label is not None:
+            self._results_error_label.setText(
+                self.lang.ui.filter_criteria.preview_error.format(error=error)
+            )
+            self._results_error_label.show()
+
+    def _cancel_preview_worker(self) -> None:
+        worker = self._preview_worker
+        self._preview_worker = None
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._results_timer.stop()
+        self._results_request_id += 1
+        self._cancel_preview_worker()
+        super().closeEvent(event)
 
     @staticmethod
     def _join_path(root: str, relative_path: str) -> str:
@@ -874,7 +922,8 @@ class FilterCriteriaDialog(QDialog):
             else []
         )
         self._results_timer.stop()
-        self._refresh_results()
+        if self._results_stale:
+            self._refresh_results()
         if self._sort_option == "manual" and not self._results_complete:
             return
         # Close first so listeners never rebuild UI while this dialog is still active
@@ -904,7 +953,8 @@ class FilterCriteriaDialog(QDialog):
         if not self._is_valid_name(copy_name):
             return
         self._results_timer.stop()
-        self._refresh_results()
+        if self._results_stale:
+            self._refresh_results()
         if self._sort_option == "manual" and not self._results_complete:
             return
         try:

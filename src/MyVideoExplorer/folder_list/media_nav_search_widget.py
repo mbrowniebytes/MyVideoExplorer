@@ -527,8 +527,7 @@ class MediaNavSearchOptionsDialog(QDialog):
         x_button.clicked.connect(lambda _checked=False: on_click())
         if color:
             x_button.setStyleSheet(
-                f"QToolButton {{ color: {get_contrast_text_color(color)}; "
-                f"background: transparent; border: none; padding: 1px; }}"
+                APP_THEME.colored_close_icon_button_qss(get_contrast_text_color(color))
             )
 
         layout.addWidget(tag_label)

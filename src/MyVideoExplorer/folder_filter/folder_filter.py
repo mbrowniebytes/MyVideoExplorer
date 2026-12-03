@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any, cast
 
@@ -18,7 +18,12 @@ from PySide6.QtWidgets import (
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.db.db_filter import DbFilter
+from MyVideoExplorer.db.db_filter_worker import (
+    DbFilterWorker,
+    retain_db_filter_worker,
+)
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
 from MyVideoExplorer.folder_filter.folder_filter_genre_combo_widget import (
     GenreComboWidget,
@@ -31,6 +36,8 @@ from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.file_util_worker import FileScanFailure, FileScanHandle
+from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.media_constants import DEFAULT_GENRES
 from MyVideoExplorer.utils.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
@@ -52,9 +59,7 @@ class FolderFilters(QWidget, ThemableMixin):
     scan_failed = Signal(str)
     edit_filter_requested = Signal(str)
 
-    GENRES = sorted(
-        ["Action", "Comedy", "Sci-Fi", "Mystery", "Thriller", "Drama", "Adventure"]
-    )
+    GENRES = list(DEFAULT_GENRES)
 
     def __init__(
         self,
@@ -110,6 +115,10 @@ class FolderFilters(QWidget, ThemableMixin):
         self.folder_sort_option = "default"
         self._filter_request_id = 0
         self._active_scan_handle: FileScanHandle | None = None
+        self._active_filter_worker: DbFilterWorker | None = None
+        self._active_filter_callback: Callable[[list[FileUtilModel]], None] | None = (
+            None
+        )
         self._signals_connected = False
         self.folder_nav_filters_filter = filter_engine_engine
         self.file_util = file_util
@@ -323,12 +332,18 @@ class FolderFilters(QWidget, ThemableMixin):
             watched in (combo, line_edit)
             and event.type() == QEvent.Type.MouseButtonPress
         ):
-            # Clear text and show popup on any click.  Block signals while
-            # clearing to prevent currentTextChanged from interfering.
-            combo.blockSignals(True)
-            combo.setEditText("")
-            combo.blockSignals(False)
-            combo.showPopup()
+            # Consume the press so Qt does not start a second, conflicting popup
+            # cycle. Open the popup from the release like a default combo box.
+            return True
+        if (
+            watched in (combo, line_edit)
+            and event.type() == QEvent.Type.MouseButtonRelease
+        ):
+            if not combo.view().isVisible():
+                combo.blockSignals(True)
+                combo.setEditText("")
+                combo.blockSignals(False)
+                combo.showPopup()
             return True
         return super().eventFilter(watched, event)
 
@@ -553,8 +568,9 @@ class FolderFilters(QWidget, ThemableMixin):
     def _apply_saved_filter_sort(
         self,
         results: list[FileUtilModel],
-        filters: list[dict[str, Any]],
+        filters: Sequence[FilterCriterion],
         sort_context: tuple[bool, str, str, str] | None = None,
+        cancellation: QueryCancellation | None = None,
     ) -> list[FileUtilModel]:
         if sort_context is None:
             sort_context = self._get_saved_filter_sort_context()
@@ -592,12 +608,23 @@ class FolderFilters(QWidget, ThemableMixin):
             return results
 
         store = getattr(self.settings.settings_data_model, "filter_store", None)
-        matching_videos = self.db_filter.matching_videos(
-            filters,
-            sort_option=sort_option if sort_option != "manual" else "default",
-        )
+        matching_sort = sort_option if sort_option != "manual" else "default"
+        if cancellation is None:
+            matching_videos = self.db_filter.matching_videos(
+                filters, sort_option=matching_sort
+            )
+        else:
+            matching_videos = self.db_filter.matching_videos(
+                filters,
+                sort_option=matching_sort,
+                cancellation=cancellation,
+            )
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         if sort_option == "manual" and store is not None:
             manual_items = store.get_manual_items(name)
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             manual_order = {
                 (
                     FileUtils.path_identity(str(item["media_folder"])),
@@ -795,6 +822,7 @@ class FolderFilters(QWidget, ThemableMixin):
     ) -> None:
         self._filter_request_id += 1
         request_id = self._filter_request_id
+        self._cancel_filter_worker()
         if self._active_scan_handle is not None:
             self._active_scan_handle.cancel()
             self._active_scan_handle = None
@@ -822,19 +850,27 @@ class FolderFilters(QWidget, ThemableMixin):
 
             if not shiboken6.isValid(self) or request_id != self._filter_request_id:
                 return
-            results = self.db_filter.filter(
-                filters=filters,
-                selected_folders=folder_paths,
+            db_filter = self.db_filter
+            sort_filter = self._apply_saved_filter_sort
+            worker = DbFilterWorker(
+                request_id,
+                lambda cancellation: sort_filter(
+                    db_filter.filter(
+                        filters=filters,
+                        selected_folders=folder_paths,
+                        cancellation=cancellation,
+                    ),
+                    filters,
+                    sort_context,
+                    cancellation,
+                ),
             )
-            if not shiboken6.isValid(self) or request_id != self._filter_request_id:
-                return
-            results = self._apply_saved_filter_sort(results, filters, sort_context)
-            if (
-                on_complete
-                and shiboken6.isValid(self)
-                and request_id == self._filter_request_id
-            ):
-                on_complete(results)
+            self._active_filter_worker = worker
+            self._active_filter_callback = on_complete
+            worker.completed.connect(self._on_filter_query_completed)
+            worker.failed.connect(self._on_filter_query_failed)
+            retain_db_filter_worker(worker)
+            worker.start()
             return
 
         items: list[FileUtilModel] = []
@@ -904,10 +940,46 @@ class FolderFilters(QWidget, ThemableMixin):
 
         run_scan(0)
 
+    def _cancel_filter_worker(self) -> None:
+        worker = self._active_filter_worker
+        self._active_filter_worker = None
+        self._active_filter_callback = None
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+
+    def cancel_active_filter_query(self) -> None:
+        """Stop the current database filter query before app shutdown."""
+        self._filter_request_id += 1
+        worker = self._active_filter_worker
+        self._cancel_filter_worker()
+        if worker is not None and worker.isRunning():
+            worker.wait()
+
+    def _on_filter_query_completed(self, request_id: int, result: object) -> None:
+        if request_id != self._filter_request_id or not shiboken6.isValid(self):
+            return
+        self._active_filter_worker = None
+        callback = self._active_filter_callback
+        self._active_filter_callback = None
+        if not isinstance(result, list):
+            self._on_filter_query_failed(
+                request_id, "Filter query returned invalid results."
+            )
+            return
+        if callback is not None:
+            callback(cast(list[FileUtilModel], result))
+
+    def _on_filter_query_failed(self, request_id: int, error: str) -> None:
+        if request_id != self._filter_request_id or not shiboken6.isValid(self):
+            return
+        self._active_filter_worker = None
+        self._active_filter_callback = None
+        self.scan_failed.emit(error)
+
     def _apply_filters_internal(
         self,
         items: list[FileUtilModel],
-        filters: list[dict[str, Any]] | None = None,
+        filters: Sequence[FilterCriterion] | None = None,
     ) -> list[FileUtilModel]:
         if filters is None:
             filters = self.filter_table.collect_filters()

@@ -101,3 +101,171 @@ def test_main_window_startup_should_set_identity_independent_of_splash(
         assert "optional application icon" in caplog.text
     if show_loading and not icon_expected:
         assert "optional splash image" in caplog.text
+
+
+def _configure_startup_failure(
+    monkeypatch, qtbot, stage: str, startup_error: RuntimeError
+):
+    qapp_instance = QApplication.instance()
+    assert qapp_instance is not None
+    qapp = cast(QApplication, qapp_instance)
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    log_util = MagicMock()
+    log_util.configure.return_value = log_util
+    container = SimpleNamespace(log_util=log_util, close=MagicMock())
+    app_instance = MagicMock()
+    app_instance.build.return_value = QWidget()
+    emergency_log = MagicMock()
+
+    monkeypatch.setattr(app_main, "QApplication", lambda _args: qapp)
+    monkeypatch.setattr(app_main, "ensure_required_directories", lambda: None)
+    monkeypatch.setattr(
+        app_main, "LogUtil", SimpleNamespace(get_default=lambda: log_util)
+    )
+    monkeypatch.setattr(
+        app_main,
+        "SettingsState",
+        SimpleNamespace(prepare_startup=lambda _log_util: False),
+    )
+    monkeypatch.setattr(app_main, "_load_application_icon", lambda: None)
+    monkeypatch.setattr(app_main, "QMainWindow", lambda: window)
+    monkeypatch.setattr(app_main, "AppContainer", lambda _window: container)
+    if stage == "app_construction":
+        monkeypatch.setattr(app_main, "App", lambda *_args: _raise(startup_error))
+    else:
+        monkeypatch.setattr(app_main, "App", lambda *_args: app_instance)
+    monkeypatch.setattr(app_main, "IS_DEVELOPMENT", True)
+    monkeypatch.setattr(app_main, "_emergency_log", emergency_log)
+
+    if stage == "build":
+        app_instance.build.side_effect = startup_error
+    elif stage == "initialize":
+        app_instance.initialize.side_effect = startup_error
+    else:
+        monkeypatch.setattr(app_main, "_run_event_loop", lambda: _raise(startup_error))
+    return app_instance, container, emergency_log
+
+
+def _raise(error: Exception):
+    raise error
+
+
+@pytest.mark.parametrize(
+    "stage", ["app_construction", "build", "initialize", "event_loop"]
+)
+def test_startup_failure_should_close_app_and_preserve_original_error(
+    qtbot, monkeypatch, stage
+):
+    startup_error = RuntimeError(f"{stage} failed")
+    app_instance, container, _emergency_log = _configure_startup_failure(
+        monkeypatch, qtbot, stage, startup_error
+    )
+    original_excepthook = app_main.sys.excepthook
+
+    with pytest.raises(RuntimeError) as raised:
+        app_main.run()
+
+    assert raised.value is startup_error
+    if stage == "app_construction":
+        container.close.assert_called_once_with()
+        container.log_util.close.assert_called_once_with()
+    else:
+        app_instance.close.assert_called_once_with()
+    assert app_main.sys.excepthook is original_excepthook
+
+
+def test_cleanup_failure_should_not_replace_startup_error(qtbot, monkeypatch):
+    startup_error = RuntimeError("event loop failed")
+    app_instance, _container, emergency_log = _configure_startup_failure(
+        monkeypatch, qtbot, "event_loop", startup_error
+    )
+    app_instance.close.side_effect = RuntimeError("cleanup failed")
+
+    with pytest.raises(RuntimeError) as raised:
+        app_main.run()
+
+    assert raised.value is startup_error
+    assert any("Cleanup also failed" in note for note in startup_error.__notes__)
+    emergency_log.assert_called_once()
+
+
+def test_logging_failure_should_fall_back_without_replacing_startup_error(
+    qtbot, monkeypatch
+):
+    startup_error = RuntimeError("event loop failed")
+    app_instance, container, emergency_log = _configure_startup_failure(
+        monkeypatch, qtbot, "event_loop", startup_error
+    )
+    container.log_util.error.side_effect = RuntimeError("configured logger failed")
+
+    with pytest.raises(RuntimeError) as raised:
+        app_main.run()
+
+    assert raised.value is startup_error
+    app_instance.close.assert_called_once_with()
+    emergency_log.assert_called_once()
+
+
+def test_container_construction_failure_should_preserve_original_error(
+    qtbot, monkeypatch
+):
+    qapp_instance = QApplication.instance()
+    assert qapp_instance is not None
+    qapp = cast(QApplication, qapp_instance)
+    error = RuntimeError("container construction failed")
+    qtbot.addWidget(QMainWindow())
+    log_util = MagicMock()
+    log_util.configure.return_value = log_util
+    emergency_log = MagicMock()
+    monkeypatch.setattr(app_main, "QApplication", lambda _args: qapp)
+    monkeypatch.setattr(app_main, "ensure_required_directories", lambda: None)
+    monkeypatch.setattr(
+        app_main, "LogUtil", SimpleNamespace(get_default=lambda: log_util)
+    )
+    monkeypatch.setattr(
+        app_main,
+        "SettingsState",
+        SimpleNamespace(prepare_startup=lambda _log_util: False),
+    )
+    monkeypatch.setattr(app_main, "_load_application_icon", lambda: None)
+    monkeypatch.setattr(app_main, "QMainWindow", QMainWindow)
+    monkeypatch.setattr(app_main, "AppContainer", lambda _window: _raise(error))
+    monkeypatch.setattr(app_main, "IS_DEVELOPMENT", True)
+    monkeypatch.setattr(app_main, "_emergency_log", emergency_log)
+
+    with pytest.raises(RuntimeError) as raised:
+        app_main.run()
+
+    assert raised.value is error
+    emergency_log.assert_called_once()
+
+
+def test_pre_container_startup_failure_should_close_early_logger(qtbot, monkeypatch):
+    qapp_instance = QApplication.instance()
+    assert qapp_instance is not None
+    qapp = cast(QApplication, qapp_instance)
+    error = RuntimeError("settings startup failed")
+    log_util = MagicMock()
+    log_util.configure.return_value = log_util
+    emergency_log = MagicMock()
+    monkeypatch.setattr(app_main, "QApplication", lambda _args: qapp)
+    monkeypatch.setattr(app_main, "_load_application_icon", lambda: None)
+    monkeypatch.setattr(app_main, "ensure_required_directories", lambda: None)
+    monkeypatch.setattr(
+        app_main, "LogUtil", SimpleNamespace(get_default=lambda: log_util)
+    )
+    monkeypatch.setattr(
+        app_main,
+        "SettingsState",
+        SimpleNamespace(prepare_startup=lambda _log_util: _raise(error)),
+    )
+    monkeypatch.setattr(app_main, "IS_DEVELOPMENT", True)
+    monkeypatch.setattr(app_main, "_emergency_log", emergency_log)
+
+    with pytest.raises(RuntimeError) as raised:
+        app_main.run()
+
+    assert raised.value is error
+    log_util.close.assert_called_once_with()
+    emergency_log.assert_called_once()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
@@ -69,12 +69,14 @@ def test_db_toggle_refreshes_filters(qtbot, tmp_path: Path, monkeypatch):
     settings_state._db_enabled = True
     settings_state.settings_changed.emit(None)
 
+    qtbot.waitUntil(lambda: bool(completed_results))
     assert widget.db_filter.filter.call_args.kwargs == {
         "filters": [
             {"filter": "Folder", "value": "film"},
             {"filter": "media", "value": ["/media"]},
         ],
         "selected_folders": ["/media"],
+        "cancellation": ANY,
     }
     assert completed_results == [[database_folder]]
 

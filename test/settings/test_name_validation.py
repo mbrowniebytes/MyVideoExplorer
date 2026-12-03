@@ -104,16 +104,20 @@ def test_settings_state_construction_should_preserve_project_sentinels(tmp_path)
         Path("db/media_Test.db"),
     )
 
-    def snapshot() -> dict[Path, tuple[bool, str | None]]:
-        return {
-            path: (
-                path.exists(),
-                hashlib.sha256(path.read_bytes()).hexdigest()
-                if path.exists()
-                else None,
-            )
-            for path in project_paths
-        }
+    def snapshot() -> dict[Path, tuple[bool, str | tuple[int, int] | None]]:
+        result: dict[Path, tuple[bool, str | tuple[int, int] | None]] = {}
+        for path in project_paths:
+            if not path.exists():
+                result[path] = (False, None)
+            elif path.suffix == ".db":
+                stat = path.stat()
+                result[path] = (True, (stat.st_size, stat.st_mtime_ns))
+            else:
+                result[path] = (
+                    True,
+                    hashlib.sha256(path.read_bytes()).hexdigest(),
+                )
+        return result
 
     before = snapshot()
     state = _make_settings_state(tmp_path)

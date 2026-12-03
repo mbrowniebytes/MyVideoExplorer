@@ -57,6 +57,17 @@ class TestAppController:
         assert isinstance(blocker.args[0], SignalPayload)
         assert blocker.args[0].data == "/file.txt"
 
+    def test_reselect_current_folder_should_not_emit(self, controller):
+        controller.set_root_folders(["/root"])
+
+        emitted = []
+        controller.signals.selected_folder_changed.connect(
+            lambda payload: emitted.append(payload.data)
+        )
+        controller.set_current_folder("/root")
+
+        assert emitted == []
+
     def test_set_current_tab(self, controller, qtbot):
         with qtbot.waitSignal(controller.signals.tab_changed) as blocker:
             controller.set_current_tab(MediaInfoTab.INFO)

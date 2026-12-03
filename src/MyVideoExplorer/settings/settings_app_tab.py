@@ -67,7 +67,6 @@ class SettingsAppTab(SettingsBaseTab):
         # --- Group 1: On App Launch ---
         launch_label = QLabel(self.lang.ui.settings.app.on_app_launch)
         launch_label.setStyleSheet(APP_THEME.label_qss("group_row"))
-        launch_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size + 1))
         app_layout.addWidget(launch_label, row, 0, 1, 1)
 
         # Separator line between groups

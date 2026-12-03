@@ -2,10 +2,21 @@ from __future__ import annotations
 
 import re
 import threading
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.log_util import LogUtil
+
+
+@dataclass(frozen=True)
+class RecursiveDiscoveryResult:
+    """Outcome of recursive video discovery, including partial traversal results."""
+
+    status: Literal["complete", "partial", "error", "cancelled"]
+    videos: tuple[str, ...] = ()
+    error: str | None = None
 
 
 class VideoFinder:
@@ -46,26 +57,38 @@ class VideoFinder:
         self,
         folder_path: str | None,
         cancel_event: threading.Event | None = None,
-    ) -> list[str]:
-        """Return all videos inside a folder and its subfolders in natural order."""
+    ) -> RecursiveDiscoveryResult:
+        """Discover videos recursively and report whether traversal completed."""
         folder = Path(folder_path) if folder_path else None
         if folder is None or not folder.is_dir():
-            return []
+            return RecursiveDiscoveryResult(
+                status="error", error="Folder does not exist"
+            )
 
         videos: list[Path] = []
         try:
             for file_path in folder.rglob("*"):
                 if cancel_event is not None and cancel_event.is_set():
-                    return []
+                    return RecursiveDiscoveryResult(status="cancelled")
                 if file_path.is_file() and file_path.suffix.lower() in self.VIDEO_EXTS:
                     videos.append(file_path)
         except OSError as error:
             self.log_util.error(
                 f"Error listing videos recursively in {folder}: {error}"
             )
+            ordered_videos = self._normalize_discovered_videos(videos)
+            return RecursiveDiscoveryResult(
+                status="partial" if ordered_videos else "error",
+                videos=ordered_videos,
+                error=str(error),
+            )
 
+        ordered_videos = self._normalize_discovered_videos(videos)
+        return RecursiveDiscoveryResult(status="complete", videos=ordered_videos)
+
+    def _normalize_discovered_videos(self, videos: list[Path]) -> tuple[str, ...]:
         videos.sort(key=self._video_sort_key)
-        return [FileUtils.normalize_path(video) for video in videos]
+        return tuple(FileUtils.normalize_path(video) for video in videos)
 
     @classmethod
     def _video_sort_key(

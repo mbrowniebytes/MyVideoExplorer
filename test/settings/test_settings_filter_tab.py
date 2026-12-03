@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import duckdb
 import pytest
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QEnterEvent
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox, QPushButton, QSpinBox, QToolButton, QWidget
 
@@ -18,9 +18,11 @@ from MyVideoExplorer.settings.export_schemas import (
     ExportManualItem,
     FilterExportPayload,
 )
+from MyVideoExplorer.settings.filter_refresh_worker import FilterRefreshWorker
 from MyVideoExplorer.settings.settings_filter_header import SettingsFilterHeader
 from MyVideoExplorer.settings.settings_filter_tab import SettingsFilterTab
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 
 
@@ -46,9 +48,23 @@ def tab(qtbot, state):
     return widget
 
 
+def test_filter_toolbar_controls_should_be_slightly_smaller_than_base_font(tab):
+    toolbar_font_size = APP_THEME.font_size - 2
+
+    assert tab._search_edit.font().pointSize() == toolbar_font_size
+    assert tab._criteria_combo.font().pointSize() == toolbar_font_size
+    assert tab._group_combo.font().pointSize() == toolbar_font_size
+
+
 def _active_dialog(tab: SettingsFilterTab) -> FilterCriteriaDialog:
     dialog = tab._active_dialog
     assert dialog is not None
+    QTest.qWait(1)
+    if dialog._preview_worker is not None:
+        deadline = time.monotonic() + 5
+        while dialog._preview_worker is not None:
+            assert time.monotonic() < deadline
+            QTest.qWait(5)
     return dialog
 
 
@@ -371,6 +387,38 @@ def test_row_refresh_button_should_update_movie_count_off_gui_thread(qtbot, tmp_
     assert count_item.text() == "1"
 
 
+def test_filter_refresh_worker_should_continue_after_failed_filter_and_cancel_between_items():
+    store = MagicMock(spec=DbFilters)
+    store.refresh_filter.side_effect = [RuntimeError("broken"), {"name": "Beta"}]
+    worker = FilterRefreshWorker(store, ["Alpha", "Beta"])
+    failed = []
+    updated = []
+    worker.failed.connect(lambda name, error: failed.append((name, error)))
+    worker.updated.connect(lambda name: updated.append(name))
+
+    worker.run()
+
+    assert [call.args[0] for call in store.refresh_filter.call_args_list] == [
+        "Alpha",
+        "Beta",
+    ]
+    assert failed == [("Alpha", "broken")]
+    assert updated == ["Beta"]
+
+
+def test_filter_refresh_worker_should_cancel_before_next_filter():
+    store = MagicMock(spec=DbFilters)
+    worker = FilterRefreshWorker(store, ["Alpha", "Beta"])
+    interruption_checks = iter([False, True])
+    worker.isInterruptionRequested = MagicMock(
+        side_effect=lambda: next(interruption_checks)
+    )
+
+    worker.run()
+
+    store.refresh_filter.assert_called_once_with("Alpha")
+
+
 def test_refresh_requested_during_active_worker_should_run_afterward(
     qtbot, tab, state, monkeypatch
 ):
@@ -490,6 +538,7 @@ def test_filter_import_should_report_partial_application_failures(
     tab._on_import_data_ready(payload)
     tab._on_import_finished()
 
+    assert state.batch_filter_updates.call_count == 1
     assert state.save_filter.call_count == 3
     assert len(messages) == 1
     assert "1 filter imported" in messages[0]
@@ -573,8 +622,8 @@ def test_row_delete_button_should_delete_filter(qtbot, tab, state):
     delete_btn = table.cellWidget(0, SettingsFilterTab.COL_DELETE)
     assert isinstance(delete_btn, QToolButton)
 
-    delete_btn.enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    qtbot.waitUntil(lambda: delete_btn.is_armed, timeout=3000)
+    assert isinstance(delete_btn, DelayedDeleteButton)
+    delete_btn._unlock()
     qtbot.mouseClick(delete_btn, Qt.MouseButton.LeftButton)
 
     qtbot.waitUntil(lambda: state.delete_filter.called)
@@ -588,11 +637,8 @@ def test_dialog_delete_after_rename_should_delete_original_name(qtbot, tab, stat
     dialog._name_edit.setText("Typed")
 
     delete_btn = _dialog_button(dialog, "Delete Filter")
-    delete_btn.enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    qtbot.waitUntil(
-        lambda: isinstance(delete_btn, DelayedDeleteButton) and delete_btn.is_armed,
-        timeout=3000,
-    )
+    assert isinstance(delete_btn, DelayedDeleteButton)
+    delete_btn._unlock()
     qtbot.mouseClick(delete_btn, Qt.MouseButton.LeftButton)
 
     qtbot.waitUntil(lambda: state.delete_filter.called)
@@ -652,7 +698,9 @@ def test_manual_sort_editor_displays_video_order_controls(qtbot, tab, state):
     state.filter_store = SimpleNamespace(
         list_groups=list,
         db_filter=SimpleNamespace(
-            matching_videos=lambda _filters, sort_option: list(results)
+            matching_videos=lambda _filters, sort_option, cancellation=None: list(
+                results
+            )
         ),
     )
     tab.open_add_filter()
@@ -671,6 +719,7 @@ def test_manual_sort_editor_displays_video_order_controls(qtbot, tab, state):
     assert tree.itemWidget(first_video, 1) is None
 
     sort_combo.setCurrentIndex(sort_combo.findData("manual"))
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
     assert not tree.isColumnHidden(1)
     first_group = tree.topLevelItem(0)
     assert first_group is not None
@@ -871,7 +920,7 @@ def test_copy_should_create_filter_from_latest_manual_preview(qtbot, tab, state)
         "status": "exists",
     }
 
-    def matching_videos(filters, sort_option):
+    def matching_videos(filters, sort_option, cancellation=None):
         assert sort_option == "default"
         value = filters[0]["value"]
         return [old_item if value == "old" else new_item]
@@ -897,6 +946,8 @@ def test_copy_should_create_filter_from_latest_manual_preview(qtbot, tab, state)
     dialog._filter_table.add_filter("Title", "new")
     dialog._filter_table._check_empty_state()
 
+    qtbot.mouseClick(_dialog_button(dialog, "Copy filter"), Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
     qtbot.mouseClick(_dialog_button(dialog, "Copy filter"), Qt.MouseButton.LeftButton)
 
     qtbot.waitUntil(lambda: state.save_filter.called)
@@ -1010,7 +1061,7 @@ def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
         "status": "exists",
     }
 
-    def matching_videos(filters, sort_option):
+    def matching_videos(filters, sort_option, cancellation=None):
         if filters and filters[0]["value"] == "after":
             if not preview_restored[0]:
                 raise FileNotFoundError("/library/two/media.duckdb is unavailable")
@@ -1035,6 +1086,7 @@ def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
         lang=LangEn(),
     )
     qtbot.addWidget(dialog)
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
     assert dialog._name_edit is not None
     dialog._name_edit.setText("Manual filter")
     saved = []
@@ -1044,6 +1096,7 @@ def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
     dialog._filter_table.add_filter("Title", "after")
     dialog._filter_table._check_empty_state()
     dialog._refresh_results()
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
 
     assert dialog._results_complete is False
     assert dialog._results_error_label is not None
@@ -1057,6 +1110,7 @@ def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
 
     preview_restored[0] = True
     dialog._refresh_results()
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
     assert dialog._results_complete is True
     dialog._on_save()
     assert len(saved) == 1
@@ -1078,12 +1132,15 @@ def test_manual_order_capture_should_flatten_nested_drop_shapes(qtbot, tab, stat
     ]
     state.filter_store = SimpleNamespace(
         list_groups=list,
-        db_filter=SimpleNamespace(matching_videos=lambda _filters, sort_option: items),
+        db_filter=SimpleNamespace(
+            matching_videos=lambda _filters, sort_option, cancellation=None: items
+        ),
     )
     tab.open_add_filter()
     dialog = _active_dialog(tab)
     assert dialog._sort_combo is not None
     dialog._sort_combo.setCurrentIndex(dialog._sort_combo.findData("manual"))
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
     tree = dialog._results_tree
     assert tree is not None
     folder = tree.topLevelItem(0)
@@ -1124,12 +1181,15 @@ def test_manual_order_capture_should_preserve_cross_folder_and_repeated_groups(
     ]
     state.filter_store = SimpleNamespace(
         list_groups=list,
-        db_filter=SimpleNamespace(matching_videos=lambda _filters, sort_option: items),
+        db_filter=SimpleNamespace(
+            matching_videos=lambda _filters, sort_option, cancellation=None: items
+        ),
     )
     tab.open_add_filter()
     dialog = _active_dialog(tab)
     assert dialog._sort_combo is not None
     dialog._sort_combo.setCurrentIndex(dialog._sort_combo.findData("manual"))
+    qtbot.waitUntil(lambda: dialog._preview_worker is None)
     tree = dialog._results_tree
     assert tree is not None and tree.topLevelItemCount() == 3
     first_group = tree.topLevelItem(0)

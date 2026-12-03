@@ -4,8 +4,8 @@ from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import QDate, QEvent, QObject, QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QEnterEvent
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit, QPushButton, QToolButton
 
@@ -46,6 +46,16 @@ class TestMediaInfoSideView:
 
     def test_initialization(self, media_info_side_view):
         assert media_info_side_view.nfo_parse_util is not None
+
+    def test_tag_click_should_reemit_owned_side_view_signal(self, media_info_side_view):
+        received = []
+        media_info_side_view.tag_clicked.connect(received.append)
+
+        media_info_side_view.side_content_widget.tag_cloud_widget.tag_clicked.emit(
+            "Drama"
+        )
+
+        assert received == ["Drama"]
 
     def test_nfo_header_does_not_show_player_buttons(self, media_info_side_view):
         header = media_info_side_view.side_content_widget.header_widget
@@ -497,10 +507,7 @@ class TestMediaInfoSideView:
             if "Remove Comedy" in button.toolTip()
         )
         assert not remove_button.icon().isNull()
-        remove_button.enterEvent(
-            QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1))
-        )
-        qtbot.waitUntil(lambda: remove_button.is_armed, timeout=3000)
+        remove_button._unlock()
         remove_button.click()
         assert tag_store.set_tags.call_args.args == (
             "C:/movies/film.mkv",

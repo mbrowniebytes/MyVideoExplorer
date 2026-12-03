@@ -26,18 +26,15 @@ class AppController(QObject):
 
     @staticmethod
     def _normalize_folder_paths(
-        folder_paths: Iterable[str] | str | None,
+        folder_paths: Iterable[str] | None,
     ) -> list[str]:
         """Normalize path input to a list of unique, non-empty folder paths."""
         if folder_paths is None:
             return []
-        iterable: Iterable[str] = (
-            [folder_paths] if isinstance(folder_paths, str) else folder_paths
-        )
 
         normalized: list[str] = []
         seen: set[str] = set()
-        for folder_path in iterable:
+        for folder_path in folder_paths:
             if not isinstance(folder_path, str):
                 continue
             candidate = folder_path
@@ -54,10 +51,8 @@ class AppController(QObject):
     def _emit_signal(self, signal_name: str, value: object) -> None:
         self.signals.emit_payload(signal_name, value, self.__class__.__name__)
 
-    def set_root_folders(
-        self, folder_paths: list[str] | tuple[str, ...] | set[str] | str | None
-    ) -> None:
-        """Accept a single folder path or an iterable of folder paths."""
+    def set_root_folders(self, folder_paths: Iterable[str] | None) -> None:
+        """Replace the root-folder collection with normalized unique paths."""
         valid_paths = self._normalize_folder_paths(folder_paths)
         self.log_util.debug(
             "Updating root folders",
@@ -80,28 +75,22 @@ class AppController(QObject):
         self.log_util.debug(f"root_folders_changed emitted for: {valid_paths}")
 
     def set_current_folder(self, folder_path: str, force: bool = False) -> None:
-        try:
-            if not force and self.state.current_folder == folder_path:
-                return
-            self.state.prior_folder = self.state.current_folder
-            self.state.current_folder = folder_path
-            self.state.current_file = ""
-            self.state.current_image = ""
-            self._emit_signal("selected_folder_changed", folder_path)
-            self.log_util.debug(f"selected_folder_changed emitted for: {folder_path}")
-        except Exception as e:
-            self.log_util.error(f"Error setting current folder: {e!s}")
+        if not force and self.state.current_folder == folder_path:
+            return
+        self.state.prior_folder = self.state.current_folder
+        self.state.current_folder = folder_path
+        self.state.current_file = ""
+        self.state.current_image = ""
+        self._emit_signal("selected_folder_changed", folder_path)
+        self.log_util.debug(f"selected_folder_changed emitted for: {folder_path}")
 
     def set_current_file(self, file_path: str) -> None:
         self.log_util.debug(f"Attempting to set file: {file_path}")
-        try:
-            if self.state.current_file == file_path:
-                return
-            self.state.current_file = file_path
-            self._emit_signal("file_changed", file_path)
-            self.log_util.debug(f"file_changed emitted for: {file_path}")
-        except Exception as e:
-            self.log_util.error(f"Error setting current file: {e!s}")
+        if self.state.current_file == file_path:
+            return
+        self.state.current_file = file_path
+        self._emit_signal("file_changed", file_path)
+        self.log_util.debug(f"file_changed emitted for: {file_path}")
 
     def set_current_image(self, image_path: str) -> None:
         if self.state.current_image == image_path:

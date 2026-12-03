@@ -72,6 +72,34 @@ def test_play_history_should_record_only_after_player_process_starts(
     container.db_play_history.record_playback.assert_called_once_with(file_path)
 
 
+def test_app_container_should_close_partial_resources_when_initialization_fails(
+    monkeypatch,
+):
+    QApplication.instance() or QApplication([])
+    file_util = MagicMock()
+    video_player = MagicMock()
+    log_util = MagicMock()
+    error = RuntimeError("component initialization failed")
+
+    def fail_initialization(self, _window):
+        self.log_util = log_util
+        self.file_util = file_util
+        self.video_player = video_player
+        self._query_workers = {}
+        self._query_shutdown = False
+        raise error
+
+    monkeypatch.setattr(AppContainer, "_initialize", fail_initialization)
+
+    with pytest.raises(RuntimeError) as raised:
+        AppContainer(QMainWindow())
+
+    assert raised.value is error
+    file_util.close.assert_called_once_with()
+    video_player.shutdown.assert_called_once_with()
+    log_util.close.assert_called_once_with()
+
+
 def test_app_container_creates_settings_app_from_defaults(
     tmp_path, monkeypatch, mock_log
 ):

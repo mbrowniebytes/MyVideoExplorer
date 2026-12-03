@@ -81,6 +81,7 @@ class TestNestedFolderStructure:
             nav_filters.apply_filters(
                 selected_folders=["movies"], on_complete=on_complete_mock
             )
+            qtbot.waitUntil(lambda: on_complete_mock.called)
 
             items = on_complete_mock.call_args[0][0]
             assert [item.full_path for item in items] == ["movies/subdir1"]

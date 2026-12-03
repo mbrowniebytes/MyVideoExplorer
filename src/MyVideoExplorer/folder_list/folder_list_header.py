@@ -129,7 +129,7 @@ class FolderListHeader(QWidget, ThemableMixin):
             model.appendRow(self._sort_item(label, value))
 
         combo.setToolTip(self.lang.ui.folder_list.sort_folders)
-        combo.setFixedWidth(220)
+        # combo.setFixedWidth(230)
         combo.currentIndexChanged.connect(self._on_sort_changed)
         return combo
 
@@ -155,7 +155,7 @@ class FolderListHeader(QWidget, ThemableMixin):
 
     def select_filter_sort_mode(self) -> None:
         index = self.sort_combo.findData("filter_sort", Qt.ItemDataRole.UserRole)
-        if index >= 0:
+        if index >= 0 and self.sort_combo.currentIndex() != index:
             self.sort_combo.setCurrentIndex(index)
 
     def apply_theme(self) -> None:

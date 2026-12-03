@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import threading
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,6 +16,7 @@ from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +70,7 @@ class DbFilters:
         DbMigrations(str(self.db_path), db_type="filter_catalog").run_migrations()
 
     @staticmethod
-    def _serialize_criteria(criteria: list[dict[str, Any]]) -> str:
+    def _serialize_criteria(criteria: Sequence[FilterCriterion]) -> str:
         return json.dumps(criteria, ensure_ascii=False, separators=(",", ":"))
 
     @staticmethod
@@ -360,7 +362,7 @@ class DbFilters:
     def save_filter(
         self,
         name: str,
-        criteria: list[dict[str, Any]],
+        criteria: Sequence[FilterCriterion],
         original_name: str | None = None,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,

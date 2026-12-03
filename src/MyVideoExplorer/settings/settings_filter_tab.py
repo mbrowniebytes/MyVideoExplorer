@@ -54,6 +54,7 @@ from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.media_constants import DEFAULT_GENRES
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
@@ -63,10 +64,7 @@ if TYPE_CHECKING:
     from MyVideoExplorer.db.db_tags import DbTags
 
 
-# TODO: centralize w/ folder_filter
-GENRES = sorted(
-    ["Action", "Comedy", "Sci-Fi", "Mystery", "Thriller", "Drama", "Adventure"]
-)
+GENRES = list(DEFAULT_GENRES)
 logger = logging.getLogger(__name__)
 
 
@@ -177,20 +175,21 @@ class SettingsFilterTab(SettingsBaseTab):
         search_group = QGroupBox(self.lang.ui.settings.filter.group_title, self)
         search_layout = QVBoxLayout(search_group)
         search_layout.setSpacing(8)
+        toolbar_font_size = APP_THEME.font_size - 2
 
         # --- Row 1: Search field ---
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
 
         search_label = QLabel(self.lang.ui.settings.filter.search_label, self)
-        search_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        search_label.setFont(QFont(APP_THEME.font_family, toolbar_font_size))
         search_row.addWidget(search_label)
 
         self._search_edit = QLineEdit(self)
         self._search_edit.setPlaceholderText(
             self.lang.ui.settings.filter.search_placeholder
         )
-        self._search_edit.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        self._search_edit.setFont(QFont(APP_THEME.font_family, toolbar_font_size))
         self._search_edit.textChanged.connect(self._on_search_changed)
         search_row.addWidget(self._search_edit, 1)
 
@@ -209,10 +208,7 @@ class SettingsFilterTab(SettingsBaseTab):
         refresh_layout.addWidget(self._refresh_all_btn, 0, 0)
         self._bulk_progress_bar = QProgressBar(self)
         self._bulk_progress_bar.setTextVisible(False)
-        self._bulk_progress_bar.setStyleSheet(
-            f"QProgressBar {{ background: transparent; border: none; }}"
-            f"QProgressBar::chunk {{ background: {APP_THEME.border_color}; }}"
-        )
+        self._bulk_progress_bar.setStyleSheet(APP_THEME.transparent_progress_bar_qss())
         self._bulk_progress_bar.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
@@ -269,11 +265,11 @@ class SettingsFilterTab(SettingsBaseTab):
 
         # Filter by criteria type
         criteria_label = QLabel(self.lang.ui.settings.filter.criteria_label, self)
-        criteria_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        criteria_label.setFont(QFont(APP_THEME.font_family, toolbar_font_size))
         filter_row.addWidget(criteria_label)
 
         self._criteria_combo = SelectComboBox(self)
-        self._criteria_combo.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        self._criteria_combo.setFont(QFont(APP_THEME.font_family, toolbar_font_size))
         self._criteria_combo.addItem(
             self.lang.ui.settings.filter.any_criteria, userData=""
         )
@@ -304,11 +300,11 @@ class SettingsFilterTab(SettingsBaseTab):
 
         # Group filter combobox
         group_label = QLabel(self.lang.ui.settings.filter.group_label, self)
-        group_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        group_label.setFont(QFont(APP_THEME.font_family, toolbar_font_size))
         filter_row.addWidget(group_label)
 
         self._group_combo = SelectComboBox(self)
-        self._group_combo.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        self._group_combo.setFont(QFont(APP_THEME.font_family, toolbar_font_size))
         self._group_combo.addItem(self.lang.ui.settings.filter.all_groups, userData="")
         self._group_combo.addItem(
             self.lang.ui.settings.filter.edited_recently, userData="__edited_recently__"
@@ -520,7 +516,7 @@ class SettingsFilterTab(SettingsBaseTab):
         remove_btn = QToolButton(chip)
         remove_btn.setText("×")
         remove_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        remove_btn.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        remove_btn.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 2))
         remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         remove_btn.setStyleSheet(
             f"QToolButton {{ color: {text_color}; background: transparent; "
@@ -1483,8 +1479,7 @@ class SettingsFilterTab(SettingsBaseTab):
                 failures.append(f"Group '{gname}': {error}")
 
         imported = 0
-        self.state._defer_filters_changed = True
-        try:
+        with self.state.batch_filter_updates():
             for f in data.filters:
                 name = f.name.strip()
                 if not name:
@@ -1529,9 +1524,6 @@ class SettingsFilterTab(SettingsBaseTab):
                 except Exception as error:
                     logger.exception("Failed to import filter '%s'", name)
                     failures.append(f"{name}: {error}")
-        finally:
-            self.state._defer_filters_changed = False
-            self.state._emit_filters_changed()
 
         self._import_result = (imported, failures)
         self._refresh_filter_list()

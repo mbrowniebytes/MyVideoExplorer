@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pathlib
 import random
+import threading
+import weakref
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import QWidget
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.image_list.image_list_view import ImageListView
+from MyVideoExplorer.image_list.image_scan_worker import ImageScanWorker
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
@@ -54,6 +57,10 @@ class ImageList(QWidget, ThemableMixin):
         self.image_list_view = image_list_view
         self.image_list_view.file_list = file_list
         self._signals_connected = False
+        self._image_scan_generation = 0
+        self._active_image_scan: ImageScanWorker | None = None
+        self._active_image_scan_cancel_event: threading.Event | None = None
+        self._retained_image_scans: set[ImageScanWorker] = set()
 
     def set_selected_image(self, image_path: str) -> None:
         if not image_path:
@@ -198,23 +205,7 @@ class ImageList(QWidget, ThemableMixin):
             return False
 
         folder_path = FileUtils.parent(image_path)
-        images, _poster_path = self.file_util.get_images_from_folder(folder_path)
-
-        if not images:
-            self._reset_image_state()
-            self.image_list_view.show_empty_state()
-            return False
-
-        self.images = images
-        if image_path in images:
-            self.selected_image_index = images.index(image_path)
-            self.selected_image_path = image_path
-        else:
-            self.selected_image_index = 0
-            self.selected_image_path = images[0]
-
-        self.image_list_view.load_pixmap(self.selected_image_path)
-        self.build_nfo(folder_path)
+        self._start_image_scan(folder_path, preferred_image_path=image_path)
         return True
 
     def update_image_from_item(self, image_path: str) -> None:
@@ -224,7 +215,6 @@ class ImageList(QWidget, ThemableMixin):
     def update_image_from_folder(
         self, folder_path: str, preferred_image_path: str | None = None
     ) -> None:
-
         if not folder_path:
             self._reset_image_state()
             if not self._has_valid_media_folders():
@@ -243,24 +233,94 @@ class ImageList(QWidget, ThemableMixin):
             return
 
         self.image_list_view.show_loading_state()
-        images, poster_path = self.file_util.get_images_from_folder(folder_path)
-        self.images = images
-        self.selected_image_index = -1
-        self.selected_image_path = ""
+        self._start_image_scan(folder_path, preferred_image_path)
 
-        if not images:
+    def _start_image_scan(
+        self,
+        folder_path: str,
+        preferred_image_path: str | None = None,
+    ) -> None:
+        self._image_scan_generation += 1
+        generation = self._image_scan_generation
+        self._cancel_active_image_scan()
+        self.image_list_view.show_loading_state()
+        cancel_event = threading.Event()
+        worker = ImageScanWorker(self.file_util, folder_path, cancel_event)
+        self._active_image_scan = worker
+        self._active_image_scan_cancel_event = cancel_event
+        self._retained_image_scans.add(worker)
+        worker_reference = weakref.ref(worker)
+
+        def release_worker() -> None:
+            retained_worker = worker_reference()
+            if retained_worker is not None:
+                self._retained_image_scans.discard(retained_worker)
+
+        def completed(result: object) -> None:
+            if generation != self._image_scan_generation:
+                return
+            if not isinstance(result, tuple) or len(result) != 2:
+                return
+            images, poster_path = result
+            if not isinstance(images, list):
+                return
+            self._active_image_scan = None
+            self._active_image_scan_cancel_event = None
+            self.images = images
+            self.selected_image_index = -1
+            self.selected_image_path = ""
+
+            if not images:
+                self.image_list_view.show_empty_state()
+                return
+
+            if isinstance(preferred_image_path, str) and preferred_image_path in images:
+                selected_image = preferred_image_path
+            else:
+                selected_image = (
+                    poster_path
+                    if isinstance(poster_path, str) and poster_path in images
+                    else images[0]
+                )
+            self.selected_image_path = selected_image
+            self.selected_image_index = images.index(selected_image)
+            self.image_list_view.load_pixmap(selected_image)
+            self.build_nfo(folder_path)
+
+        def failed(error: str) -> None:
+            if generation != self._image_scan_generation:
+                return
+            self._active_image_scan = None
+            self._active_image_scan_cancel_event = None
+            self.log_util.error(f"Failed to discover images in {folder_path}: {error}")
             self.image_list_view.show_empty_state()
-            return
 
-        if preferred_image_path in images:
-            selected_image = preferred_image_path
-        else:
-            selected_image = poster_path if poster_path in images else images[0]
-        self.selected_image_path = selected_image
-        self.selected_image_index = images.index(selected_image)
-        self.image_list_view.load_pixmap(selected_image)
+        def cancelled() -> None:
+            if self._active_image_scan is worker:
+                self._active_image_scan = None
+                self._active_image_scan_cancel_event = None
 
-        self.build_nfo(folder_path)
+        worker.finished.connect(release_worker)
+        worker.completed.connect(completed)
+        worker.failed.connect(failed)
+        worker.cancelled.connect(cancelled)
+        worker.start()
+
+    def _cancel_active_image_scan(self) -> None:
+        if self._active_image_scan is not None:
+            self._active_image_scan.cancel()
+            self._active_image_scan = None
+        self._active_image_scan_cancel_event = None
+
+    def close_image_scans(self) -> None:
+        """Cancel active image discovery before the app releases dependencies."""
+        self._image_scan_generation += 1
+        self._cancel_active_image_scan()
+        for worker in tuple(self._retained_image_scans):
+            worker.cancel()
+        for worker in tuple(self._retained_image_scans):
+            worker.wait()
+        self._retained_image_scans.clear()
 
     def _has_valid_media_folders(self) -> bool:
         """Return True if settings contains at least one existing media folder path."""

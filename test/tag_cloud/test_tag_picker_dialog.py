@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from PySide6.QtCore import QPointF
-from PySide6.QtGui import QEnterEvent
 from PySide6.QtWidgets import QToolButton
 
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
@@ -49,8 +47,7 @@ def test_tag_picker_dialog_set_data_and_signals(qtbot, monkeypatch):
         for btn in dialog.assigned_container.findChildren(DelayedDeleteButton)
         if "Remove Action" in btn.toolTip()
     )
-    remove_btn.enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    qtbot.waitUntil(lambda: remove_btn.is_armed, timeout=300)
+    remove_btn._unlock()
     remove_btn.click()
     tag_removed.assert_called_with("Action")
 

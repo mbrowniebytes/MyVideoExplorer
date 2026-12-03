@@ -486,9 +486,7 @@ class TagCloudWidget(QWidget):
             search_button.setObjectName("search_tag")
             search_button.setProperty("preserve_custom_style", True)
             search_button.setFixedSize(22, 22)
-            search_button.setStyleSheet(
-                "QToolButton { background: transparent; border: 1px solid transparent; padding: 2px; }"
-            )
+            search_button.setStyleSheet(APP_THEME.transparent_icon_button_qss())
             search_button.clicked.connect(
                 lambda checked=False, name=tag["tag"]: self.tag_search_requested.emit(
                     name
@@ -518,7 +516,7 @@ class TagCloudWidget(QWidget):
             delete_button.setFixedSize(22, 22)
             delete_button.setAutoRaise(True)
             delete_button.setStyleSheet(
-                "QToolButton { background: transparent; border: 0; padding: 2px; }"
+                APP_THEME.transparent_icon_button_qss(border=False)
             )
             delete_button.setToolTip(f"Delete {tag['tag']}")
             delete_button.clicked.connect(

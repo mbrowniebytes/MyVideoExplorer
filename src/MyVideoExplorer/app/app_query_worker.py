@@ -4,6 +4,8 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QThread, Signal
 
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+
 
 class AppQueryWorker(QThread):
     """Run one database-backed app query without blocking the GUI thread."""
@@ -15,22 +17,28 @@ class AppQueryWorker(QThread):
         self,
         query_type: str,
         request_id: int,
-        operation: Callable[[], object],
+        operation: Callable[[QueryCancellation], object],
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self.query_type = query_type
         self.request_id = request_id
         self._operation = operation
+        self.cancellation = QueryCancellation()
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation and interrupt active DB queries."""
+        self.requestInterruption()
+        self.cancellation.cancel()
 
     def run(self) -> None:
         if self.isInterruptionRequested():
             return
         try:
-            result = self._operation()
+            result = self._operation(self.cancellation)
         except Exception as error:
-            if not self.isInterruptionRequested():
+            if not self.cancellation.cancelled and not self.isInterruptionRequested():
                 self.failed.emit(self.query_type, self.request_id, str(error))
             return
-        if not self.isInterruptionRequested():
+        if not self.cancellation.cancelled and not self.isInterruptionRequested():
             self.completed.emit(self.query_type, self.request_id, result)

@@ -4,7 +4,7 @@ import os
 from datetime import date
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import duckdb
 import pytest
@@ -333,6 +333,22 @@ class TestFolderNavFilters:
         combo.setEditText("Example")
         assert combo.currentIndex() == combo.findText("Example")
 
+    def test_saved_filter_combobox_popup_opens_once_after_release(
+        self, nav_filters, qtbot
+    ):
+        nav_filters.show()
+        combo = nav_filters.saved_filters_combo
+        line_edit = combo.lineEdit()
+        assert line_edit is not None
+
+        qtbot.mousePress(line_edit, Qt.MouseButton.LeftButton)
+        assert not combo.view().isVisible()
+
+        qtbot.mouseRelease(line_edit, Qt.MouseButton.LeftButton)
+        qtbot.wait(50)
+
+        assert combo.view().isVisible()
+
     def test_saved_filter_combo_count_should_reflect_selected_media_folders(
         self, nav_filters, settings_mock, tmp_path
     ):
@@ -541,7 +557,9 @@ class TestFolderNavFilters:
             "filters"
         ] == [{"filter": "Folder", "value": "New"}]
 
-    def test_db_mode_change_should_supersede_pending_filesystem_scan(self, nav_filters):
+    def test_db_mode_change_should_supersede_pending_filesystem_scan(
+        self, nav_filters, qtbot
+    ):
         nav_filters.settings.settings_data_model.db_enabled.return_value = False
         pending_scans = []
         nav_filters.file_util.get_files_from_path_async.side_effect = (
@@ -559,16 +577,30 @@ class TestFolderNavFilters:
         nav_filters.filter_table.add_filter("Folder", "New")
         latest_folder = FileUtilModel("dir", "New", "/new/New")
         nav_filters.db_filter.filter = MagicMock(return_value=[latest_folder])
-        nav_filters.apply_filters(["/new"], latest_callback)
+        with qtbot.waitSignal(nav_filters.loading_started):
+            nav_filters.apply_filters(["/new"], latest_callback)
 
+        qtbot.waitUntil(lambda: latest_callback.called)
         nav_filters.db_filter.filter.assert_called_once_with(
             filters=[{"filter": "Folder", "value": "New"}],
             selected_folders=["/new"],
+            cancellation=ANY,
         )
         pending_scans[0]([FileUtilModel("dir", "Old", "/old/Old")])
 
         latest_callback.assert_called_once_with([latest_folder])
         stale_callback.assert_not_called()
+
+    def test_db_filter_failure_should_emit_scan_failed(self, nav_filters, qtbot):
+        nav_filters.settings.settings_data_model.db_enabled.return_value = True
+        nav_filters.db_filter.filter = MagicMock(
+            side_effect=RuntimeError("database unavailable")
+        )
+
+        with qtbot.waitSignal(nav_filters.scan_failed) as failure:
+            nav_filters.apply_filters(["/movies"])
+
+        assert failure.args == ["database unavailable"]
 
     def test_destroyed_widget_should_not_publish_pending_scan(self, nav_filters, qtbot):
         file_util = cast(Any, MagicMock(spec=FileUtil))

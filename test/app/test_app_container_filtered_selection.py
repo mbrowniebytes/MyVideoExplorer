@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from threading import Event, Lock, Timer, get_ident
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 from PySide6.QtCore import QObject
@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject
 from MyVideoExplorer.app.app_container import AppContainer
 from MyVideoExplorer.app.app_controller import AppController
 from MyVideoExplorer.app.app_query_dispatcher import AppQueryDispatcher
+from MyVideoExplorer.app.app_query_worker import AppQueryWorker
 from MyVideoExplorer.app.app_signals import SignalRegistry
 from MyVideoExplorer.folder_list.media_nav_search import MediaNavSearchCriteria
 from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
@@ -290,7 +291,7 @@ def test_enqueue_playlist_uses_filtered_video_results(configured_player, qtbot):
         {"filter": "media", "value": ["/media/Movies"]},
     ]
     container.folder_nav_filters.db_filter.matching_videos.assert_called_once_with(
-        filters
+        filters, cancellation=ANY
     )
     video_paths = [
         "/media/Zulu/First Movie.mkv",
@@ -347,10 +348,10 @@ def test_enqueue_playlist_intersects_visible_folders_with_quick_search_matches(q
     qtbot.waitUntil(playlist_enqueued.is_set)
 
     container.media_nav_search_service.matching_file_paths.assert_called_once_with(
-        criteria
+        criteria, cancellation=ANY
     )
     container.folder_nav_filters.db_filter.matching_videos.assert_called_once_with(
-        [saved_filter, media_filter]
+        [saved_filter, media_filter], cancellation=ANY
     )
     container.video_player.enqueue_video_paths.assert_called_once_with(
         ["/media/Movies/Alpha/First.mkv"]
@@ -419,8 +420,8 @@ def test_media_navigation_search_runs_database_query_off_ui_thread(qtbot):
         get_ident()
     )
     container.media_nav_search_service = MagicMock()
-    container.media_nav_search_service.search.side_effect = lambda _criteria: (
-        query_threads.append(get_ident()) or []
+    container.media_nav_search_service.search.side_effect = (
+        lambda _criteria, cancellation: query_threads.append(get_ident()) or []
     )
     criteria = MediaNavSearchCriteria(query="movie")
 
@@ -442,9 +443,12 @@ def test_playlist_database_query_runs_off_ui_thread(qtbot):
     container.folder_nav_filters = MagicMock()
     container.folder_nav_filters.filter_table.collect_filters.return_value = []
     container.folder_nav_filters.collect_media_filters.return_value = []
-    container.folder_nav_filters.db_filter.matching_videos.side_effect = (
-        lambda _filters: query_threads.append(get_ident()) or []
-    )
+
+    def matching_videos(_filters, cancellation):
+        query_threads.append(get_ident())
+        return []
+
+    container.folder_nav_filters.db_filter.matching_videos.side_effect = matching_videos
     container.settings = MagicMock()
     container.settings.settings_data_model.video_player_configs = []
     container.video_player = MagicMock()
@@ -470,7 +474,7 @@ def test_stale_media_search_result_does_not_replace_newer_results(qtbot):
     old_item = FileUtilModel(type="dir", name="Old", full_path="/media/Old")
     new_item = FileUtilModel(type="dir", name="New", full_path="/media/New")
 
-    def search(criteria):
+    def search(criteria, cancellation):
         if criteria.query == "old":
             first_started.set()
             release_first.wait(2)
@@ -498,11 +502,13 @@ def test_normal_filter_results_clear_superseded_search_status(qtbot):
     container = _make_query_container()
     query_started = Event()
     release_query = Event()
-    container.media_nav_search_service.search.side_effect = lambda _criteria: (
-        query_started.set(),
-        release_query.wait(2),
-        [],
-    )[-1]
+    container.media_nav_search_service.search.side_effect = (
+        lambda _criteria, cancellation: (
+            query_started.set(),
+            release_query.wait(2),
+            [],
+        )[-1]
+    )
 
     try:
         container._on_media_nav_search_requested(MediaNavSearchCriteria(query="movie"))
@@ -531,7 +537,7 @@ def test_stale_playlist_query_does_not_enqueue_after_newer_request(qtbot):
     query_lock = Lock()
     query_count = 0
 
-    def matching_videos(_filters):
+    def matching_videos(_filters, cancellation):
         nonlocal query_count
         with query_lock:
             query_count += 1
@@ -589,11 +595,13 @@ def test_shutdown_cancels_in_flight_search_without_updating_widgets(qtbot):
     container = _make_query_container()
     query_started = Event()
     release_query = Event()
-    container.media_nav_search_service.search.side_effect = lambda _criteria: (
-        query_started.set(),
-        release_query.wait(2),
-        [],
-    )[-1]
+    container.media_nav_search_service.search.side_effect = (
+        lambda _criteria, cancellation: (
+            query_started.set(),
+            release_query.wait(2),
+            [],
+        )[-1]
+    )
 
     container._on_media_nav_search_requested(MediaNavSearchCriteria(query="movie"))
     assert query_started.wait(1)
@@ -605,6 +613,51 @@ def test_shutdown_cancels_in_flight_search_without_updating_widgets(qtbot):
 
     assert not container._query_workers
     container.folder_list.populate_view.assert_not_called()
+
+
+def test_shutdown_waits_for_worker_after_grace_timeout(monkeypatch):
+    query_started = Event()
+    release_query = Event()
+    worker = AppQueryWorker(
+        "search",
+        1,
+        lambda _cancellation: (
+            query_started.set(),
+            release_query.wait(2),
+            None,
+        )[-1],
+    )
+    worker.start()
+    assert query_started.wait(1)
+
+    container = AppContainer.__new__(AppContainer)
+    container._query_shutdown = False
+    container._query_workers = {("search", 1): worker}
+    container.log_util = MagicMock()
+    monkeypatch.setattr(
+        "MyVideoExplorer.app.app_container.QUERY_WORKER_SHUTDOWN_TIMEOUT_MS", 100
+    )
+    release_timer = Timer(0.25, release_query.set)
+    release_timer.start()
+
+    container.close_query_workers()
+    release_timer.join()
+
+    assert not worker.isRunning()
+    container.log_util.error.assert_called_once()
+
+
+def test_app_container_close_should_cancel_image_scans():
+    container = AppContainer.__new__(AppContainer)
+    container._closed = False
+    container.close_scan_workers = MagicMock()
+    container.close_filter_query_worker = MagicMock()
+    container.close_query_workers = MagicMock()
+    container.image_list = MagicMock()
+
+    container.close()
+
+    container.image_list.close_image_scans.assert_called_once_with()
 
 
 def test_filter_sort_change_uses_folder_list_feature_api():

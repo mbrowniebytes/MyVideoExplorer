@@ -6,8 +6,7 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
-from PySide6.QtCore import QDate, QPointF, Qt
-from PySide6.QtGui import QEnterEvent
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QToolButton, QWidget
 
 from MyVideoExplorer.db.db_filter import DbFilter
@@ -842,8 +841,7 @@ def test_active_filter_chips_expand_to_fit(qtbot, monkeypatch):
     summary_chip = summary_item.widget()
     assert isinstance(summary_chip, QToolButton)
     assert isinstance(summary_chip, DelayedDeleteButton)
-    summary_chip.enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    qtbot.waitUntil(lambda: summary_chip.is_armed, timeout=300)
+    summary_chip._unlock()
     summary_chip.click()
     assert options.year_combo.currentData() is None
     assert widget.criteria_summary.flow_layout.count() == 5

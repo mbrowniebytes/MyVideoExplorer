@@ -35,6 +35,7 @@ from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.filter_criteria_value import (
     TAG_MATCH_ALL_EXACT,
     TAG_MATCH_ANY_SUBSTRING,
+    FilterCriterion,
     decode_tag_filter_value,
     encode_tag_filter_value,
     tag_filter_requires_all_exact,
@@ -754,8 +755,8 @@ class FolderFilterTable(QTableWidget):
             self.removeRow(row)
             self._check_empty_state()
 
-    def collect_filters(self) -> list[dict[str, Any]]:
-        filters: list[dict[str, Any]] = []
+    def collect_filters(self) -> list[FilterCriterion]:
+        filters: list[FilterCriterion] = []
 
         if self.rowCount() == 1 and self.columnSpan(0, 0) > 1:
             return filters

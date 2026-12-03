@@ -13,7 +13,10 @@ from PySide6.QtWidgets import QMainWindow
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.video_player.video_finder import VideoFinder
+from MyVideoExplorer.video_player.video_finder import (
+    RecursiveDiscoveryResult,
+    VideoFinder,
+)
 from MyVideoExplorer.video_player.video_launcher import LaunchOutcome, VideoLauncher
 
 
@@ -48,7 +51,10 @@ class VideoPlayer(QObject):
     def _schedule_request(
         self,
         request_path: str,
-        discover: Callable[[threading.Event], str | list[str] | None],
+        discover: Callable[
+            [threading.Event],
+            str | list[str] | RecursiveDiscoveryResult | None,
+        ],
         launch: Callable[[list[str]], Awaitable[LaunchOutcome]],
     ) -> bool:
         """Queue filesystem discovery off the GUI thread and report the launch result."""
@@ -69,6 +75,20 @@ class VideoPlayer(QObject):
                 discovery_result = await asyncio.to_thread(discover, cancel_event)
                 if cancel_event.is_set() or self._closing:
                     return
+                if isinstance(discovery_result, RecursiveDiscoveryResult):
+                    if discovery_result.status == "cancelled":
+                        return
+                    if discovery_result.status in {"partial", "error"}:
+                        message = (
+                            f"Recursive video discovery was {discovery_result.status}"
+                            f" for {request_path}"
+                        )
+                        if discovery_result.error:
+                            message = f"{message}: {discovery_result.error}"
+                        self.log_util.error(message)
+                        self.video_launch_failed.emit(request_path, message)
+                        return
+                    discovery_result = list(discovery_result.videos)
                 video_paths = (
                     [discovery_result]
                     if isinstance(discovery_result, str) and discovery_result
@@ -248,24 +268,47 @@ class VideoPlayer(QObject):
             return False
         self.log_util.info(f"Enqueue playlist from {len(folder_paths)} folders")
 
-        def discover(cancel_event: threading.Event) -> list[str]:
+        def discover(cancel_event: threading.Event) -> RecursiveDiscoveryResult:
             seen: set[str] = set()
             video_paths: list[str] = []
+            partial_error: str | None = None
             for folder_path in folder_paths:
                 if cancel_event.is_set():
-                    return []
-                videos = self.video_finder.find_videos_in_folder_recursive(
+                    return RecursiveDiscoveryResult(status="cancelled")
+                result = self.video_finder.find_videos_in_folder_recursive(
                     folder_path, cancel_event
                 )
-                if videos:
-                    for video_path in videos:
+                if isinstance(result, list):
+                    result = RecursiveDiscoveryResult(
+                        status="complete",
+                        videos=tuple(result),
+                    )
+                if result.status == "cancelled":
+                    return result
+                if result.status in {"partial", "error"}:
+                    partial_error = (
+                        result.error or f"Discovery failed for {folder_path}"
+                    )
+                if result.videos:
+                    for video_path in result.videos:
                         identity = FileUtils.path_identity(video_path)
                         if identity not in seen:
                             seen.add(identity)
                             video_paths.append(video_path)
-                    self.log_util.debug(f"Found {len(videos)} videos in {folder_path}")
+                    self.log_util.debug(
+                        f"Found {len(result.videos)} videos in {folder_path}"
+                    )
             self.log_util.info(f"Collected {len(video_paths)} total videos")
-            return video_paths
+            if partial_error:
+                return RecursiveDiscoveryResult(
+                    status="partial" if video_paths else "error",
+                    videos=tuple(video_paths),
+                    error=partial_error,
+                )
+            return RecursiveDiscoveryResult(
+                status="complete",
+                videos=tuple(video_paths),
+            )
 
         async def launch(video_paths: list[str]) -> LaunchOutcome:
             if executable:

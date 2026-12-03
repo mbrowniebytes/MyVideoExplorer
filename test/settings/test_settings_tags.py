@@ -3,8 +3,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QEnterEvent
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLineEdit, QToolButton
 
 from MyVideoExplorer.db.db_tags import DbTags
@@ -119,10 +119,9 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     assert not delete_button.icon().isNull()
     assert delete_button.iconSize().width() == 14
     assert delete_button.property("preserve_custom_style")
-    assert "border: 0" in delete_button.styleSheet()
+    assert "border: none" in delete_button.styleSheet()
     widget.show()
-    delete_button.enterEvent(QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
-    qtbot.waitUntil(lambda: delete_button.is_armed, timeout=3000)
+    delete_button._unlock()
     delete_button.click()
 
     assert store.list_tags() == [{"tag": "MustWatch", "color": "#112233"}]

@@ -30,6 +30,12 @@ class CustomFormatter(logging.Formatter):
         return f"{record.asctime} - {level:<7} - {message} [{caller}]{extra}"
 
 
+class DevelopmentConsoleHandler(logging.StreamHandler):
+    """Stream handler marker used to reuse development console logging."""
+
+    _mve_console_handler = True
+
+
 # Define log directory and file paths
 BASE_PATH = FileUtils.normalize_path(Path().cwd())
 SRC_PATH = Path(BASE_PATH + "/MyVideoExplorer/")
@@ -164,6 +170,25 @@ class LogUtil:
         self._ensure_log_directory()
 
         root_logger = self._get_root_logger()
+        formatter = CustomFormatter(self)
+        if IS_DEVELOPMENT:
+            existing_console_handler = next(
+                (
+                    handler
+                    for handler in root_logger.handlers
+                    if isinstance(handler, DevelopmentConsoleHandler)
+                ),
+                None,
+            )
+            if existing_console_handler is None:
+                console_handler = DevelopmentConsoleHandler(sys.stdout)
+                console_handler.setFormatter(formatter)
+                console_handler.setLevel(effective_level)
+                root_logger.addHandler(console_handler)
+            else:
+                existing_console_handler.setFormatter(formatter)
+                existing_console_handler.setLevel(effective_level)
+
         existing_handler = next(
             (
                 handler

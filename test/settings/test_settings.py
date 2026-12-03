@@ -97,6 +97,22 @@ class TestSettings:
         # Adjusting to actual Settings attribute if it exists, or just check media_configs
         assert len(settings.settings_data_model.media_configs) == 1
 
+    def test_settings_state_batch_filter_updates_should_emit_once(self, settings):
+        state = settings.settings_data_model
+        spy = QSignalSpy(state.settings_changed)
+
+        with state.batch_filter_updates():
+            state.save_filter(
+                "Batch Alpha",
+                [{"filter": "Title", "value": "Alpha"}],
+            )
+            state.save_filter(
+                "Batch Beta",
+                [{"filter": "Title", "value": "Beta"}],
+            )
+
+        assert spy.count() == 1
+
     def test_json_save_failure_should_keep_tab_dirty_and_report_error(self, settings):
         tab = settings.app_settings_tab
         tab.highlight_save_button()

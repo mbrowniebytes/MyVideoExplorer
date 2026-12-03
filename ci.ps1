@@ -121,6 +121,9 @@ switch ($Mode) {
         Invoke-Tests
         Write-Success 'All checks passed [OK]'
     }
+    test {
+        Invoke-Tests
+    }
     default {
         & (Get-Item "Function:Invoke-$Mode").ScriptBlock
     }

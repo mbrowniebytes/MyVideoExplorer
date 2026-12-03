@@ -12,6 +12,7 @@ from MyVideoExplorer.utils.file_util import (
     FileUtils,
     validate_path,
 )
+from MyVideoExplorer.utils.media_constants import DEFAULT_GENRES
 
 
 class MockDirEntry:
@@ -35,6 +36,18 @@ class MockDirEntry:
 
 
 class TestFileUtil:
+    def test_shared_genre_vocabulary_should_be_sorted_and_complete(self):
+        assert tuple(sorted(DEFAULT_GENRES)) == DEFAULT_GENRES
+        assert set(DEFAULT_GENRES) == {
+            "Action",
+            "Adventure",
+            "Comedy",
+            "Drama",
+            "Mystery",
+            "Sci-Fi",
+            "Thriller",
+        }
+
     @pytest.fixture
     def mock_log_util(self):
         return MagicMock()

@@ -128,9 +128,7 @@ class TagPickerDialog(QDialog):
         )
         self.close_button.setProperty("preserve_custom_style", True)
         self.close_button.setFixedSize(22, 22)
-        self.close_button.setStyleSheet(
-            "QToolButton { background: transparent; border: 1px solid transparent; padding: 2px; }"
-        )
+        self.close_button.setStyleSheet(APP_THEME.transparent_icon_button_qss())
         self.close_button.clicked.connect(self.close)
         header_layout.addWidget(self.close_button)
         layout.addLayout(header_layout)
@@ -286,7 +284,7 @@ class TagPickerDialog(QDialog):
                 remove_button.setFixedSize(22, 22)
                 remove_button.setAutoRaise(True)
                 remove_button.setStyleSheet(
-                    "QToolButton { background: transparent; border: 0; padding: 2px; }"
+                    APP_THEME.transparent_icon_button_qss(border=False)
                 )
                 remove_button.setToolTip(f"Remove {tag} from this media")
                 remove_button.clicked.connect(

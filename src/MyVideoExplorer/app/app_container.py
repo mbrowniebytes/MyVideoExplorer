@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from typing import Any, cast
 
@@ -15,6 +15,7 @@ from MyVideoExplorer.app.app_query_worker import AppQueryWorker
 from MyVideoExplorer.app.app_signals import SignalRegistry
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
@@ -36,6 +37,7 @@ from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_state import DEFAULTS_APP_FILE, SETTINGS_APP_FILE
 from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel, FileUtilModelType
+from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
 from MyVideoExplorer.utils.font_util import FontUtil
 from MyVideoExplorer.utils.json_util import JsonUtil
 from MyVideoExplorer.utils.log_util import LogUtil
@@ -45,6 +47,7 @@ from MyVideoExplorer.video_player.video_player import VideoPlayer
 
 DEFAULT_WINDOW_SIZE = (1200, 700)
 MIN_WINDOW_SIZE = (1000, 500)
+QUERY_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
 SearchItemSnapshot = tuple[
     FileUtilModelType, str, str, int, str | None, str | None, int | None
 ]
@@ -58,6 +61,27 @@ class AppContainer:
     """
 
     def __init__(self, window: QMainWindow) -> None:
+        self._closed = False
+        try:
+            self._initialize(window)
+        except Exception as error:
+            try:
+                self.close()
+            except Exception as cleanup_error:
+                error.add_note(
+                    f"Cleanup after container initialization failed: {cleanup_error}"
+                )
+            log_util = getattr(self, "log_util", None)
+            if log_util is not None:
+                try:
+                    log_util.close()
+                except Exception as cleanup_error:
+                    error.add_note(
+                        f"Closing startup logger after initialization failed: {cleanup_error}"
+                    )
+            raise
+
+    def _initialize(self, window: QMainWindow) -> None:
         self.window = window
         # Load saved log level using the shared startup logger instance.
         log_util = LogUtil.get_default().configure("error")
@@ -375,7 +399,7 @@ class AppContainer:
             self._on_media_nav_clear_search_requested,
         )
         self._connect(
-            self.media_info_side_view.side_content_widget.tag_cloud_widget.tag_clicked,
+            self.media_info_side_view.tag_clicked,
             self._on_tag_clicked_for_filter,
         )
         self._connect(
@@ -424,7 +448,7 @@ class AppContainer:
         self._start_query_worker(
             "search",
             request_id,
-            lambda: (
+            lambda cancellation: (
                 criteria,
                 tuple(
                     (
@@ -436,7 +460,9 @@ class AppContainer:
                         item.icon_name,
                         item.sort_index,
                     )
-                    for item in self.media_nav_search_service.search(criteria)
+                    for item in self.media_nav_search_service.search(
+                        criteria, cancellation=cancellation
+                    )
                 ),
             ),
         )
@@ -509,7 +535,7 @@ class AppContainer:
         self._start_query_worker(
             "playlist",
             request_id,
-            lambda: (
+            lambda cancellation: (
                 tuple(
                     self._build_filtered_playlist_paths(
                         self.folder_nav_filters.db_filter,
@@ -517,6 +543,7 @@ class AppContainer:
                         filters,
                         folder_order,
                         search_criteria,
+                        cancellation,
                     )
                 ),
                 player_config,
@@ -527,16 +554,19 @@ class AppContainer:
     def _build_filtered_playlist_paths(
         db_filter: Any,
         media_nav_search_service: MediaNavSearch,
-        filters: list[dict[str, Any]],
+        filters: Sequence[FilterCriterion],
         folder_order: dict[str, int],
         search_criteria: MediaNavSearchCriteria | None,
+        cancellation: QueryCancellation | None = None,
     ) -> list[str]:
-        matching_videos = db_filter.matching_videos(filters)
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
+        matching_videos = db_filter.matching_videos(filters, cancellation=cancellation)
         matching_search_paths = (
             {
                 FileUtils.path_identity(path)
                 for path in media_nav_search_service.matching_file_paths(
-                    search_criteria
+                    search_criteria, cancellation=cancellation
                 )
             }
             if search_criteria is not None
@@ -544,6 +574,8 @@ class AppContainer:
         )
         visible_videos: list[tuple[int, str, dict[str, Any]]] = []
         for video in matching_videos:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             video_path = FileUtils.normalize_path(str(video["file_path"]))
             parent_path = FileUtils.parent(video_path)
             matching_folder_rank = max(
@@ -571,7 +603,7 @@ class AppContainer:
         self,
         query_type: str,
         request_id: int,
-        operation: Callable[[], object],
+        operation: Callable[[QueryCancellation], object],
     ) -> None:
         if self._query_shutdown:
             return
@@ -588,7 +620,14 @@ class AppContainer:
             getattr(self, "_query_workers", {}).items()
         ):
             if active_type == query_type and worker.isRunning():
-                worker.requestInterruption()
+                try:
+                    worker.cancel()
+                except Exception as error:
+                    log_util = getattr(self, "log_util", None)
+                    if log_util is not None:
+                        log_util.error(
+                            f"Failed to interrupt {query_type} query worker: {error}"
+                        )
 
     def _invalidate_search_queries(self) -> None:
         self._latest_search_request_id = (
@@ -657,19 +696,86 @@ class AppContainer:
         worker.deleteLater()
 
     def close_query_workers(self) -> None:
-        if self._query_shutdown:
+        if getattr(self, "_query_shutdown", False):
             return
         self._query_shutdown = True
-        workers = tuple(self._query_workers.values())
+        query_workers = getattr(self, "_query_workers", {})
+        workers = tuple(query_workers.values())
+        errors: list[Exception] = []
         for worker in workers:
-            worker.requestInterruption()
+            try:
+                worker.cancel()
+            except Exception as error:
+                errors.append(error)
+                log_util = getattr(self, "log_util", None)
+                if log_util is not None:
+                    try:
+                        log_util.error(f"Failed to interrupt query worker: {error}")
+                    except Exception as log_error:
+                        errors.append(log_error)
         for worker in workers:
-            worker.wait()
-        self._query_workers.clear()
+            try:
+                if not worker.wait(QUERY_WORKER_SHUTDOWN_TIMEOUT_MS):
+                    log_util = getattr(self, "log_util", None)
+                    if log_util is not None:
+                        try:
+                            log_util.error(
+                                "Query worker exceeded shutdown grace period; "
+                                "waiting for safe thread completion"
+                            )
+                        except Exception as log_error:
+                            errors.append(log_error)
+                    worker.wait()
+            except Exception as error:
+                errors.append(error)
+        if query_workers is not None:
+            remaining_workers = {
+                key: worker
+                for key, worker in query_workers.items()
+                if worker.isRunning()
+            }
+            query_workers.clear()
+            query_workers.update(remaining_workers)
+        if errors:
+            raise ExceptionGroup("Failed to close query workers", errors)
 
     def close_scan_workers(self) -> None:
         """Stop background filesystem scans before releasing the UI."""
-        self.file_util.close()
+        file_util = getattr(self, "file_util", None)
+        if file_util is not None:
+            file_util.close()
+
+    def close(self) -> None:
+        """Close resources created by the container once, including partial setup."""
+        if self._closed:
+            return
+        self._closed = True
+        errors: list[Exception] = []
+        close_actions = [
+            self.close_scan_workers,
+            self.close_filter_query_worker,
+            self.close_query_workers,
+        ]
+        image_list = getattr(self, "image_list", None)
+        if image_list is not None:
+            close_actions.append(image_list.close_image_scans)
+        video_player = getattr(self, "video_player", None)
+        if video_player is not None:
+            close_actions.append(video_player.shutdown)
+
+        for close_action in close_actions:
+            try:
+                close_action()
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            raise ExceptionGroup("Failed to close app container resources", errors)
+
+    def close_filter_query_worker(self) -> None:
+        """Stop an active folder-filter query before releasing the application UI."""
+        filters = getattr(self, "folder_nav_filters", None)
+        if filters is not None:
+            filters.cancel_active_filter_query()
 
     def _play_video_with_configured_player(self, player_id: str) -> None:
         if player_id == "os_default":
@@ -766,16 +872,11 @@ class AppContainer:
 
     def _on_folder_selected(self, folder_path: str) -> None:
         if (
-            self.folder_list.folder_list_view.property("last_selected_folder")
-            == folder_path
-            and self.controller.state.current_folder == folder_path
+            self.controller.state.current_folder == folder_path
             and self.media_info.folder_path == folder_path
         ):
             return
 
-        self.folder_list.folder_list_view.setProperty(
-            "last_selected_folder", folder_path
-        )
         self.log_util.debug(
             "Folder selected",
             extra_info={"folder_path": folder_path},

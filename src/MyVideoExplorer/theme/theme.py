@@ -127,11 +127,23 @@ class Theme(ThemeManager):
             self._context_config(), active=active
         )
 
+    def transparent_progress_bar_qss(self) -> str:
+        return StyleProgressBar.get_transparent_progress_bar_qss(self._context_config())
+
     def small_button_qss(self) -> str:
         return StyleButton.get_small_button_qss(self._context_config())
 
     def toggle_button_qss(self, widget_name: str) -> str:
         return StyleButton.get_toggle_button_qss(self._context_config(), widget_name)
+
+    def transparent_icon_button_qss(self, *, border: bool = True) -> str:
+        return StyleButton.get_transparent_icon_button_qss(
+            self._context_config(),
+            border=border,
+        )
+
+    def colored_close_icon_button_qss(self, text_color: str) -> str:
+        return StyleButton.get_colored_close_icon_button_qss(text_color)
 
     def container_qss(self) -> str:
         return StyleApp.get_app_qss(self._context_config())

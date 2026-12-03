@@ -1,5 +1,7 @@
 import re
 import shutil
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ from MyVideoExplorer.settings.settings_media_db import (
 )
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
 from MyVideoExplorer.utils.json_util import JsonUtil
 
 # Use a package-local defaults directory so built-in defaults are versioned with
@@ -90,7 +93,8 @@ class SettingsState(QObject):
         self.ffmpeg_path = ""
         self.saved_filters: list[dict[str, Any]] = []
         self._load_settings()
-        self._defer_filters_changed = False
+        self._filter_update_batch_depth = 0
+        self._filters_changed_in_batch = False
         self.filter_store = DbFilters(
             self,
             db_path=filter_db_path or DEFAULT_FILTER_DB_PATH,
@@ -342,7 +346,28 @@ class SettingsState(QObject):
         self._ensure_defaults()
         self.filter_store.replace_all(self.saved_filters)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
+
+    @contextmanager
+    def batch_filter_updates(self) -> Generator[None]:
+        """Coalesce saved-filter mutations into one change notification."""
+        self._filter_update_batch_depth += 1
+        try:
+            yield
+        finally:
+            self._filter_update_batch_depth -= 1
+            if self._filter_update_batch_depth == 0:
+                if self._filters_changed_in_batch:
+                    self._filters_changed_in_batch = False
+                    self._emit_filters_changed()
+                else:
+                    self._filters_changed_in_batch = False
+
+    def _record_filters_changed(self) -> None:
+        if self._filter_update_batch_depth > 0:
+            self._filters_changed_in_batch = True
+        else:
+            self._emit_filters_changed()
 
     def _emit_filters_changed(self) -> None:
         self.settings_changed.emit(
@@ -562,7 +587,7 @@ class SettingsState(QObject):
     def save_filter(
         self,
         name: str,
-        filter_cfg: list[dict[str, Any]],
+        filter_cfg: Sequence[FilterCriterion],
         original_name: str | None = None,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,
@@ -595,26 +620,25 @@ class SettingsState(QObject):
             is_visible=is_visible,
         )
         self.saved_filters = self.filter_store.list_filters()
-        if not self._defer_filters_changed:
-            self._emit_filters_changed()
+        self._record_filters_changed()
 
     def delete_filter(self, name: str) -> None:
         """Delete a named filter configuration from the catalog."""
         self.filter_store.delete_filter(name)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def set_filter_visibility(self, name: str, is_visible: bool) -> None:
         """Update the visibility flag for a saved filter."""
         self.filter_store.set_filter_visibility(name, is_visible)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def set_filter_group(self, name: str, group_id: int | None) -> None:
         """Update the group assignment for a saved filter."""
         self.filter_store.set_filter_group(name, group_id)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def list_filter_groups(self) -> list[dict[str, Any]]:
         """Return all filter groups with their filter counts."""

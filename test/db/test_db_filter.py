@@ -7,6 +7,13 @@ import pytest
 
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
+from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
+from MyVideoExplorer.utils.filter_criteria_value import (
+    decode_custom_filter_value,
+    encode_custom_filter_value,
+    parse_last_played_filter_value,
+    parse_qty_filter_value,
+)
 
 
 @pytest.fixture
@@ -34,6 +41,56 @@ def test_build_query_empty():
     assert "SELECT file_path FROM media_file" in sql
     assert "WHERE" not in sql
     assert params == []
+
+
+@pytest.mark.parametrize("operator", ["=", "!=", ">", ">=", "<", "<="])
+def test_custom_filter_value_round_trips_supported_operators(operator):
+    serialized = encode_custom_filter_value(operator, "2000")
+
+    parsed = decode_custom_filter_value(serialized)
+
+    assert parsed is not None
+    assert parsed.operator == operator
+    assert parsed.value == "2000"
+
+
+@pytest.mark.parametrize(
+    "serialized",
+    ["", "custom", "custom||2000", "custom|~|2000", "custom|>|"],
+)
+def test_custom_filter_value_rejects_malformed_values(serialized):
+    assert decode_custom_filter_value(serialized) is None
+
+
+def test_qty_filter_value_normalizes_presets_custom_and_malformed_values():
+    assert parse_qty_filter_value("<12") is not None
+    assert parse_qty_filter_value(">100") is not None
+    qty = parse_qty_filter_value("custom|!=|3")
+    assert qty is not None
+    assert qty.value == 3
+    assert parse_qty_filter_value("custom|>|nope") is None
+    assert parse_qty_filter_value("many") is None
+
+
+def test_last_played_filter_value_normalizes_presets_custom_and_malformed_values():
+    never = parse_last_played_filter_value("never")
+    assert never is not None
+    assert never.preset == "never"
+    custom = parse_last_played_filter_value("custom|<=|2024-01-02")
+    assert custom is not None
+    assert custom.value is not None
+    assert custom.value.isoformat() == "2024-01-02"
+    assert parse_last_played_filter_value("custom|<=|not-a-date") is None
+
+
+def test_filter_cancelled_before_start_should_not_query_databases():
+    settings = MagicMock()
+    settings.media_configs = []
+    cancellation = QueryCancellation()
+    cancellation.cancel()
+
+    with pytest.raises(QueryCancelledError, match="Query was cancelled"):
+        DbFilter(settings).filter([], cancellation=cancellation)
 
 
 def test_build_query_single_and_multiple():

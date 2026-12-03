@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,11 @@ from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.utils.file_util import FileUtils
 from MyVideoExplorer.utils.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.filter_criteria_value import (
+    FilterCriterion,
+    decode_custom_filter_value,
     decode_tag_filter_value,
+    parse_last_played_filter_value,
+    parse_qty_filter_value,
     tag_filter_requires_all_exact,
 )
 from MyVideoExplorer.utils.log_util import LogUtil
@@ -38,7 +43,7 @@ class FolderFilterFilter:
     def apply_filters(
         self,
         items: list[FileUtilModel],
-        filters: list[dict],
+        filters: Sequence[FilterCriterion],
     ) -> list[FileUtilModel]:
         if not filters:
             return self._default_folders(items)
@@ -88,7 +93,10 @@ class FolderFilterFilter:
         # Group filters by type
         grouped_filters = defaultdict(list)
         for f in filters:
-            grouped_filters[f["filter"].casefold()].append(f["value"])
+            filter_name = f.get("filter")
+            filter_value = f.get("value")
+            if isinstance(filter_name, str) and filter_value is not None:
+                grouped_filters[filter_name.casefold()].append(filter_value)
 
         filtered_items: list[FileUtilModel] = []
         seen_paths: set[str] = set()
@@ -399,9 +407,10 @@ class FolderFilterFilter:
             return False
         try:
             actual_year = int(year)
-            if filter_value.startswith("custom|"):
-                _, operator, raw_year = filter_value.split("|", 2)
-                target_year = int(raw_year)
+            custom = decode_custom_filter_value(filter_value)
+            if custom is not None:
+                operator = custom.operator
+                target_year = int(custom.value)
             else:
                 operator, target_year = "=", int(filter_value)
         except ValueError:
@@ -429,52 +438,43 @@ class FolderFilterFilter:
 
         today = datetime.now(UTC).date()
 
-        if filter_value == "never":
+        criterion = parse_last_played_filter_value(filter_value)
+        if criterion is None:
+            return False
+        if criterion.preset == "never":
             return last_played is None
-        if filter_value == "yesterday":
+        if criterion.preset == "yesterday":
             y = today - timedelta(days=1)
             return last_played == y if last_played else False
-        if filter_value == "last_week":
+        if criterion.preset == "last_week":
             if last_played is None:
                 return False
             start = today - timedelta(days=7)
             return start <= last_played <= today
-        if filter_value == "last_month":
+        if criterion.preset == "last_month":
             if last_played is None:
                 return False
             first_of_this = today.replace(day=1)
             last_of_prev = first_of_this - timedelta(days=1)
             first_of_prev = last_of_prev.replace(day=1)
             return first_of_prev <= last_played <= last_of_prev
-        if filter_value == "last_year":
+        if criterion.preset == "last_year":
             if last_played is None:
                 return False
             prev_year = today.year - 1
             start = date(prev_year, 1, 1)
             end = date(prev_year, 12, 31)
             return start <= last_played <= end
-        if filter_value.startswith("custom|"):
-            parts = filter_value.split("|")
-            if len(parts) >= 3:
-                op = parts[1]
-                try:
-                    y, m, d = (int(p) for p in parts[2].split("-"))
-                    target = date(y, m, d)
-                except ValueError, TypeError:
-                    return False
-                if last_played is None:
-                    return False
-                return {
-                    "=": last_played == target,
-                    "!=": last_played != target,
-                    ">": last_played > target,
-                    ">=": last_played >= target,
-                    "<": last_played < target,
-                    "<=": last_played <= target,
-                }.get(op, False)
+        if last_played is None or criterion.operator is None or criterion.value is None:
             return False
-
-        return False
+        return {
+            "=": last_played == criterion.value,
+            "!=": last_played != criterion.value,
+            ">": last_played > criterion.value,
+            ">=": last_played >= criterion.value,
+            "<": last_played < criterion.value,
+            "<=": last_played <= criterion.value,
+        }.get(criterion.operator, False)
 
     @staticmethod
     def _matches_qty_played(movie_info: dict, filter_value: str | list[str]) -> bool:
@@ -488,43 +488,17 @@ class FolderFilterFilter:
         if not filter_value:
             return False
 
-        if filter_value.startswith("custom|"):
-            parts = filter_value.split("|")
-            if len(parts) >= 3:
-                op = parts[1]
-                try:
-                    num = int(parts[2])
-                except ValueError, TypeError:
-                    return False
-                return {
-                    "=": qty == num,
-                    "!=": qty != num,
-                    ">": qty > num,
-                    ">=": qty >= num,
-                    "<": qty < num,
-                    "<=": qty <= num,
-                }.get(op, False)
+        criterion = parse_qty_filter_value(filter_value)
+        if criterion is None:
             return False
-
-        # Preset values
-        if filter_value.startswith("<"):
-            try:
-                num = int(filter_value[1:])
-                return qty < num
-            except ValueError:
-                return False
-        elif filter_value.startswith(">"):
-            try:
-                num = int(filter_value[1:])
-                return qty > num
-            except ValueError:
-                return False
-        else:
-            try:
-                num = int(filter_value)
-                return qty == num
-            except ValueError:
-                return False
+        return {
+            "=": qty == criterion.value,
+            "!=": qty != criterion.value,
+            ">": qty > criterion.value,
+            ">=": qty >= criterion.value,
+            "<": qty < criterion.value,
+            "<=": qty <= criterion.value,
+        }[criterion.operator]
 
     def apply_theme(self) -> None:
         pass
