@@ -304,7 +304,7 @@ class TestSettings:
                     )
                     # Fully mock build to avoid UI-related access violations in test environment
                     s.tab_widget = QTabWidget()  # type: ignore
-                    from MyVideoExplorer.widgets.right_aligned_tab_bar import (
+                    from MyVideoExplorer.widgets.layouts.right_aligned_tab_bar import (
                         RightAlignedTabBar,
                     )
 

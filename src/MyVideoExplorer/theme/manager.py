@@ -311,7 +311,6 @@ class ThemeManager:
                 )
                 return
             if object_name in (
-                "folder_filter_media_nav_button",
                 "media_info_toolbar_toggle_button",
                 "media_info_toolbar_play_button",
             ):

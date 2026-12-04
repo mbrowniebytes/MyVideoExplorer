@@ -11,8 +11,8 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QMainWindow
 
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.video_player.video_finder import (
     RecursiveDiscoveryResult,
     VideoFinder,

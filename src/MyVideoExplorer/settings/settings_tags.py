@@ -24,7 +24,7 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 )
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
 if TYPE_CHECKING:

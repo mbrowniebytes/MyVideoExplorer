@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtWidgets import QMainWindow
 
 from MyVideoExplorer.app.app_container import AppContainer
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 class AppStateHandler:

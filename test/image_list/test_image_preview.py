@@ -8,7 +8,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
 from MyVideoExplorer.image_list.image_preview_widget import ImagePreviewWidget
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class TestImagePreviewWidget:

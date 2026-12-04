@@ -10,8 +10,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
 
 def _folders(count: int) -> list[FileUtilModel]:

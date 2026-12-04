@@ -27,8 +27,8 @@ from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.tag_cloud.tag_cloud_media import TagCloudMedia, TagStateProtocol
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.str_util import StrUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
 
 
 class LastPlayedDateEdit(QDateEdit):

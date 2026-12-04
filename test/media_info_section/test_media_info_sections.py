@@ -27,7 +27,7 @@ from MyVideoExplorer.media_info_section.media_info_section_plot import (
     MediaInfoPlotSection,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.str_util import StrUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
 from MyVideoExplorer.widgets.labels.label_value_widget import LabelValueWidget
 from MyVideoExplorer.widgets.simple_table.simple_table_widget import SimpleTableWidget
 

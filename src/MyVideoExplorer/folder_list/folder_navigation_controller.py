@@ -1,6 +1,6 @@
 import random
 
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 class FolderNavigationController:

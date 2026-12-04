@@ -6,9 +6,9 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class FolderNav(QWidget, ThemableMixin):

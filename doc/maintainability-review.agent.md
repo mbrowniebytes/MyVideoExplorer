@@ -1,9 +1,8 @@
 # Maintainability Review Playbook
 
 Use this playbook for a user-directed, evidence-based review of one immediate
-feature folder in `src/MyVideoExplorer/`. Folder reports in
-`doc/reviews/folders/` are the review record, and
-`doc/reviews/implementation.md` is the historical unresolved-work checklist.
+feature folder in `src/MyVideoExplorer/`.
+`doc/reviews/[ai]-implementation.md` is the historical unresolved-work checklist.
 Do not create a separate progress queue or JSON state file.
 
 ## Active Copilot review records
@@ -13,18 +12,13 @@ For Copilot-directed whole-app reviews, use these paths:
 - `doc/reviews/copilot-implementation.md` — canonical unresolved-work
   checklist and cold-start continuation checkpoint.
 - `doc/reviews/copilot-whole-app.md` — current whole-app synthesis.
-- `doc/reviews/lumo-implementation.md` and
-  `doc/reviews/lumo-whole-app.md` — historical review inputs only. Preserve
-  useful observations, but do not present a historical claim as current
-  evidence unless the source and, where relevant, tests were re-read in the
-  current pass.
 
-The legacy `doc/reviews/implementation.md` path is not used for a Copilot
-review unless the repository has been migrated to make it canonical. Likewise,
-folder reports in `doc/reviews/folders/` are the durable per-folder format,
-but their absence must be recorded as coverage gaps rather than inferred
-completion.
+For Junie-directed whole-app reviews, use these paths:
+- `doc/reviews/junie-implementation.md` — canonical unresolved-work
+  checklist and cold-start continuation checkpoint.
+- `doc/reviews/junie-whole-app.md` — current whole-app synthesis.
 
+either ai should reference all [ai]-implementation.md and [ai]-whole-app.md, but only use it's own as official working record.
 ## Guardrails
 
 - Follow the repository's [quick context](quick-context.agent.md),
@@ -40,9 +34,6 @@ completion.
   playbook is not user consent. A user-directed whole-app review explicitly
   authorizes inspecting all feature folders and producing a synthesis; do not
   stop after the first folder in that case.
-- Do not claim that a folder is reviewed unless its nonempty report has been
-  written to `doc/reviews/folders/NAME.md` and the implementation tracker has
-  been updated with its findings.
 - Treat findings as suggestions, not a checklist. Do not split a class/widget
   or rename a file/folder solely because it is large, asymmetric, or named
   differently from neighboring features. Explain the responsibility or
@@ -50,20 +41,13 @@ completion.
 
 ## Review and implementation records
 
-- Use `doc/reviews/folders/NAME.md` as the durable review report for a source
-  folder. Check the current source tree and report before relying on older
-  findings.
 - Use `doc/reviews/copilot-implementation.md` as the canonical Copilot
-  implementation tracker. The legacy `doc/reviews/implementation.md` may be
-  consulted for historical context, but it is not the active continuation
-  checklist for a Copilot review.
-  Keep only unresolved review work and actionable findings in its checklist.
-  Remove an item after implementation and relevant verification, recording the
-  resolution in the linked folder report when useful; do not retain completed
-  implementation history in the tracker or create a second checklist.
-- Determine review coverage by comparing immediate feature folders under
-  `src/MyVideoExplorer/` with the available folder reports. Do not infer review
-  completion from the implementation status alone.
+  implementation tracker. 
+- Use `doc/reviews/junie-implementation.md` as the canonical Junie
+  implementation tracker. 
+  Keep only unresolved review work and actionable findings in its own ai checklist.
+  Mark an item as complete with a [X] after implementation and relevant verification
+- Determine review coverage by comparing completed item to pending items.
 - Continue only within the scope explicitly requested by the user. When a
   request says to continue implementation, choose the next pending tracker item
   and consult its linked report for evidence, trade-offs, and validation.
@@ -87,25 +71,17 @@ completion.
    Distinguish observed behavior from an inference or optional design
    improvement. For each suggestion, explain why it helps, its trade-offs,
    affected callers, regression risks, and a focused validation approach.
-5. Write or update `doc/reviews/folders/NAME.md` using the report format below.
-   Explicitly record examined files, relevant tests, omitted areas, and
-   uncertainty. If nothing actionable is found, say so for the examined scope;
-   do not imply unexamined files were covered.
-6. If work must pause, save useful examined paths and the next inspection point
-   in `doc/reviews/folders/NAME.draft.md`. On resumption, read the draft first
-   and continue only within the user's authorized scope.
-7. When the review is complete, make sure the final report is nonempty and
+5. When the review is complete, make sure the final report is nonempty and
    incorporates any useful draft notes. Update
-   `doc/reviews/copilot-implementation.md` with unresolved report follow-ups and
+   `doc/reviews/[ai]-implementation.md` with unresolved report follow-ups and
    actionable findings. Remove the draft only after its useful notes have been
    carried into the final report. Report the completed folder and stop unless
    the user explicitly authorized a broader batch.
 
-If the source folder has disappeared, do not treat it as reviewed; record the
-coverage gap and ask the user how to proceed. Preserve existing reports when
+Preserve existing reports when
 source folders change. Never replace the tracker with a generated inventory.
 
-## Copilot continuation and checkpoints
+## AI continuation and checkpoints
 
 - Start by reading `doc/quick-context.agent.md`, this playbook, the current
   implementation tracker, the whole-app report if present, and the worktree
@@ -128,7 +104,7 @@ source folders change. Never replace the tracker with a generated inventory.
 ## Folder report format
 
 ```markdown
-# `<folder>` maintainability review
+# maintainability review
 
 Status: complete | draft
 
@@ -140,7 +116,7 @@ Status: complete | draft
 
 ## Findings
 
-### [P1 | P2 | P3] Concise, actionable title
+### [status] [P1 | P2 | P3] Concise, actionable title
 - Evidence: `path/to/file.py:10-24`
 - Observation: What the code currently does, without overstating evidence.
 - Suggestion: A focused change and the responsibility/boundary it clarifies.
@@ -197,7 +173,7 @@ For an explicitly requested independent whole-app review:
   revalidated in the current pass.
 - When usage limits or context make a full pass impractical, checkpoint the
   exact reviewed areas, verified findings, open questions, and next inspection
-  targets in `doc/reviews/copilot-implementation.md`. Continue using that file
+  targets in `doc/reviews/[ai]-implementation.md`. Continue using that file
   as the sole checklist; do not create `progress.json` or another progress
   queue.
 - Do not change application code during a review. For large classes, identify
@@ -207,7 +183,7 @@ For an explicitly requested independent whole-app review:
 
 When the user requests synthesis:
 
-1. Read `doc/reviews/copilot-implementation.md` and the available folder reports.
+1. Read `doc/reviews/[ai]-implementation.md` and the available folder reports.
    Compare them with the current source-folder inventory; identify missing,
    stale, draft-only, or absent reports rather than treating them as complete.
 2. Group overlapping findings by underlying responsibility or integration,
@@ -227,7 +203,7 @@ When the user requests synthesis:
    repository-relative paths and line ranges. Note any integration questions
    that could not be confirmed, along with focused validation that would reduce
    the uncertainty.
-5.    Write the requested synthesis to `doc/reviews/copilot-whole-app.md` unless
+5. Write the requested synthesis to `doc/reviews/cop[ai]ilot-whole-app.md` unless
    the user specifies another path. Include review coverage (completed, pending,
    missing, stale, and draft-only folders), cross-app findings, deduplicated
    folder-level findings, omitted integration areas, and an overall conclusion.
@@ -246,8 +222,7 @@ not evidence that unexamined files are defect-free.
 # Whole-app maintainability synthesis
 
 Coverage: partial | complete
-Review records: `doc/reviews/folders/` (coverage checked against source folders)
-Implementation status: `doc/reviews/copilot-implementation.md`
+Implementation status: `doc/reviews/[ai]-implementation.md`
 
 ## Coverage accounting
 - Completed folder reports: `N / N`
@@ -256,7 +231,7 @@ Implementation status: `doc/reviews/copilot-implementation.md`
 - Omitted areas and uncertainty: `...`
 
 ## Cross-app findings
-### [P1 | P2 | P3] Concise, actionable title
+### [status] [P1 | P2 | P3] Concise, actionable title
 - Evidence: `path/to/file.py:10-24`
 - Related folder reports: `...`
 - Observation and why it crosses boundaries: `...`
@@ -273,11 +248,10 @@ State whether coverage is complete, the highest-value next action, and what
 remains unverified. For partial coverage, name the gaps explicitly.
 ```
 
+Update [status] with [-] for in progress, [X] for complete, [ ] for pending.
+
 Replace the placeholders with observed facts. A synthesis based on synthetic
 or partial reports must label those inputs as synthetic or partial; never
 present them as real application findings.
 
-Coverage sanity check: if a synthetic inventory contains `alpha` and `beta`,
-but only `alpha` has a completed report, the synthesis must set `Coverage: partial`,
-report `1 / 2`, and identify `beta` as pending. The completed report's
-no-findings conclusion cannot be generalized to `beta` or to the whole app.
+

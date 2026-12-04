@@ -11,8 +11,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox, QPushButton, QSpinBox, QToolButton, QWidget
 
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.media_nav_search.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.settings.export_schemas import (
     ExportFilterItem,
     ExportManualItem,

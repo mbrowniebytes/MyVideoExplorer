@@ -4,12 +4,12 @@ from pathlib import Path
 from unittest.mock import ANY, MagicMock, patch
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 def test_db_toggle_refreshes_filters(qtbot, tmp_path: Path, monkeypatch):
@@ -35,7 +35,7 @@ def test_db_toggle_refreshes_filters(qtbot, tmp_path: Path, monkeypatch):
         pending_scans.append((path, on_complete))
 
     file_util.get_files_from_path_async.side_effect = capture_scan
-    engine = FolderFilterFilter(MagicMock(spec=NfoParseUtil), settings_state, log_util)
+    engine = FolderFilterEngine(MagicMock(spec=NfoParseUtil), settings_state, log_util)
 
     db_path = tmp_path / "media.duckdb"
     monkeypatch.setattr(

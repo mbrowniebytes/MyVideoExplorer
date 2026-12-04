@@ -33,9 +33,9 @@ from MyVideoExplorer.app.app_version import (
     format_version_for_display,
 )
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.media_nav_search.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.settings.export_schemas import FilterExportPayload
 from MyVideoExplorer.settings.filter_refresh_worker import FilterRefreshWorker
 from MyVideoExplorer.settings.filter_scan_worker import FilterScanWorker
@@ -53,11 +53,13 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.media_constants import DEFAULT_GENRES
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.media_constants import DEFAULT_GENRES
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
-from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
+from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (
+    GroupedComboBoxDelegate,
+)
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 if TYPE_CHECKING:

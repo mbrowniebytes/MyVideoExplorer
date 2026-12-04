@@ -13,8 +13,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 CAPTURE_PLAYER_OUTPUT = False
 IS_WINDOWS = os.name == "nt"

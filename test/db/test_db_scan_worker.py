@@ -8,7 +8,7 @@ import pytest
 
 from MyVideoExplorer.db.db_scan_worker import ScanWorker
 from MyVideoExplorer.lang.lang_loader import LangLoader
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 
 
 class TestScanWorker:

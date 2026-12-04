@@ -20,9 +20,11 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (
+    GroupedComboBoxDelegate,
+)
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 

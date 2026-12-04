@@ -7,8 +7,8 @@ from PySide6.QtCore import Qt
 
 from MyVideoExplorer.folder_list.folder_list import FolderList
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
 
 class TestFolderListIcons:

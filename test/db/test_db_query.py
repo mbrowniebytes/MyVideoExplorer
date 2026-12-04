@@ -3,7 +3,7 @@ from __future__ import annotations
 import duckdb
 
 from MyVideoExplorer.db.db_query import DbQuery
-from MyVideoExplorer.utils.file_util_type import FileUtilType
+from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
 
 
 def test_select_video_files_matches_extensions_with_leading_dot(tmp_path):

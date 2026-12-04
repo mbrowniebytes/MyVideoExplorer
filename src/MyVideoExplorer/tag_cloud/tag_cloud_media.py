@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 if TYPE_CHECKING:
-    from MyVideoExplorer.widgets.flow_layout import FlowLayout
+    from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.tag_item import TagStateProtocol

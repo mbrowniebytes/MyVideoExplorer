@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +13,46 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 
 from MyVideoExplorer.app import app_main
 from MyVideoExplorer.app_loading.app_loading_controller import AppLoadingController
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+
+
+def test_emergency_log_in_development_should_write_console_and_file(
+    tmp_path, monkeypatch
+):
+    console_output = io.StringIO()
+    monkeypatch.setattr(app_main, "IS_DEVELOPMENT", True)
+    monkeypatch.setattr(app_main.sys, "stdout", console_output)
+    monkeypatch.chdir(tmp_path)
+
+    try:
+        raise RuntimeError("startup failed")
+    except RuntimeError as error:
+        app_main._emergency_log("Unable to start", error=error)
+
+    console_text = console_output.getvalue()
+    file_text = (tmp_path / "log" / "app.log").read_text(encoding="utf-8")
+    for output in (console_text, file_text):
+        assert "EMERGENCY - Unable to start" in output
+        assert "Traceback (most recent call last):" in output
+        assert "RuntimeError: startup failed" in output
+
+
+def test_emergency_log_in_production_should_write_file_only(tmp_path, monkeypatch):
+    console_output = io.StringIO()
+    monkeypatch.setattr(app_main, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(app_main.sys, "stdout", console_output)
+    monkeypatch.chdir(tmp_path)
+
+    try:
+        raise RuntimeError("startup failed")
+    except RuntimeError as error:
+        app_main._emergency_log("Unable to start", error=error)
+
+    assert console_output.getvalue() == ""
+    file_text = (tmp_path / "log" / "app.log").read_text(encoding="utf-8")
+    assert "EMERGENCY - Unable to start" in file_text
+    assert "Traceback (most recent call last):" in file_text
+    assert "RuntimeError: startup failed" in file_text
 
 
 @pytest.mark.parametrize(

@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel
 
-from MyVideoExplorer.widgets.collapsible_box_widget import CollapsibleBoxWidget
+from MyVideoExplorer.widgets.layouts.collapsible_box_widget import CollapsibleBoxWidget
 
 
 class TestCollapsibleBox:

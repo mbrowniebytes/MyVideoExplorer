@@ -8,7 +8,7 @@ import pytest
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
-from MyVideoExplorer.utils.filter_criteria_value import (
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     decode_custom_filter_value,
     encode_custom_filter_value,
     parse_last_played_filter_value,

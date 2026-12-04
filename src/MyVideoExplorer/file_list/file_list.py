@@ -11,8 +11,8 @@ from MyVideoExplorer.file_list.file_list_view import FileListView
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
 

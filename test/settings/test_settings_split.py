@@ -275,7 +275,7 @@ class TestSettingsSplit:
         # To test it creates backups for each, we just check if they are called.
 
         with patch(
-            "MyVideoExplorer.utils.json_util.JsonUtil.backup_file"
+            "MyVideoExplorer.utils.serialization.json_util.JsonUtil.backup_file"
         ) as mock_backup:
             state.save_settings()
             # Filters are persisted in the filter catalog database.

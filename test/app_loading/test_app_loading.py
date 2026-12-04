@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QLabel
 
 from MyVideoExplorer.app_loading.app_loading import AppLoadingWidget
 from MyVideoExplorer.lang.lang_loader import LangLoader
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 
 @pytest.mark.parametrize("resource_state", ["missing", "unreadable", "invalid"])

@@ -11,7 +11,7 @@ import pytest
 
 from MyVideoExplorer.db.db_scan import DbScanUtil
 from MyVideoExplorer.db.models.media_path_stats import MediaPathStats
-from MyVideoExplorer.utils.ffprobe_util import FfprobeUtil
+from MyVideoExplorer.utils.media.ffprobe_util import FfprobeUtil
 
 
 class TestDbScanUtil:

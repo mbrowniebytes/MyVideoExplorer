@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor  # noqa
 
 import pytest
 
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
 
 def pytest_addoption(parser) -> None:

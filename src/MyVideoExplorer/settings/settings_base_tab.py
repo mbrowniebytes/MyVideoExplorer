@@ -9,8 +9,8 @@ from PySide6.QtWidgets import QMessageBox, QPushButton, QWidget
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class SettingsBaseTab(QWidget, ThemableMixin):

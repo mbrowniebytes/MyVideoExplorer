@@ -6,11 +6,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def test_media_combo_refresh_on_settings_signal(qtbot, filter_db_path: Path):
             settings = MagicMock()
             settings.settings_data_model = state
             file_util = MagicMock(spec=FileUtil)
-            engine = FolderFilterFilter(
+            engine = FolderFilterEngine(
                 MagicMock(spec=NfoParseUtil), state, mock_log_util
             )
             widget = FolderFilters(

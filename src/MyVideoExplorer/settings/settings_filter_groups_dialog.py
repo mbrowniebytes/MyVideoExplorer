@@ -17,10 +17,10 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
-from MyVideoExplorer.widgets.name_widget import NameWidget
+from MyVideoExplorer.widgets.labels.name_widget import NameWidget
 
 
 class SettingsFilterGroupsDialog(QDialog):

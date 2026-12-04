@@ -49,9 +49,9 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
     retain_background_worker,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 

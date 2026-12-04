@@ -11,7 +11,7 @@ import duckdb
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 DEFAULT_TAG_DB_PATH = Path("db") / "tag_catalog.db"
 

@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class ImageLabel(QLabel):

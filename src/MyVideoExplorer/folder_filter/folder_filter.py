@@ -24,24 +24,29 @@ from MyVideoExplorer.db.db_filter_worker import (
 )
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.folder_filter.folder_filter_genre_combo_widget import (
     GenreComboWidget,
 )
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.media_nav_search.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.file_util_worker import FileScanFailure, FileScanHandle
-from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
-from MyVideoExplorer.utils.media_constants import DEFAULT_GENRES
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_worker import (
+    FileScanFailure,
+    FileScanHandle,
+)
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.media.media_constants import DEFAULT_GENRES
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
-from MyVideoExplorer.widgets.combo_box_delegate import GroupedComboBoxDelegate
 from MyVideoExplorer.widgets.combo_boxes.checkbox_combo_box import CheckboxComboBox
+from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (
+    GroupedComboBoxDelegate,
+)
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 _SHOW_ALL_FILTER_LABEL = "- Select a Filter (Showing All) -"
@@ -63,7 +68,7 @@ class FolderFilters(QWidget, ThemableMixin):
 
     def __init__(
         self,
-        filter_engine_engine: FolderFilterFilter,
+        filter_engine: FolderFilterEngine,
         file_util: FileUtil,
         settings: Settings,
         log_util,
@@ -120,7 +125,7 @@ class FolderFilters(QWidget, ThemableMixin):
             None
         )
         self._signals_connected = False
-        self.folder_nav_filters_filter = filter_engine_engine
+        self.folder_nav_filters_filter = filter_engine
         self.file_util = file_util
         self.db_filter = DbFilter(
             self.settings.settings_data_model,

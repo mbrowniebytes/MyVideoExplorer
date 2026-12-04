@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from MyVideoExplorer.utils import file_util
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem import file_util
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 
 def test_get_resource_path_from_other_working_directory_should_find_asset(

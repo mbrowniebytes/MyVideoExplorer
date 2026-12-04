@@ -23,13 +23,13 @@ from MyVideoExplorer.compare.compare_worker import CompareWorker
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.combo_boxes.checkbox_combo_box import CheckboxComboBox
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 if TYPE_CHECKING:
     from MyVideoExplorer.settings.settings_state import SettingsState
-    from MyVideoExplorer.utils.file_util import FileUtil
+    from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 
 class CompareTab(SettingsBaseTab):

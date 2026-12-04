@@ -11,14 +11,14 @@ from typing import Any
 import duckdb
 
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
-from MyVideoExplorer.folder_list.folder_hierarchy import (
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
+from MyVideoExplorer.utils.filesystem.folder_hierarchy import (
     build_folder_rows,
     merge_folder_rows,
 )
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.file_util_type import FileUtilType
-from MyVideoExplorer.utils.filter_criteria_value import (
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     FilterCriterion,
     decode_custom_filter_value,
     decode_tag_filter_value,

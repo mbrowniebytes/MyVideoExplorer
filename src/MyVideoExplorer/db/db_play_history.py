@@ -9,7 +9,7 @@ import duckdb
 
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.models.play_history import PlayHistory
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 class DbPlayHistory:

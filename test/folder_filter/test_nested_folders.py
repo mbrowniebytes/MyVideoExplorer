@@ -5,11 +5,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 class TestNestedFolderStructure:
@@ -52,7 +52,7 @@ class TestNestedFolderStructure:
         file_util.build_hierarchy_from_paths = build_hierarchy_mock
 
         nfo_util = MagicMock(spec=NfoParseUtil)
-        engine = FolderFilterFilter(nfo_util, settings_mock.settings_data_model)
+        engine = FolderFilterEngine(nfo_util, settings_mock.settings_data_model)
 
         mock_log = MagicMock()
         widget = FolderFilters(engine, file_util, settings_mock, mock_log, LangEn())

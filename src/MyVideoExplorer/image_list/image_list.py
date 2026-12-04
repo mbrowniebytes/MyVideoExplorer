@@ -17,10 +17,10 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
-from MyVideoExplorer.utils.str_util import StrUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
 
 _EMPTY_STATE_NO_MEDIA_FOLDERS = ""
 _EMPTY_STATE_MISSING_MEDIA_FOLDER = ""

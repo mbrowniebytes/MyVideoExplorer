@@ -12,8 +12,20 @@ a = Analysis(
         ( 'src/MyVideoExplorer/settings/cfg/defaults*.json', 'MyVideoExplorer/settings/cfg/' ),
         ( 'src/MyVideoExplorer/db/migrations/*.sql', 'MyVideoExplorer/db/migrations/' ),
     ],
-    hiddenimports=['uuid', '_uuid', 'duckdb', 'msgspec', 'psutil', 'pytz', 'rapidfuzz', 'qtawesome'],
-    collect_all=['duckdb'],
+    hiddenimports=[
+        'uuid',
+        '_uuid',
+        'duckdb',
+        'msgspec',
+        'psutil',
+        'pytz',
+        'rapidfuzz',
+        'qtawesome',
+        'PySide6.QtAsyncio',
+        'PySide6.QtAsyncio.events',
+        'PySide6.QtAsyncio.futures',
+        'PySide6.QtAsyncio.tasks',
+    ],
     hookspath=[],
     runtime_hooks=[],
     excludes=[
@@ -141,13 +153,12 @@ EXCLUDED_BINARIES = (
 EXCLUDED_BINARIES = tuple(b.lower() for b in EXCLUDED_BINARIES)
 
 # Languages to KEEP in Qt translations (None = remove all)
-# KEEP_LANGS = ('en', 'de', 'es')
-KEEP_LANGS = ('en')
+KEEP_LANGS = ('en',)
 
 # Folder prefixes to drop entirely (QML + leftover Qt data)
 EXCLUDED_DATA_PREFIXES = (
-    'PySide6/qml',
-    'PySide6/Qt/qml',
+    'pyside6/qml/',
+    'pyside6/qt/qml/',
 )
 
 def _keep(item):
@@ -159,7 +170,7 @@ def _keep(item):
     if name.startswith(EXCLUDED_BINARIES):
         return False
 
-    if any(path_lower.startswith(p) for p in EXCLUDED_DATA_PREFIXES):
+    if any(path_lower.startswith(prefix) for prefix in EXCLUDED_DATA_PREFIXES):
         return False
 
     if 'translations' in path_lower and path_lower.endswith('.qm'):

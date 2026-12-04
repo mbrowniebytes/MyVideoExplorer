@@ -23,8 +23,8 @@ from MyVideoExplorer.app.app_environment import (
 )
 from MyVideoExplorer.app_loading.app_loading_controller import AppLoadingController
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 _logger = logging.getLogger(__name__)
 _APP_NAME = "MyVideoExplorer"
@@ -51,24 +51,39 @@ def _emergency_log(
     error: Exception | None = None,
 ) -> None:
     """Fallback file logger used if configured logging isn't available."""
+    ts = dt.datetime.now(dt.UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    fallback_message = f"{ts} - EMERGENCY - {message}\n"
+    fallback_traceback = ""
+    try:
+        if error is not None:
+            fallback_traceback = "".join(traceback.format_exception(error))
+        elif exc_info:
+            fallback_traceback = traceback.format_exc()
+    except Exception:
+        pass
+
     try:
         log_dir = Path("log")
         log_dir.mkdir(parents=True, exist_ok=True)
         log_file = log_dir / "app.log"
         with log_file.open("a", encoding="utf-8") as f:
-            ts = dt.datetime.now(dt.UTC).astimezone().strftime("%Y-%m-%d %H:%M:%S")
-            f.write(f"{ts} - EMERGENCY - {message}\n")
-            if error is not None:
-                f.write("".join(traceback.format_exception(error)))
+            f.write(fallback_message)
+            if fallback_traceback:
+                f.write(fallback_traceback)
                 f.write("\n")
-                f.flush()
-            elif exc_info:
-                f.write(traceback.format_exc())
-                f.write("\n")
-                f.flush()
     except Exception:
         # Nothing we can reasonably do if emergency logging fails
         pass
+
+    if IS_DEVELOPMENT:
+        try:
+            sys.stdout.write(fallback_message)
+            if fallback_traceback:
+                sys.stdout.write(fallback_traceback)
+                sys.stdout.write("\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
 
 
 def _report_startup_error(error: Exception, container: AppContainer | None) -> None:

@@ -23,9 +23,9 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 )
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.widgets.right_aligned_tab_bar import RightAlignedTabBar
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.widgets.layouts.right_aligned_tab_bar import RightAlignedTabBar
 
 
 class Settings(QWidget, ThemableMixin):

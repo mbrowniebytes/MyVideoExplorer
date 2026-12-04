@@ -27,8 +27,8 @@ from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
-from MyVideoExplorer.widgets.flow_layout import FlowLayout
-from MyVideoExplorer.widgets.name_widget import NameWidget
+from MyVideoExplorer.widgets.labels.name_widget import NameWidget
+from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 
 class _TagCloudSortModel(QObject):

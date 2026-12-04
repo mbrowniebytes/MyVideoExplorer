@@ -28,13 +28,13 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 )
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
-from MyVideoExplorer.widgets.folder_picker_widget import FolderPickerWidget
-from MyVideoExplorer.widgets.name_widget import NameWidget
+from MyVideoExplorer.widgets.labels.name_widget import NameWidget
+from MyVideoExplorer.widgets.pickers.folder_picker_widget import FolderPickerWidget
 
 logger = logging.getLogger(__name__)
 

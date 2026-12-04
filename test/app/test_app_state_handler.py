@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from MyVideoExplorer.app.app_state_handler import AppStateHandler
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 def test_app_state_handler_initialize_does_not_call_resize_window():

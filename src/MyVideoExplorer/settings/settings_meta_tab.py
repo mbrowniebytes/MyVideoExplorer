@@ -33,9 +33,9 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
     retain_background_worker,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.ffprobe_worker import FfprobeWorker
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.ffprobe_worker import FfprobeWorker
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 

@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from MyVideoExplorer.lang.lang_loader import LangLoader
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 _logger = logging.getLogger(__name__)
 

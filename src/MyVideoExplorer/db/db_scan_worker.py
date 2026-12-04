@@ -13,9 +13,9 @@ from MyVideoExplorer.app.app_environment import IS_DEVELOPMENT
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_scan import DbScanUtil
 from MyVideoExplorer.lang.lang_loader import LangLoader
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_type import FileUtilType
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 class ScanWorker(QThread):

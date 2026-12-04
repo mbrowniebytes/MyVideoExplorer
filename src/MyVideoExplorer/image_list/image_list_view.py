@@ -21,9 +21,9 @@ from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideVi
 from MyVideoExplorer.theme.manager import get_active_theme_manager
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.str_util import StrUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class ImageListView(QWidget, ThemableMixin):

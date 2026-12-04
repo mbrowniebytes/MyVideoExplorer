@@ -23,9 +23,9 @@ from MyVideoExplorer.settings.settings_media_db import (
     same_media_database_path,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
-from MyVideoExplorer.utils.json_util import JsonUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.serialization.json_util import JsonUtil
 
 # Use a package-local defaults directory so built-in defaults are versioned with
 # the application instead of living only at the repo root. Runtime user settings
@@ -733,7 +733,7 @@ class SettingsState(QObject):
                 )
             else:
                 # Validate path characters
-                from MyVideoExplorer.utils.file_util import validate_path
+                from MyVideoExplorer.utils.filesystem.file_util import validate_path
 
                 is_valid_path, path_error = validate_path(path)
                 if not is_valid_path:

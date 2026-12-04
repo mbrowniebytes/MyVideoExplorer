@@ -9,9 +9,9 @@ from PySide6.QtWidgets import QLabel
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info.media_info_view import MediaInfoView
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
-from MyVideoExplorer.utils.str_util import StrUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
 
 
 class TestMediaInfoView:

@@ -5,7 +5,7 @@ import logging
 from PySide6.QtCore import QThread, Signal
 
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
-from MyVideoExplorer.utils.ffprobe_util import FfprobeUtil
+from MyVideoExplorer.utils.media.ffprobe_util import FfprobeUtil
 
 logger = logging.getLogger(__name__)
 

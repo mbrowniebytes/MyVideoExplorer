@@ -8,8 +8,8 @@ from PySide6.QtTest import QSignalSpy
 
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
 
 class TestFileList:

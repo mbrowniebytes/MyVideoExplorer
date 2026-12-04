@@ -7,8 +7,8 @@ from PySide6.QtCore import QObject
 from MyVideoExplorer.app.app_signals import SignalRegistry
 from MyVideoExplorer.app.app_state import AppState
 from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class AppController(QObject):

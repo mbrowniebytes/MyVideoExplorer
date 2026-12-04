@@ -14,22 +14,20 @@ from PySide6.QtWidgets import QComboBox, QLabel, QToolButton
 
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
+from MyVideoExplorer.folder_filter.filter_tag_value_widget import FilterTagValueWidget
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
-from MyVideoExplorer.folder_filter.folder_filter_table import (
-    FilterTagCloudWidget,
-    FolderFilterTable,
-)
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
+from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.media_nav_search.filter_criteria_dialog import (
-    FilterCriteriaDialog,
-)
 from MyVideoExplorer.settings.settings_filter_tab import SettingsFilterTab
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.filter_criteria_value import encode_tag_filter_value
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    encode_tag_filter_value,
+)
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 class TestFolderNavFilters:
@@ -163,10 +161,10 @@ class TestFolderNavFilters:
             date(2024, 1, 2),
         )
         monkeypatch.setattr(
-            "MyVideoExplorer.folder_filter.folder_filter_filter.duckdb.connect",
+            "MyVideoExplorer.folder_filter.folder_filter_engine.duckdb.connect",
             lambda _path: connection,
         )
-        engine = FolderFilterFilter(MagicMock(), state)
+        engine = FolderFilterEngine(MagicMock(), state)
         item = FileUtilModel(
             type="file",
             name="movie.mkv",
@@ -223,7 +221,7 @@ class TestFolderNavFilters:
         }
         table.add_filter("Tag", exact_value)
         tag_widget = table.cellWidget(0, 1)
-        assert isinstance(tag_widget, FilterTagCloudWidget)
+        assert isinstance(tag_widget, FilterTagValueWidget)
         tag_widget.add_tag("Comedy", emit_signal=False)
 
         assert table.collect_filters() == [
@@ -261,7 +259,7 @@ class TestFolderNavFilters:
     def test_saved_filter_local_matching_supports_search_operators(
         self, filter_type, value, movie_info, expected
     ):
-        engine = FolderFilterFilter(MagicMock(), MagicMock())
+        engine = FolderFilterEngine(MagicMock(), MagicMock())
         assert engine._matches_nfo_filter(filter_type, value, movie_info) is expected
 
     @pytest.fixture
@@ -286,7 +284,7 @@ class TestFolderNavFilters:
     def nav_filters(self, qtbot, settings_mock):
         file_util = MagicMock(spec=FileUtil)
         nfo_util = MagicMock(spec=NfoParseUtil)
-        engine = FolderFilterFilter(nfo_util, settings_mock.settings_data_model)
+        engine = FolderFilterEngine(nfo_util, settings_mock.settings_data_model)
         engine.apply_filters = MagicMock(side_effect=engine.apply_filters)
         mock_log = MagicMock()
         widget = FolderFilters(engine, file_util, settings_mock, mock_log, LangEn())
@@ -687,7 +685,7 @@ class TestFolderNavFilters:
         assert isinstance(nav_filters.filter_table.cellWidget(1, 1), QLabel)
         assert isinstance(nav_filters.filter_table.cellWidget(2, 0), QLabel)
         tag_cloud_widget = nav_filters.filter_table.cellWidget(2, 1)
-        assert isinstance(tag_cloud_widget, FilterTagCloudWidget)
+        assert isinstance(tag_cloud_widget, FilterTagValueWidget)
 
         assert (
             cast(QLabel, nav_filters.filter_table.cellWidget(0, 0)).text().strip()
@@ -999,7 +997,7 @@ class TestFolderNavFilters:
         single_table_height = table.height()
 
         cloud_widget = table.cellWidget(0, 1)
-        assert isinstance(cloud_widget, FilterTagCloudWidget)
+        assert isinstance(cloud_widget, FilterTagValueWidget)
 
         # Add multiple tags to force multi-line wrapping
         many_tags = [
@@ -1129,7 +1127,7 @@ class TestFolderNavFilters:
 
         # Dynamically add another tag
         cloud = table.cellWidget(0, 1)
-        assert isinstance(cloud, FilterTagCloudWidget)
+        assert isinstance(cloud, FilterTagValueWidget)
         cloud.add_tag("Drama")
         assert item.text() == ""
         assert item.data(Qt.ItemDataRole.UserRole) == encode_tag_filter_value(
@@ -1166,7 +1164,7 @@ class TestFolderNavFilters:
         restored.add_filter("Tag", table.collect_filters()[0]["value"])
 
         cloud = restored.cellWidget(0, 1)
-        assert isinstance(cloud, FilterTagCloudWidget)
+        assert isinstance(cloud, FilterTagValueWidget)
         assert cloud.get_tags() == tags
 
     def test_media_filter_with_duplicate_labels_should_preserve_all_paths(self, qtbot):
@@ -1195,7 +1193,7 @@ class TestFolderNavFilters:
         ]
         state = MagicMock()
         state.db_enabled.return_value = False
-        filter_engine = FolderFilterFilter(MagicMock(), state)
+        filter_engine = FolderFilterEngine(MagicMock(), state)
         filtered = filter_engine.apply_filters(items, criteria)
         assert [item.name for item in filtered] == ["One", "Two"]
 
@@ -1222,7 +1220,7 @@ class TestFolderNavFilters:
 
     def test_public_filesystem_filter_should_deduplicate_normalized_paths_only(self):
         state = MagicMock()
-        engine = FolderFilterFilter(MagicMock(), state)
+        engine = FolderFilterEngine(MagicMock(), state)
         items = [
             FileUtilModel("dir", "Film", "/library\\Film/"),
             FileUtilModel("dir", "Duplicate", "/library/Film"),
@@ -1242,7 +1240,7 @@ class TestFolderNavFilters:
 
     def test_public_filesystem_filter_should_cache_metadata_per_request(self):
         state = MagicMock()
-        engine = FolderFilterFilter(MagicMock(), state)
+        engine = FolderFilterEngine(MagicMock(), state)
         engine._get_movie_info = MagicMock(
             return_value={"genres": ["Drama"], "actors": ["Jane Doe"]}
         )
@@ -1259,7 +1257,7 @@ class TestFolderNavFilters:
 
     def test_public_filesystem_filter_should_match_versioned_comma_tag(self):
         state = MagicMock()
-        engine = FolderFilterFilter(MagicMock(), state)
+        engine = FolderFilterEngine(MagicMock(), state)
         engine._get_movie_info = MagicMock(return_value={"tags": ["Rock, Paper"]})
         video = FileUtilModel("file", "movie.mkv", "/library/Film/movie.mkv", depth=2)
 
@@ -1287,7 +1285,7 @@ class TestFolderNavFilters:
             }
         ]
 
-        engine = FolderFilterFilter(MagicMock(), MagicMock())
+        engine = FolderFilterEngine(MagicMock(), MagicMock())
         engine._get_movie_info = MagicMock(return_value={"tags": ["Sci-Fi"]})
         video = FileUtilModel("file", "movie.mkv", "/library/Film/movie.mkv")
         results = engine.apply_filters(
@@ -1315,7 +1313,7 @@ class TestFolderNavFilters:
                 "actors": ["John Doe"],
             },
         }
-        engine = FolderFilterFilter(MagicMock(), MagicMock())
+        engine = FolderFilterEngine(MagicMock(), MagicMock())
         engine._get_movie_info = MagicMock(
             side_effect=lambda item: metadata_by_path.get(item.full_path)
         )
@@ -1339,7 +1337,7 @@ class TestFolderNavFilters:
         }
 
     def test_public_filesystem_filter_should_reject_missing_metadata(self):
-        engine = FolderFilterFilter(MagicMock(), MagicMock())
+        engine = FolderFilterEngine(MagicMock(), MagicMock())
         engine._get_movie_info = MagicMock(return_value=None)
         video = FileUtilModel("file", "movie.mkv", "/library/Film/movie.mkv")
 
@@ -1398,7 +1396,7 @@ class TestFolderNavFilters:
         assert changes == [(3, 1)]
         changes.clear()
 
-        tag_cloud = cast(FilterTagCloudWidget, table.cellWidget(4, 1))
+        tag_cloud = cast(FilterTagValueWidget, table.cellWidget(4, 1))
         tag_cloud.add_tag("Action")
         assert changes == [(4, 1)]
         assert table.collect_filters()[-1] == {
@@ -1434,7 +1432,7 @@ class TestFolderNavFilters:
         table = cast(FolderFilterTable, dialog._filter_table)
 
         table.removeRow(0)
-        tag_cloud = cast(FilterTagCloudWidget, table.cellWidget(0, 1))
+        tag_cloud = cast(FilterTagValueWidget, table.cellWidget(0, 1))
         tag_cloud.add_tag("Action")
         qtbot.waitUntil(
             lambda: state.filter_store.db_filter.matching_videos.call_count >= 2
@@ -1530,7 +1528,7 @@ class TestFolderNavFilters:
 
         table.add_filter("Tag", "Action")
         cloud = table.cellWidget(0, 1)
-        assert isinstance(cloud, FilterTagCloudWidget)
+        assert isinstance(cloud, FilterTagValueWidget)
 
         # Get tag button and add button
         buttons = cloud.findChildren(QToolButton)

@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import io
+import logging
+
+import pytest
+
+from MyVideoExplorer.utils.logging import log_util as log_util_module
+from MyVideoExplorer.utils.logging.log_util import DevelopmentConsoleHandler, LogUtil
+
+
+@pytest.fixture(autouse=True)
+def clean_root_logger():
+    root_logger = logging.getLogger()
+    original_handlers = list(root_logger.handlers)
+    original_level = root_logger.level
+    root_logger.handlers.clear()
+    yield
+    test_handlers = list(root_logger.handlers)
+    root_logger.handlers.clear()
+    for handler in test_handlers:
+        handler.close()
+    root_logger.handlers.extend(original_handlers)
+    root_logger.setLevel(original_level)
+
+
+def test_development_config_should_log_all_levels_to_console_and_filter_file(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", True)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+    console_output = io.StringIO()
+    monkeypatch.setattr(log_util_module.sys, "stdout", console_output)
+
+    configured = LogUtil().configure("warning")
+    configured.debug("debug message")
+    configured.info("info message")
+    configured.warning("warning message")
+    configured.error("error message")
+    file_handler = configured.get_file_handler()
+    assert file_handler is not None
+    file_handler.flush()
+
+    console_text = console_output.getvalue()
+    assert "debug message" in console_text
+    assert "info message" in console_text
+    assert "warning message" in console_text
+    assert "error message" in console_text
+
+    file_text = (tmp_path / "app.log").read_text(encoding="utf-8")
+    assert "debug message" not in file_text
+    assert "info message" not in file_text
+    assert "warning message" in file_text
+    assert "error message" in file_text
+
+
+def test_development_config_should_reuse_console_handler_and_keep_it_at_debug(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", True)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+
+    configured = LogUtil().configure("debug")
+    configured.configure("error")
+
+    console_handlers = [
+        handler
+        for handler in logging.getLogger().handlers
+        if isinstance(handler, DevelopmentConsoleHandler)
+    ]
+    assert len(console_handlers) == 1
+    assert console_handlers[0].level == logging.DEBUG
+    assert logging.getLogger().level == logging.DEBUG
+    file_handler = configured.get_file_handler()
+    assert file_handler is not None
+    assert file_handler.level == logging.ERROR
+
+
+def test_production_config_should_not_add_console_handler(tmp_path, monkeypatch):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+
+    LogUtil().configure("info")
+
+    console_handlers = [
+        handler
+        for handler in logging.getLogger().handlers
+        if isinstance(handler, logging.StreamHandler)
+        and not isinstance(handler, logging.FileHandler)
+        and getattr(handler, "_mve_console_handler", False)
+    ]
+    assert console_handlers == []

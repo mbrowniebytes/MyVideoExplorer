@@ -6,7 +6,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.video_player.video_finder import RecursiveDiscoveryResult
 from MyVideoExplorer.video_player.video_launcher import LaunchOutcome
 from MyVideoExplorer.video_player.video_player import VideoPlayer

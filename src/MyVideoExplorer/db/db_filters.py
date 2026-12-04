@@ -15,8 +15,8 @@ from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 
 logger = logging.getLogger(__name__)
 

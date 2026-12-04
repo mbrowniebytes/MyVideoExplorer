@@ -9,9 +9,9 @@ from MyVideoExplorer.folder_list.folder_accessibility_check import (
     FolderAccessibilityCheck,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class FolderListView(QListWidget):

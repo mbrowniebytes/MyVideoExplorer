@@ -12,8 +12,8 @@ from MyVideoExplorer.image_list.image_list_view import ImageListView
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideView
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
-from MyVideoExplorer.utils.str_util import StrUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
 
 
 class TestImageListView:

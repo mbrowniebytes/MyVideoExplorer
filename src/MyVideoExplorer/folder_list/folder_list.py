@@ -20,16 +20,21 @@ from MyVideoExplorer.folder_list.folder_list_view import FolderListView
 from MyVideoExplorer.folder_list.folder_navigation_controller import (
     FolderNavigationController,
 )
-from MyVideoExplorer.folder_list.media_nav_search_widget import MediaNavSearchWidget
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.media_nav_search.media_nav_search_widget import (
+    MediaNavSearchWidget,
+)
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.file_util_worker import FileScanFailure, FileScanHandle
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_worker import (
+    FileScanFailure,
+    FileScanHandle,
+)
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 _EMPTY_STATE_NO_MEDIA_FOLDERS = ""
 

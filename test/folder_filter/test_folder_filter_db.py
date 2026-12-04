@@ -5,11 +5,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 class TestFolderNavFiltersDB:
@@ -51,8 +51,8 @@ class TestFolderNavFiltersDB:
         file_util.build_hierarchy_from_paths.return_value = [mock_dir, mock_file]
 
         nfo_util = MagicMock(spec=NfoParseUtil)
-        # We need to ensure FolderFilterFilter also uses the updated db_enabled status
-        engine = FolderFilterFilter(nfo_util, settings_mock.settings_data_model)
+        # We need to ensure FolderFilterEngine also uses the updated db_enabled status
+        engine = FolderFilterEngine(nfo_util, settings_mock.settings_data_model)
 
         mock_log = MagicMock()
         widget = FolderFilters(engine, file_util, settings_mock, mock_log, LangEn())

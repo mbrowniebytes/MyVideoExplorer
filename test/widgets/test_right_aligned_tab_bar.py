@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtWidgets import QApplication, QTabWidget, QWidget
 
-from MyVideoExplorer.widgets.right_aligned_tab_bar import RightAlignedTabBar
+from MyVideoExplorer.widgets.layouts.right_aligned_tab_bar import RightAlignedTabBar
 
 
 @pytest.fixture

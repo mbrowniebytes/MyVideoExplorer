@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.filter_criteria_value import (
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     decode_custom_filter_value,
     encode_custom_filter_value,
 )

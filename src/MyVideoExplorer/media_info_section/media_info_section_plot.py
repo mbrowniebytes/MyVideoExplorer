@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 PLOT_SECTION_OBJECT_NAME = "section_plot"
 PLOT_SECTION_MINIMUM_EMPTY_HEIGHT = 40

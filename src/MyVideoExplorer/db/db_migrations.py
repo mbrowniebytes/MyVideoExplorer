@@ -10,7 +10,7 @@ from typing import Literal
 import duckdb
 
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 _logger = logging.getLogger(__name__)
 

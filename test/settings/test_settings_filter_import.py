@@ -10,7 +10,7 @@ from MyVideoExplorer.settings.settings_filter_import import (
     load_playlists_from_json,
     migrate_legacy_filters,
 )
-from MyVideoExplorer.utils.json_util import JsonUtil
+from MyVideoExplorer.utils.serialization.json_util import JsonUtil
 
 
 @pytest.fixture

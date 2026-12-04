@@ -39,7 +39,7 @@ def container_patches(mock_log, monkeypatch, tmp_path):
     with contextlib.ExitStack() as stack:
         stack.enter_context(
             patch(
-                "MyVideoExplorer.utils.log_util.LogUtil.get_default",
+                "MyVideoExplorer.utils.logging.log_util.LogUtil.get_default",
                 return_value=mock_log,
             )
         )
@@ -78,6 +78,7 @@ def test_app_container_should_close_partial_resources_when_initialization_fails(
     QApplication.instance() or QApplication([])
     file_util = MagicMock()
     video_player = MagicMock()
+    operation_coordinator = MagicMock()
     log_util = MagicMock()
     error = RuntimeError("component initialization failed")
 
@@ -85,8 +86,7 @@ def test_app_container_should_close_partial_resources_when_initialization_fails(
         self.log_util = log_util
         self.file_util = file_util
         self.video_player = video_player
-        self._query_workers = {}
-        self._query_shutdown = False
+        self.operation_coordinator = operation_coordinator
         raise error
 
     monkeypatch.setattr(AppContainer, "_initialize", fail_initialization)
@@ -96,8 +96,33 @@ def test_app_container_should_close_partial_resources_when_initialization_fails(
 
     assert raised.value is error
     file_util.close.assert_called_once_with()
+    operation_coordinator.shutdown.assert_called_once_with()
     video_player.shutdown.assert_called_once_with()
     log_util.close.assert_called_once_with()
+
+
+def test_app_container_should_close_operation_coordinator_on_application_quit(
+    container_patches, monkeypatch
+):
+    QApplication.instance() or QApplication([])
+    patches, _mock_log = container_patches
+    application = MagicMock()
+    monkeypatch.setattr(
+        "MyVideoExplorer.app.app_container.QCoreApplication",
+        MagicMock(instance=MagicMock(return_value=application)),
+    )
+
+    _window, container = _make_container(patches)
+    container.operation_coordinator.shutdown = MagicMock()
+    quit_signal = application.aboutToQuit
+    quit_handler = next(
+        call.args[0]
+        for call in quit_signal.connect.call_args_list
+        if call.args[0] == container.close_operation_workers
+    )
+    quit_handler()
+
+    container.operation_coordinator.shutdown.assert_called_once_with()
 
 
 def test_app_container_creates_settings_app_from_defaults(
@@ -128,7 +153,7 @@ def test_app_container_creates_settings_app_from_defaults(
     with contextlib.ExitStack() as stack:
         stack.enter_context(
             patch(
-                "MyVideoExplorer.utils.log_util.LogUtil.get_default",
+                "MyVideoExplorer.utils.logging.log_util.LogUtil.get_default",
                 return_value=mock_log,
             )
         )
@@ -176,7 +201,7 @@ def test_app_container_preserves_existing_settings_app(tmp_path, monkeypatch, mo
     with contextlib.ExitStack() as stack:
         stack.enter_context(
             patch(
-                "MyVideoExplorer.utils.log_util.LogUtil.get_default",
+                "MyVideoExplorer.utils.logging.log_util.LogUtil.get_default",
                 return_value=mock_log,
             )
         )

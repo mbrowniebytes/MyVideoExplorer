@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QRect, QSize
 from PySide6.QtWidgets import QLabel, QWidget
 
-from MyVideoExplorer.widgets.flow_layout import FlowLayout
+from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 
 def test_flow_layout_should_add_and_remove_items(qtbot):

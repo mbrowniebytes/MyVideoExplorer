@@ -6,7 +6,7 @@ from pathlib import Path
 import duckdb
 
 from MyVideoExplorer.db.db_scan import DbScanUtil
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 
 def get_year(db_path: str, file_path: str) -> int | None:

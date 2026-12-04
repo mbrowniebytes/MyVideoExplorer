@@ -30,7 +30,7 @@ from MyVideoExplorer.settings.settings_state import (
     SettingsState,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 

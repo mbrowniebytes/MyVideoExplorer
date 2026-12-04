@@ -19,9 +19,9 @@ from MyVideoExplorer.settings import settings_filter_import, settings_state
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_app_tab import SettingsAppTab
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils import log_util
-from MyVideoExplorer.utils.font_util import FontUtil
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging import log_util
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.font_util import FontUtil
 
 
 @contextmanager

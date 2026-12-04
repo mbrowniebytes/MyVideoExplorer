@@ -9,8 +9,8 @@ from MyVideoExplorer.media_info.media_info_id_link_formatter import (
 )
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.labels.label_value_widget import LabelValueWidget
 from MyVideoExplorer.widgets.simple_table.simple_table_widget import SimpleTableWidget
 

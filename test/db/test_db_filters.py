@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import duckdb
 
 from MyVideoExplorer.db.db_filters import DbFilters
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 def _create_media_db(

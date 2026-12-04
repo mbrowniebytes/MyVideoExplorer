@@ -12,7 +12,7 @@ from MyVideoExplorer.db import db_migrations, db_query
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.models.media_path_stats import MediaPathStats
 from MyVideoExplorer.lang.lang_loader import LangLoader
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 
 logger = logging.getLogger(__name__)
 
