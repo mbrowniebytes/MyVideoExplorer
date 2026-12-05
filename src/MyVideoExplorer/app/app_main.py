@@ -5,6 +5,8 @@ handles the loading splash, and performs top-level exception handling.
 This module centralizes startup logic so main.py can remain a thin launcher.
 """
 
+from __future__ import annotations
+
 import datetime as dt
 import logging
 import sys

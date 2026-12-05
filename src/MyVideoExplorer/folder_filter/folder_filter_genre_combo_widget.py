@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from PySide6.QtCore import Signal
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload

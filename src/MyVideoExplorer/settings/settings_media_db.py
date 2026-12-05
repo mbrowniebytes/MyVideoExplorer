@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
+
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 def same_media_database_path(first: Path, second: Path) -> bool:
     """Compare database paths using the host platform's path identity rules."""
-    return os.path.normcase(str(first.resolve())) == os.path.normcase(
-        str(second.resolve())
-    )
+    return FileUtils.path_identity(first) == FileUtils.path_identity(second)
 
 
 def rename_media_database_file(old_db: Path, new_db: Path) -> bool:

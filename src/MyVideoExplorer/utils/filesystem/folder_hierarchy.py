@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import PurePosixPath
 
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils

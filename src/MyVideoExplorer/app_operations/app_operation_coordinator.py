@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from copy import deepcopy
-from typing import Any, cast
+from typing import Any, Protocol
 
 from PySide6.QtCore import QObject
 
 from MyVideoExplorer.app_operations.app_operation_dispatcher import (
     AppOperationDispatcher,
+)
+from MyVideoExplorer.app_operations.app_operation_result import (
+    PlaylistOperationResult,
+    PlaylistPlayerConfig,
+    SearchItemSnapshot,
+    SearchOperationResult,
 )
 from MyVideoExplorer.app_operations.app_operation_worker import AppOperationWorker
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
@@ -16,17 +22,18 @@ from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
 )
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
-from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModelType
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 
 OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
 
-SearchItemSnapshot = tuple[
-    FileUtilModelType, str, str, int, str | None, str | None, int | None
-]
-SearchResult = tuple[MediaNavSearchCriteria, tuple[SearchItemSnapshot, ...]]
-PlaylistPlayerConfig = tuple[str, str, str] | None
-PlaylistResult = tuple[tuple[str, ...], PlaylistPlayerConfig]
+
+class MatchingVideoFilter(Protocol):
+    def matching_videos(
+        self,
+        filters: Sequence[FilterCriterion],
+        sort_option: str = "default",
+        cancellation: QueryCancellation | None = None,
+    ) -> list[dict[str, Any]]: ...
 
 
 class AppOperationCoordinator(QObject):
@@ -80,9 +87,9 @@ class AppOperationCoordinator(QObject):
         self._start_worker(
             "search",
             request_id,
-            lambda cancellation: (
-                criteria,
-                tuple(
+            lambda cancellation: SearchOperationResult(
+                criteria=criteria,
+                items=tuple(
                     (
                         item.type,
                         item.name,
@@ -102,7 +109,7 @@ class AppOperationCoordinator(QObject):
 
     def request_filtered_playlist(
         self,
-        db_filter: Any,
+        db_filter: MatchingVideoFilter,
         media_nav_search_service: MediaNavSearch,
         filters: Sequence[FilterCriterion],
         folder_order: dict[str, int],
@@ -121,8 +128,8 @@ class AppOperationCoordinator(QObject):
         self._start_worker(
             "playlist",
             request_id,
-            lambda cancellation: (
-                tuple(
+            lambda cancellation: PlaylistOperationResult(
+                paths=tuple(
                     self._build_filtered_playlist_paths(
                         db_filter,
                         media_nav_search_service,
@@ -132,7 +139,7 @@ class AppOperationCoordinator(QObject):
                         cancellation,
                     )
                 ),
-                player_config_snapshot,
+                player_config=player_config_snapshot,
             ),
         )
         return request_id
@@ -234,14 +241,18 @@ class AppOperationCoordinator(QObject):
         if operation_type == "search":
             if request_id != self._latest_search_request_id:
                 return
-            criteria, item_snapshots = cast(SearchResult, result)
-            self._on_search_result(criteria, item_snapshots)
+            if not isinstance(result, SearchOperationResult):
+                self._on_search_error(request_id, "Invalid search result payload.")
+                return
+            self._on_search_result(result.criteria, result.items)
         elif (
             operation_type == "playlist"
             and request_id == self._latest_playlist_request_id
         ):
-            video_paths, player_config = cast(PlaylistResult, result)
-            self._on_playlist_result(video_paths, player_config)
+            if not isinstance(result, PlaylistOperationResult):
+                self._on_playlist_error(request_id, "Invalid playlist result payload.")
+                return
+            self._on_playlist_result(result.paths, result.player_config)
 
     def _on_operation_error(
         self, operation_type: str, request_id: int, error: str

@@ -4,13 +4,13 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import duckdb
-from PySide6.QtCore import QAbstractTableModel, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, Qt, Signal, Slot
 
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMN_INDEX,
     COMPARE_RESULT_PROJECTION,
 )
+from MyVideoExplorer.compare.compare_worker import ComparePageWorker
 from MyVideoExplorer.compare.quality_comparison import codec_rank, compare_quality
 
 _logger = logging.getLogger(__name__)
@@ -83,6 +83,7 @@ class CompareTableModel(QAbstractTableModel):
     """
 
     query_error_changed = Signal(str)
+    page_loaded_changed = Signal()
 
     def __init__(self, compare_db_path: Path, parent: Any = None) -> None:
         """Initialize the table model.
@@ -103,12 +104,31 @@ class CompareTableModel(QAbstractTableModel):
         self._status_filters: list[str] = []
         self._search_query: str = ""
         self._show_missing = True
-        self._load_page()
+        self._request_id = 0
+        self._active_page_worker: ComparePageWorker | None = None
+        self._closed = False
+        self.destroyed.connect(lambda *_args: self.shutdown())
+        self._load_page(initial=True)
 
     @property
     def query_error(self) -> str:
         """Return the latest query error, or an empty string after success."""
         return self._query_error
+
+    def wait_for_page(self, timeout_ms: int = 5000) -> None:
+        """Wait for the active page worker and apply its result for synchronous tests."""
+        worker = self._active_page_worker
+        if worker is None:
+            return
+        worker.wait(timeout_ms)
+        if worker.error is not None:
+            self._apply_page_error(worker.request_id, worker.error)
+        elif not worker.isRunning():
+            self._apply_page_result(
+                worker.request_id,
+                worker.total_count,
+                worker.rows,
+            )
 
     def _set_query_error(self, error: str) -> None:
         if self._query_error == error:
@@ -233,11 +253,9 @@ class CompareTableModel(QAbstractTableModel):
     def sort(
         self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
     ) -> None:
-        self.layoutAboutToBeChanged.emit()
         self._sort_column = column
         self._sort_order = order
         self._load_page()
-        self.layoutChanged.emit()
 
     def _build_query(self) -> tuple[str, list[Any]]:
         """Build the SQL query with filters.
@@ -646,31 +664,104 @@ class CompareTableModel(QAbstractTableModel):
                 return i
         return 0
 
-    def _load_page(self) -> None:
-        """Load the current page of results."""
+    def shutdown(self) -> None:
+        """Cancel active paged queries before the model is destroyed."""
+        if self._closed:
+            return
+        self._closed = True
+        worker = self._active_page_worker
+        self._active_page_worker = None
+        if worker is not None:
+            worker.cancel()
+
+    def _cancel_active_page_worker(self) -> None:
+        worker = self._active_page_worker
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+        self._active_page_worker = None
+
+    def _load_page(self, *, initial: bool = False) -> None:
+        """Start one background paged database query."""
+        if self._closed:
+            return
+
+        self._request_id += 1
+        request_id = self._request_id
+        self._cancel_active_page_worker()
+
+        base_query, params = self._build_query()
+        count_query = f"SELECT COUNT(*) FROM ({base_query})"
+        offset = self._current_page * PAGE_SIZE
+        page_params = params + [PAGE_SIZE, offset]
+        page_query = base_query + " LIMIT ? OFFSET ?"
+
+        worker = ComparePageWorker(
+            request_id,
+            self._compare_db_path,
+            count_query,
+            params,
+            page_query,
+            page_params,
+        )
+        worker.page_loaded.connect(self._on_page_loaded)
+        worker.page_failed.connect(self._on_page_failed)
+        worker.finished.connect(lambda: self._on_page_finished(worker))
+        worker.retain_until_finished()
+        self._active_page_worker = worker
         try:
-            conn = duckdb.connect(str(self._compare_db_path))
-            try:
-                base_query, params = self._build_query()
-                count_query = f"SELECT COUNT(*) FROM ({base_query})"
-                count_row = conn.execute(count_query, params).fetchone()
-                self._total_count = count_row[0] if count_row else 0
+            worker.start()
+        except RuntimeError as error:
+            worker._release_after_finish()
+            self._active_page_worker = None
+            self._apply_page_error(request_id, str(error))
+            return
 
-                offset = self._current_page * PAGE_SIZE
-                page_params = params + [PAGE_SIZE, offset]
-                page_query = base_query + " LIMIT ? OFFSET ?"
-                self._rows = conn.execute(page_query, page_params).fetchall()
-            finally:
-                conn.close()
+        if initial:
+            worker.wait(5000)
+            if worker.error is not None:
+                self._apply_page_error(request_id, worker.error)
+            elif not worker.isRunning():
+                self._apply_page_result(request_id, worker.total_count, worker.rows)
+            elif worker.isRunning():
+                _logger.warning("_load_page initial worker exceeded the wait timeout")
 
-            # Expand DB rows into paired display rows
-            self._display_rows = self._expand_to_display_rows(self._rows, offset)
-            self._set_query_error("")
-            self.layoutChanged.emit()
-        except Exception as e:
-            _logger.warning(f"_load_page failed: {e}")
-            self._rows = []
-            self._display_rows = []
-            self._total_count = 0
-            self._set_query_error(str(e))
-            self.layoutChanged.emit()
+    @Slot(int, int, object)
+    def _on_page_loaded(self, request_id: int, total_count: int, rows: object) -> None:
+        if not isinstance(rows, list):
+            self._apply_page_error(request_id, "Invalid comparison page result.")
+            return
+        self._apply_page_result(request_id, total_count, rows)
+
+    @Slot(int, str)
+    def _on_page_failed(self, request_id: int, error: str) -> None:
+        self._apply_page_error(request_id, error)
+
+    def _on_page_finished(self, worker: ComparePageWorker) -> None:
+        if self._active_page_worker is worker:
+            self._active_page_worker = None
+
+    def _apply_page_result(
+        self, request_id: int, total_count: int, rows: list[tuple]
+    ) -> None:
+        if self._closed or request_id != self._request_id:
+            return
+        offset = self._current_page * PAGE_SIZE
+        self.layoutAboutToBeChanged.emit()
+        self._rows = rows
+        self._total_count = total_count
+        self._display_rows = self._expand_to_display_rows(rows, offset)
+        self._set_query_error("")
+        self.layoutChanged.emit()
+        self.page_loaded_changed.emit()
+
+    def _apply_page_error(self, request_id: int, error: str) -> None:
+        if self._closed or request_id != self._request_id:
+            return
+        _logger.warning("_load_page failed: %s", error)
+        self.layoutAboutToBeChanged.emit()
+        self._rows = []
+        self._display_rows = []
+        self._total_count = 0
+        self._set_query_error(error)
+        self.layoutChanged.emit()
+        self.page_loaded_changed.emit()

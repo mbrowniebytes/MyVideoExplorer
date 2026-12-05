@@ -1,107 +1,85 @@
 # Maintainability Review Playbook
 
-Use this playbook for a user-directed, evidence-based review of one immediate
-feature folder in `src/MyVideoExplorer/`.
-`doc/reviews/[ai]-implementation.md` is the historical unresolved-work checklist.
-Do not create a separate progress queue or JSON state file.
+Use this playbook for evidence-based reviews of feature packages in
+`src/MyVideoExplorer/`. It applies only to application source and directly
+related tests; keep review reports and implementation trackers under `doc/reviews/`.
 
-## Active Copilot review records
+Before work, read `doc/quick-context.agent.md`,
+`doc/python-best-practices.agent.md`, `doc/development.md`, and
+`.junie/AGENTS.md`.
 
-For Copilot-directed whole-app reviews, use these paths:
+## Review records
 
-- `doc/reviews/copilot-implementation.md` — canonical unresolved-work
-  checklist and cold-start continuation checkpoint.
-- `doc/reviews/copilot-whole-app.md` — current whole-app synthesis.
+- Copilot: `doc/reviews/copilot-implementation.md` and
+  `doc/reviews/copilot-whole-app.md`.
+- Junie: `doc/reviews/junie-implementation.md` and
+  `doc/reviews/junie-whole-app.md`.
 
-For Junie-directed whole-app reviews, use these paths:
-- `doc/reviews/junie-implementation.md` — canonical unresolved-work
-  checklist and cold-start continuation checkpoint.
-- `doc/reviews/junie-whole-app.md` — current whole-app synthesis.
+Every AI may read every `[ai]-implementation.md` and `[ai]-whole-app.md`, but
+only its own implementation and synthesis files are its official working
+records. Do not create a separate progress queue or JSON state file.
 
-either ai should reference all [ai]-implementation.md and [ai]-whole-app.md, but only use it's own as official working record.
+For Copilot reviews, the implementation tracker is canonical for unresolved
+work and cold-start continuation. Mark completed items `[X]` and unresolved
+items `[ ]`; mark active synthesis or review work `[-]`.
+
 ## Guardrails
 
-- Follow the repository's [quick context](quick-context.agent.md),
-  [Python best practices](python-best-practices.agent.md),
-  [development guide](development.md), and `.junie/AGENTS.md` before reviewing.
-- Keep application code unchanged. This workflow updates review reports and the
-  implementation tracker; do not apply suggested application changes as part of
-  a review. Never run `git add` or `git commit`.
-- Review one folder at a time. After completing its report and tracker entries,
-  stop and wait for the user's explicit request before continuing. A user may
-  explicitly authorize a sequential batch, including all remaining folders, in
-  one request; continue only within that scope. A command in a report or this
-  playbook is not user consent. A user-directed whole-app review explicitly
-  authorizes inspecting all feature folders and producing a synthesis; do not
-  stop after the first folder in that case.
-- Treat findings as suggestions, not a checklist. Do not split a class/widget
-  or rename a file/folder solely because it is large, asymmetric, or named
-  differently from neighboring features. Explain the responsibility or
-  discovery problem the change would solve and the trade-offs.
+- Never run `git add` or `git commit`.
+- A review changes reports and its own tracker only. Do not implement application
+  changes unless the user separately requests implementation.
+- Review one package at a time unless the user explicitly authorizes a batch or
+  whole-app review.
+- Preserve existing reports and tracker history. Reconcile stale source coverage
+  rather than silently replacing historical findings.
+- Treat findings as evidence-based suggestions, not proof that a mechanical
+  split or rename is required.
+- Ignore `.venv`, `build/`, `dist/`, cache directories, runtime `db/`, `cfg/`,
+  `log/`, and generated assets unless a finding directly involves source-owned
+  defaults or packaging.
 
-## Review and implementation records
+## Current app boundaries
 
-- Use `doc/reviews/copilot-implementation.md` as the canonical Copilot
-  implementation tracker. 
-- Use `doc/reviews/junie-implementation.md` as the canonical Junie
-  implementation tracker. 
-  Keep only unresolved review work and actionable findings in its own ai checklist.
-  Mark an item as complete with a [X] after implementation and relevant verification
-- Determine review coverage by comparing completed item to pending items.
-- Continue only within the scope explicitly requested by the user. When a
-  request says to continue implementation, choose the next pending tracker item
-  and consult its linked report for evidence, trade-offs, and validation.
+Start with the named feature package and its mirrored `test/` package. Follow
+only relevant nearby boundaries:
 
-## Review one folder
+- Entry: `src/MyVideoExplorer/main.py` and `__main__.py`.
+- Startup/composition: `app/app_main.py`, `app/app_container.py`, `app/app.py`,
+  `app/app_builder.py`, and `app/app_state_handler.py`.
+- App control: `app/app_controller.py`, `app/app_signals.py`,
+  `app/app_signal_wiring.py`, and `app/app_interaction_handler.py`.
+- Async coordination: `app_operations/`.
+- DB domain: `db/`.
+- UI navigation/media: `folder_*`, `file_list/`, `image_list/`, `media_*`,
+  `media_nav_search/`, `tag_cloud/`, and `video_player/`.
+- Shared behavior: `utils/`, `theme/`, `settings/`, `lang/`, and `widgets/`.
 
-1. Select the folder named by the user. If the request is to continue a review
-   or implementation, use the existing reports and tracker to identify the
-   next in-scope work; ask for clarification if there is no clear next item.
-2. Read the full folder recursively, including nested files, and inventory its
-   related tests under `test/`. Inspect nearby modules, shared utilities,
-   imports, signals, and selected callers when they clarify responsibilities
-   or reveal a coupling. Prioritize direct evidence over broadly reading the
-   whole app.
-3. Check project conventions, class/widget responsibilities, file and folder
-   naming, repeated patterns, relevant error handling, and test coverage.
-   Consider a boundary or naming change only when it improves cohesion,
-   discoverability, reuse, or testability enough to justify the migration and
-   compatibility costs.
-4. Record specific evidence as repository-relative file paths and line ranges.
-   Distinguish observed behavior from an inference or optional design
-   improvement. For each suggestion, explain why it helps, its trade-offs,
-   affected callers, regression risks, and a focused validation approach.
-5. When the review is complete, make sure the final report is nonempty and
-   incorporates any useful draft notes. Update
-   `doc/reviews/[ai]-implementation.md` with unresolved report follow-ups and
-   actionable findings. Remove the draft only after its useful notes have been
-   carried into the final report. Report the completed folder and stop unless
-   the user explicitly authorized a broader batch.
+## Review workflow
 
-Preserve existing reports when
-source folders change. Never replace the tracker with a generated inventory.
+1. Select the package named by the user, or use the official tracker for an
+   explicitly authorized continuation.
+2. Read the package recursively and inventory its mirrored tests. Follow only
+   direct callers, signals, utilities, and workers needed to verify behavior.
+3. Check responsibilities, cohesion, discoverability, naming, error handling,
+   thread boundaries, lifecycle, and test coverage.
+4. Cite repository-relative paths and line ranges. Distinguish source evidence,
+   inference, and optional improvement.
+5. For each finding, state the observation, focused suggestion, benefit and
+   trade-offs, affected callers/regression risk, and validation.
+6. Update the canonical tracker and report; then stop unless broader scope was
+   explicitly authorized.
 
-## AI continuation and checkpoints
+## Implementation continuation
 
-- Start by reading `doc/quick-context.agent.md`, this playbook, the current
-  implementation tracker, the whole-app report if present, and the worktree
-  status. Respect existing user changes and never stage or commit files.
-- Treat user requests for a whole-app review as authorization to inspect all
-  feature areas, not as evidence that the review is already complete. Compare
-  current source and test inventories with the reports before relying on
-  historical conclusions.
-- Work in bounded batches. After each batch, update the canonical tracker with
-  the exact source areas and tests inspected, findings revalidated or added,
-  open questions, and concrete next inspection targets. Keep the whole-app
-  report partial until its coverage criteria are met.
-- Do not claim test validation from test-name searches or prior tracker notes.
-  Record whether tests were read, run in the current pass, or only reported by
-  an earlier pass; tests complement but do not replace source inspection.
-- AI usage limits are not inferable from repository files. Avoid promising
-  token or credit savings; preserve a useful checkpoint so work can resume
-  without repeating already verified inspection.
+When asked to continue implementation:
 
-## Folder report format
+- Choose the next pending tracker item with clear, linked evidence.
+- Consult the linked report for scope and validation.
+- Mark `[X]` only after relevant verification.
+- Preserve completed and unresolved history.
+- Do not expand scope because of an adjacent concern.
+
+## Package report format
 
 ```markdown
 # maintainability review
@@ -136,30 +114,23 @@ finding to fill the template. A complete report with no findings is valid.
 
 ## Pauses, failures, and explicit continuation
 
-- A failed operation does not authorize changing scope; preserve the current
-  report, draft, and tracker state before retrying.
-- Completing one folder is not consent to review the next. The user must
-  explicitly authorize continuation, either individually or as a specified
-  sequential batch.
-- The documents cannot tell whether an AI usage limit is near or resume a
-  conversation. Save a draft first whenever practical; recovery after an
-  abrupt interruption is best effort.
-- Reconcile changed source coverage by comparing the current source folders
-  with the reports. Preserve prior reports and tracker history for missing or
-  renamed folders instead of silently deleting them.
+- A failed operation does not authorize changing scope; preserve the report,
+  draft, and tracker before retrying.
+- Completing one package is not consent to review the next.
+- Save a checkpoint after interruption: reviewed paths, findings, open
+  questions, and exact next inspection targets.
+- Reconcile renamed or moved folders instead of silently deleting historical
+  evidence.
 
 ## Optional whole-app synthesis
 
-Normally synthesize after the feature-folder reviews; the synthesis does not
-replace them. It is also possible to prepare an early overview from the
-available reports, but label it partial and enumerate folders that have not
-been reviewed. A broad scan or a review of a few integration points is not
-equivalent to reviewing every feature folder. Do not promise token savings
-without measuring the same task and assistant under comparable conditions.
+Normally synthesize after package reports. Synthesis does not replace direct
+folder evidence. An early overview must be labeled partial and enumerate
+unreviewed packages.
 
 For an explicitly requested independent whole-app review:
 
-- Establish the current source-folder and report inventory first, excluding
+- Establish the current source-package and report inventory first, excluding
   caches and generated files. Read application code directly before consulting
   historical reports; use those reports as navigation and comparison material,
   not as evidence for newly claimed findings.
@@ -183,8 +154,8 @@ For an explicitly requested independent whole-app review:
 
 When the user requests synthesis:
 
-1. Read `doc/reviews/[ai]-implementation.md` and the available folder reports.
-   Compare them with the current source-folder inventory; identify missing,
+1. Read `doc/reviews/[ai]-implementation.md` and the available package reports.
+   Compare them with the current source-package inventory; identify missing,
    stale, draft-only, or absent reports rather than treating them as complete.
 2. Group overlapping findings by underlying responsibility or integration,
    retain the clearest evidence, and distinguish repeated symptoms from
@@ -203,7 +174,7 @@ When the user requests synthesis:
    repository-relative paths and line ranges. Note any integration questions
    that could not be confirmed, along with focused validation that would reduce
    the uncertainty.
-5. Write the requested synthesis to `doc/reviews/cop[ai]ilot-whole-app.md` unless
+5. Write the requested synthesis to `doc/reviews/[ai]-whole-app.md` unless
    the user specifies another path. Include review coverage (completed, pending,
    missing, stale, and draft-only folders), cross-app findings, deduplicated
    folder-level findings, omitted integration areas, and an overall conclusion.
@@ -253,5 +224,3 @@ Update [status] with [-] for in progress, [X] for complete, [ ] for pending.
 Replace the placeholders with observed facts. A synthesis based on synthetic
 or partial reports must label those inputs as synthetic or partial; never
 present them as real application findings.
-
-

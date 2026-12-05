@@ -1,5 +1,7 @@
 """Thin launcher that delegates startup to MyVideoExplorer.app.app_main.run()."""
 
+from __future__ import annotations
+
 import sys
 
 from MyVideoExplorer.app.app_main import run

@@ -1,260 +1,173 @@
 # Whole-App Maintainability Review
 
 Coverage: partial
-Review records: `doc/reviews/folders/`
 Implementation status: `doc/reviews/copilot-implementation.md`
 
 ## Coverage accounting
 
-- Source feature inventory: 21 immediate folders under
-  `src/MyVideoExplorer/`: `app`, `app_loading`, `compare`, `db`, `file_list`,
-  `folder_filter`, `folder_list`, `folder_nav`, `image_list`, `lang`,
-  `media_info`, `media_info_section`, `media_info_side`, `media_info_tabs`,
-  `media_nav_search`, `settings`, `tag_cloud`, `theme`, `utils`,
-  `video_player`, and `widgets`.
-- Direct source inventory: 159 production Python files and 107 test Python
-  files were identified. This is a size/count snapshot, not full-file coverage.
-- Current-pass direct reads: application entry/lifecycle and composition,
-  signal/controller state, query workers, saved-filter refresh/import paths,
-  database filter construction, filter preview, recursive video discovery,
-  shared path utilities, image/poster discovery, development logging, and
-  repeated theme/style helpers.
-- Validation update: the full `ci.ps1 test` suite passed 959 tests. Focused
-  follow-up suites passed for image discovery, logging, settings, tags,
-  media navigation, and theme/style changes.
-- Historical inputs: `doc/reviews/lumo-whole-app.md` and
-  `doc/reviews/lumo-implementation.md` were inspected. They are useful for
-  navigation but do not establish new findings in this pass.
-- Folder reports: no `doc/reviews/folders/` directory or folder reports exist
-  in the current checkout. Historical statements about 21 completed folder
-  reports cannot be reconciled, and this review does not claim folder coverage
-  as complete.
-- Tests: no test suite was run during this documentation-review pass. Source
-  test bodies are referenced only for specific evidence, and unrun test cases
-  should not be described as verification.
-- Omitted: a full file-by-file audit, representative timing measurements,
-  desktop smoke testing, and exhaustive test-suite results.
+- Source inventory: 167 production Python files across 21 immediate source
+  packages under `src/MyVideoExplorer/`.
+- Test inventory: 114 test Python files under `test/`, with most feature
+  packages mirrored by source.
+- Direct integration reads: entry/lifecycle, composition, controller/state,
+  signal registry and payload model, signal wiring, app-operation workers,
+  database filtering/search, settings state, compare paging, media navigation,
+  image discovery, video playback, theme modules, and shared path utilities.
+- Direct test reads/sampling: app lifecycle and operations, compare model,
+  database filters/workers, settings, media search, image discovery, and test
+  fixtures.
+- Current quality gates: `.venv` Ruff lint passed; Ruff format check passed;
+  ty check passed; headless pytest passed.
+- Historical inputs: existing Copilot implementation and synthesis files were
+  used for navigation and resolution history, not as evidence for new findings.
+- Per-folder reports: 0 folder reports exist under `doc/reviews/folders/`.
+- Omitted: full file-by-file review of every 167-file package, desktop smoke
+  testing, and complete test-body coverage audit.
 
 ## Cross-app findings
 
-### [x] [P1] Make search/playlist query cancellation safe during shutdown
+### [X] [P2] Comparison result paging performs DuckDB I/O on the Qt GUI thread
 
-- Evidence: `src/MyVideoExplorer/app/app_query_worker.py:21-34`;
-  `src/MyVideoExplorer/app/app_container.py:650-668`.
-- Status: Resolved in the current implementation pass. App query workers now
-  pass `QueryCancellation` into search and playlist database operations,
-  register active DuckDB connections for `interrupt()`, and check cancellation
-  while processing results. Shutdown waits for a grace period, logs a failure
-  to stop promptly, then waits for safe completion instead of abandoning a
-  live `QThread`.
-- Observation: `AppQueryWorker` checks interruption before and after calling
-  the operation; the operation-level cancellation contract now covers active
-  DuckDB execution and cooperative result processing.
-- Why it crosses boundaries: searches, filtered playlists, database calls,
-  worker cleanup, and application shutdown share this lifecycle. A slow query
-  can keep shutdown waiting or allow shutdown to race with UI state changes.
-- Follow-up: The shutdown timeout is a grace period, not a hard process-exit
-  deadline. If DuckDB or another future operation cannot stop, the safe
-  fallback intentionally waits rather than destroying a running thread. Keep
-  this policy explicit if query backends or resource ownership change.
-- Regression risk: stale search results, partial playlists, hangs during quit,
-  DuckDB resource conflicts, or lost app-state writes.
-- Validation: focused query worker, shutdown, DuckDB filter, and media search
-  tests passed; `test/app` passed. A live long-running DuckDB query was manually
-  interrupted and its worker thread exited. A shutdown-timeout unit test
-  verifies the grace-timeout then safe-wait fallback.
+- Evidence: `src/MyVideoExplorer/compare/compare_model.py:649-671`
+- Related folder reports: no completed per-folder report exists.
+- Observation and why it crosses boundaries: `_load_page()` opens a DuckDB
+  connection, executes count/page queries, and fetches rows in the table model
+  constructor or during paging, sorting, filtering, and search actions. The
+  separate `CompareWorker` previously handled whole-database comparison but not
+  these subsequent model reads. This item is now resolved by the
+  `ComparePageWorker`; count/page I/O executes outside the Qt GUI thread with
+  stale-request and close-time cancellation.
+- Suggested improvement and trade-offs: Move page/count loading behind a small
+  comparison paging worker or `CompareWorker`-family dispatcher. Return an
+  immutable row/count payload, use generation/request checks to suppress stale
+  pages, and preserve visible query errors. This improves responsiveness but
+  adds worker ownership, cancellation, and result-order tests.
+- Affected callers and regression risks: `compare_tab.py`, table sorting,
+  filtering, search, pagination, and close-time shutdown. Risk is stale or
+  out-of-order pages replacing the currently visible query.
+- Focused validation: Extend compare-model/tab tests with worker-thread
+  execution, stale-page suppression, cancellation, query failures, and close
+  lifecycle coverage.
 
-### [x] [P1] Startup and event-loop cleanup is not exception-safe
+### [X] [P2] Repeated broad data contracts weaken cross-feature type safety
 
-- Evidence: `src/MyVideoExplorer/app/app_main.py:68-132`;
-  `src/MyVideoExplorer/app/app.py:33-36`;
-  `src/MyVideoExplorer/app/app_state_handler.py:52-96`.
-- Status: Resolved in the current implementation pass. App, container, and
-  state-handler close operations are idempotent and attempt all owned cleanup
-  actions. Partial container initialization, failures before container
-  construction, startup logger cleanup, splash cleanup, and window-update
-  restoration are handled. Startup/reporting and cleanup failures preserve the
-  original startup exception, with cleanup errors attached as notes and a
-  fallback logger used when configured logging fails.
-- Original observation: normal cleanup followed event-loop return, while
-  construction, initialization, icon loading, splash lifecycle, and event-loop
-  failures used separate exception paths. Cleanup was not uniformly placed in
-  a `finally` structure and broad construction catches did not preserve error
-  context beyond logging.
-- Why it crosses boundaries: app construction, logging, settings, workers,
-  database handles, and UI close lifecycle are coupled.
-- Original suggestion: introduce one small lifecycle/cleanup owner or a
-  context-managed startup sequence. Make cleanup idempotent, preserve the
-  original exception, and ensure a traceback reaches the configured logger.
-- Regression risk: leaks, orphan workers, incomplete state persistence,
-  misleading startup errors, or cleanup exceptions masking the original fault.
-- Validation: failure injection covered container and app construction, build,
-  initialize, event-loop execution, cleanup, and configured logging. The
-  focused app/startup suite passed (68 tests); `ty check`, Ruff, formatting,
-  and `git diff --check` passed. Tests verify idempotent/continued cleanup and
-  preservation of the original startup exception.
+- Evidence: `src/MyVideoExplorer/settings/settings_state.py:48-87`,
+  `src/MyVideoExplorer/db/db_filters.py:31-44`,
+  `src/MyVideoExplorer/app_operations/app_operation_coordinator.py:105-172`,
+  `src/MyVideoExplorer/app/app_signals_model.py:14-29`
+- Related folder reports: no completed per-folder report exists.
+- Observation and why it crosses boundaries: Settings, saved filters,
+  operation results, and signal payloads use `dict[str, Any]`, `Any`, or generic
+  payload data. Several boundaries preserve compatibility but ty cannot verify
+  required fields or value types across settings, persistence, UI, and workers.
+  This item is resolved for app-operation payloads and saved-filter catalog
+  naming; legacy settings and Qt payload dictionaries remain adaptation
+  boundaries.
+- Suggested improvement and trade-offs: Add a few focused typed contracts:
+  settings/saved-filter records, search/playlist results, and signal payload
+  values. Keep JSON and legacy adapters at the persistence/Qt edges rather than
+  spreading casts through feature code. Migration will add adapter code but will
+  reduce producer/consumer drift.
+- Affected callers and regression risks: settings tabs, saved-filter
+  persistence, media search, playlist assembly, and signal consumers. Regressions
+  would most likely appear as missing keys or changed serialized value types.
+- Focused validation: Add malformed-legacy and round-trip tests for every
+  migrated contract, and make ty detect missing/invalid fields at producers and
+  consumers.
 
-### [x] [P2] Large-library filter reads blocked the UI
+### [X] [P2] App-operation result dispatch relies on `object` plus casts
 
-- Evidence: `src/MyVideoExplorer/media_nav_search/filter_criteria_dialog.py:
-  576-681`; `src/MyVideoExplorer/folder_filter/folder_filter.py:
-  562-630,812-965`; `src/MyVideoExplorer/db/db_filter.py:428-550`;
-  `src/MyVideoExplorer/db/db_filter_worker.py:15-64`.
-- Observation: dialog previews and database-backed folder filtering/sorting
-  executed query and result processing on the GUI thread. In read-only
-  synthetic measurements, all-match video/folder queries rose from 33/36 ms
-  at 1,000 rows to 158/193 ms at 10,000 rows and 762/1,045 ms at 50,000 rows.
-  A selective 50,000-row year query took 150 ms. The configured checkout's
-  four databases contain only 45 rows and measured 61-80 ms, so they do not
-  provide a useful scale baseline.
-- Status: Resolved for filter reads. Dialog previews and database-backed
-  folder filtering/sorting now run through `DbFilterWorker`; cancellation
-  interrupts active DuckDB queries, request IDs discard stale results, and
-  query errors remain visible. Manual ordering is still applied to current
-  results, and failed preview results continue to block manual saves until a
-  successful retry.
-- Saved-filter persistence was benchmarked separately using an isolated
-  read-only export of the local catalog (6 filters, 10 manual rows): first save
-  took 131.11 ms including its daily backup; subsequent saves had a 55.78 ms
-  median. That write/state-update path remains synchronous and was not moved
-  into the query worker; production-scale write latency remains unverified.
-- Regression risk: stale previews, lost manual ordering, cancellation leaving
-  active connections, or database failures being hidden.
-- Validation: `pytest test/db test/folder_filter
-  test/settings/test_settings_filter_tab.py test/app -q` passed. Focused
-  coverage includes worker-thread execution, cancellation, stale requests,
-  database failures, manual ordering, and preview retry. Ruff, formatting,
-  `ty check`, and `git diff --check` passed.
+- Evidence:
+  `src/MyVideoExplorer/app_operations/app_operation_coordinator.py:237-243`,
+  `src/MyVideoExplorer/app_operations/app_operation_dispatcher.py:29-40`
+- Related folder reports: no completed per-folder report exists.
+- Observation and why it crosses boundaries: Qt result signals carry `object`;
+  the coordinator casts search and playlist payloads back to tuple aliases after
+  dispatch. This is an effective runtime bridge, but the request-specific result
+  shape is not constrained by the dispatcher.
+- Suggested improvement and trade-offs: Use explicit immutable search/playlist
+  result dataclasses or a generic bounded result protocol with typed handlers.
+  Preserve request ID and cancellation outside the payload contract. Adapter
+  code may be needed for Qt signals.
+- Affected callers and regression risks: stale-result suppression, search
+  invalidation, playlist assembly, error callbacks, and worker shutdown.
+- Focused validation: Add wrong-type payload or invariant tests plus stale,
+  shutdown, search, and playlist coverage.
 
-### [x] [P2] Recursive playlist discovery loses traversal-error status
+### [X] [P3] Module convention and media-path identity drift remain
 
-- Evidence: `src/MyVideoExplorer/video_player/video_finder.py`;
-  `src/MyVideoExplorer/video_player/video_player.py`.
-- Status: Resolved. Recursive discovery now returns a
-  `RecursiveDiscoveryResult` with complete, partial, error, and cancelled
-  statuses. Aggregated multi-folder discovery preserves partial/error status,
-  and the launch scheduler refuses to launch partial or error results while
-  cancellation remains silent.
-- Regression risk: partial playlists may no longer launch after a traversal
-  error; this is the safer explicit policy, but consumers must handle the
-  `video_launch_failed` signal.
-- Validation: focused video-player tests passed (19 tests), including partial
-  traversal after one video and no launch for partial discovery. Ruff,
-  formatting, `ty check`, and `git diff --check` passed.
+- Evidence: `src/MyVideoExplorer/main.py`,
+  `src/MyVideoExplorer/app/app_signals.py`,
+  `src/MyVideoExplorer/settings/settings_media_db.py:7-11`,
+  `src/MyVideoExplorer/utils/filesystem/file_util.py:62-132`
+- Related folder reports: no completed per-folder report exists.
+- Observation and why it crosses boundaries: The review inventory found 37
+  production modules without the project-required
+  `from __future__ import annotations`. `same_media_database_path()` also
+  reimplemented path resolution and case normalization instead of delegating to
+  `FileUtils.path_identity()`. This item is resolved across the production
+  source inventory and the media database helper.
+- Suggested improvement and trade-offs: Adopt the project convention in touched
+  modules and route media database identity through the shared path helper.
+  These are low-cost consistency fixes, but they should be applied in bounded
+  batches to avoid noisy unrelated diffs.
+- Affected callers and regression risks: entry and composition modules,
+  database rename/validation, Windows/POSIX path cases, symlinks, and missing
+  destination files.
+- Focused validation: Ruff/ty on touched files plus path identity tests across
+  Windows/POSIX, case differences, symlinks, and missing files.
 
-### [x] [P2] Filter refresh uses timing instead of an explicit connection lifecycle
+## Deduplicated folder findings
 
-- Evidence: `src/MyVideoExplorer/settings/filter_refresh_worker.py`;
-  `src/MyVideoExplorer/db/db_filters.py:845-927`.
-- Status: Resolved. The 50 ms timing assumption was removed from
-  `FilterRefreshWorker`. `DbFilters.refresh_filter` owns both read and write
-  DuckDB connections through context lifetimes, releasing them before the next
-  worker operation instead of assuming a fixed delay is sufficient.
-- Regression risk: refresh timing is faster and no longer waits an arbitrary
-  50 ms, while cancellation and per-filter failures continue to prevent or
-  report the same operations.
-- Validation: settings refresh and database refresh suites passed (45 tests),
-  including failed and cancelled worker sequences. Ruff, formatting,
-  `ty check`, and `git diff --check` passed.
-
-### [x] [P2] Proven peer-widget reach-through and controller contract coupling
-
-- Evidence: `src/MyVideoExplorer/media_info_side/media_info_side_view.py`;
-  `src/MyVideoExplorer/app/app_container.py`;
-  `src/MyVideoExplorer/app/app_controller.py`.
-- Status: Resolved for the demonstrated boundaries. `MediaInfoSideView`
-  re-exposes the media tag click signal; `AppContainer` no longer traverses
-  nested tag widgets. Folder re-selection is deduplicated by `AppController`
-  rather than stored on a Qt widget property, and root-folder inputs are
-  narrowed to iterable path collections.
-- Validation: app-controller, container-filtered-selection, and media-side-view
-  suites passed (65 tests). Ruff, formatting, `ty check`, and
-  `git diff --check` passed.
-
-## Targeted maintainability findings
-
-### [x] [P2] Filter criteria are encoded and parsed across producer/consumer modules
-
-- Evidence: `src/MyVideoExplorer/utils/filter_criteria_value.py`;
-  `src/MyVideoExplorer/db/db_filter.py`;
-  `src/MyVideoExplorer/folder_filter/folder_filter_filter.py`;
-  `src/MyVideoExplorer/folder_list/media_nav_search.py`.
-- Status: Resolved for custom, quantity, and last-played comparisons.
-  Shared encoding preserves the legacy `custom|operator|value` format; shared
-  parsing normalizes preset/custom values and rejects malformed operators or
-  values. Database predicates, in-memory filtering, media search, and widget
-  restoration now consume the same contract.
-- Validation: database, folder-filter, and media-navigation suites passed
-  (137 tests), with round-trip and malformed-value coverage. Ruff,
-  formatting, `ty check`, and `git diff --check` passed.
-
-### [x] [P2] Settings state notification bypasses encapsulation
-
-- Evidence: `src/MyVideoExplorer/settings/settings_state.py`;
-  `src/MyVideoExplorer/settings/settings_filter_tab.py`.
-- Status: Resolved. `SettingsState.batch_filter_updates()` now provides the
-  public batch lifecycle. Filter import no longer toggles private notification
-  state; successful mutations are coalesced and emit one settings-changed
-  notification on context exit.
-- Validation: settings filter-tab and settings suites passed (52 tests),
-  including batch notification and partial import coverage. Ruff, formatting,
-  `ty check`, and `git diff --check` passed.
-
-### [x] [P3] Filter contracts are concentrated behind a focused mapping type
-
-- Evidence: `src/MyVideoExplorer/utils/filter_criteria_value.py`;
-  `src/MyVideoExplorer/db/db_filter.py`;
-  `src/MyVideoExplorer/db/db_filters.py`;
-  `src/MyVideoExplorer/folder_filter/folder_filter_table.py`;
-  `src/MyVideoExplorer/folder_filter/folder_filter_filter.py`.
-- Status: Resolved for filter boundaries. Stable `FilterValue` and read-only
-  `FilterCriterion` mappings now describe the filter contract across UI,
-  database, persistence, and playlist assembly. Legacy dict shapes and
-  serialized JSON remain compatible. Player configuration remains dict-backed;
-  a dataclass migration is deferred rather than mixed into an unrelated
-  compatibility change.
-- Validation: database, filter, and player-settings suites passed (116 tests).
-  Ruff, formatting, `ty check`, and `git diff --check` passed.
-
-### [x] [P3] Duplicate presentation/configuration vocabularies may drift
-
-- Evidence: `src/MyVideoExplorer/utils/media_constants.py`;
-  `src/MyVideoExplorer/settings/settings_filter_tab.py`;
-  `src/MyVideoExplorer/folder_filter/folder_filter.py`;
-  `src/MyVideoExplorer/utils/file_util.py`.
-- Status: Resolved for the duplicated genre vocabulary. Settings and folder
-  filtering now share `DEFAULT_GENRES`. `FileUtils` remains intact because its
-  normalization and identity responsibilities are cohesive and already covered
-  by direct Windows/POSIX and filesystem caller tests; a split would add
-  compatibility cost without a demonstrated boundary benefit.
-- Validation: utility, folder-filter, and settings-filter suites passed
-  (121 tests). Ruff, formatting, `ty check`, and `git diff --check` passed.
+- `compare/`: comparison paging is the clearest remaining UI-facing synchronous
+  DuckDB boundary observed in this pass. This is now resolved by
+  `ComparePageWorker`.
+- `settings/` and `db/`: settings/filter persistence and operation assembly share
+  broad dictionary shapes and casts; stable operation and saved-filter aliases
+  are now named, while legacy settings payloads remain compatibility boundaries.
+- `app_operations/`: the operation lifecycle and cancellation implementation are
+  cohesive, and search/playlist payloads now use immutable result dataclasses.
+- `utils/filesystem/`: shared path identity is established and covered; the
+  media database helper now delegates to the shared implementation.
+- `app/`, `app_loading/`, `folder_filter/`, `media_nav_search/`, `image_list/`,
+  `video_player/`, `theme/`, and selected `db/` and `utils/` boundaries show
+  evidence of workerization, cancellation, stale-result suppression, or close
+  lifecycle handling.
 
 ## Positive maintainability observations
 
-- Entry flow is clear: `main.py` delegates to `app_main.run()`, the container
-  owns construction, and `App.build()` stays separate from DI construction.
-- Feature folders largely follow one-class-per-file and snake_case naming.
-- Shared path helpers use POSIX normalization and host-aware identity.
-- Worker modules exist for database, filtering, scanning, import/export, and
-  media metadata work, providing a usable direction for further extraction.
-- Focused test modules mirror many source feature areas.
+- Startup/composition and shutdown boundaries are explicit: entry delegates to
+  `app_main.run()`, `AppContainer` owns construction, `AppBuilder` owns layout,
+  and `AppStateHandler` owns startup state.
+- App search, filter reads, image discovery, FFprobe, database scans, and media
+  comparison distinguish worker work from UI callbacks.
+- Worker cancellation and stale-request mechanisms are present across app
+  operations, filters, images, and database paths.
+- Shared path, filter criterion, genre, theme style, and test fixture utilities
+  reduce repeated logic in several feature areas.
+- The current 977-test class suite behavior, plus Ruff, formatting, and ty,
+  passed in the headless review pass.
 
-## Deduplicated conclusions
+## Omitted integration areas
 
-- The strongest cross-app risk is lifecycle/cleanup: database operations,
-  workers, startup, and shutdown need a deterministic ownership contract.
-- The strongest maintainability drift risks are filter encoding/type contracts
-  and settings/state encapsulation.
-- Line-count alone is not sufficient to split `AppContainer`,
-  `SettingsFilterTab`, or `FilterCriteriaDialog`; split by independently owned
-  lifecycle or workflow responsibility.
+- Full file-by-file review of every inventoried feature package.
+- Desktop smoke testing of window resize, external players, splash lifecycle,
+  file dialogs, and OS-specific launching.
+- Complete test-body audit, representative database scaling benchmarks, and
+  large-scale comparison paging benchmark.
+- Per-folder report reconciliation: no completed folder reports exist, so folder
+  findings in this synthesis are direct samples only, not 21-folder reports.
 
 ## Conclusion
 
-This pass directly sampled high-risk integration boundaries but did not
-perform a full-file or full-test audit and did not measure UI latency.
-Coverage is partial. The next action should be bounded by the existing
-database-worker lifecycle and startup-cleanup concerns, then filter-contract
-typing and encapsulation. Create and reconcile per-folder reports before
-claiming complete whole-app coverage.
+Coverage is partial: 21 feature packages and 167 source files are inventoried,
+but no per-folder reports exist and the full source/test bodies were not
+reviewed. The resolved implementation priorities are comparison paging
+workerization, named operation/filter contracts, and module/path convention
+cleanup.
+
+The highest-value future work is creating completed per-folder reports for the
+unreconciled 21-package inventory, followed by direct desktop smoke and
+test-body coverage. The repository currently has a clean Ruff, formatting, ty,
+and headless test result, so remaining whole-app review work is coverage depth
+rather than observed quality-tool failures.

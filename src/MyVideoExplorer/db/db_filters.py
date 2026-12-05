@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,6 +14,10 @@ from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.models.saved_filter import (
+    ManualFilterItem,
+    SavedFilterRecord,
+)
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
@@ -75,7 +79,7 @@ class DbFilters:
 
     @staticmethod
     def _normalize_record(
-        record: dict[str, Any],
+        record: Mapping[str, Any],
     ) -> tuple[str, list[dict[str, Any]], str]:
         name = str(record.get("name", "")).strip()
         criteria = record.get("filters", [])
@@ -91,7 +95,7 @@ class DbFilters:
 
     @staticmethod
     def _normalize_manual_items(
-        items: list[dict[str, Any]],
+        items: list[dict[str, Any]] | list[ManualFilterItem],
     ) -> list[dict[str, Any]]:
         normalized_items = []
         for item in items:
@@ -156,7 +160,7 @@ class DbFilters:
         return normalized_items
 
     def _replace_all(
-        self, con: duckdb.DuckDBPyConnection, records: list[dict[str, Any]]
+        self, con: duckdb.DuckDBPyConnection, records: list[SavedFilterRecord]
     ) -> None:
         existing_rows = con.execute(
             "SELECT filter_id, name, criteria, folder_counts, total_count, "
@@ -301,7 +305,7 @@ class DbFilters:
             "WHERE filter_id NOT IN (SELECT filter_id FROM media_filters)"
         )
 
-    def list_filters(self) -> list[dict[str, Any]]:
+    def list_filters(self) -> list[SavedFilterRecord]:
         with self._connect() as con:
             rows = con.execute(
                 "SELECT mf.name, mf.criteria, mf.folder_counts, mf.total_count, "
@@ -348,7 +352,7 @@ class DbFilters:
                 (migration_key,),
             )
 
-    def replace_all(self, records: list[dict[str, Any]]) -> None:
+    def replace_all(self, records: list[SavedFilterRecord]) -> None:
         backup_database(str(self.db_path))
         with self._connect() as con:
             con.begin()
@@ -558,7 +562,7 @@ class DbFilters:
         if deleted is None:
             raise KeyError(f"Saved filter does not exist: {name}")
 
-    def get_filter(self, name: str) -> dict[str, Any] | None:
+    def get_filter(self, name: str) -> SavedFilterRecord | None:
         with self._connect() as con:
             row = con.execute(
                 "SELECT mf.name, mf.criteria, mf.folder_counts, mf.total_count, "
@@ -585,7 +589,7 @@ class DbFilters:
             "last_modified": row[9],
         }
 
-    def get_manual_items(self, name: str) -> list[dict[str, Any]]:
+    def get_manual_items(self, name: str) -> list[ManualFilterItem]:
         """Return a filter's persisted video rows in manual order."""
         with self._connect() as con:
             rows = con.execute(
@@ -608,7 +612,9 @@ class DbFilters:
             for media_folder, media_id, rel_path, status in rows
         ]
 
-    def resolve_manual_items(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def resolve_manual_items(
+        self, items: list[ManualFilterItem]
+    ) -> list[ManualFilterItem]:
         """Resolve media_id for imported manual items using media_folder and rel_path.
 
         Looks up each item's media_id from the corresponding media database.
@@ -618,8 +624,8 @@ class DbFilters:
             return items
 
         # Group item indices by media_folder so batched lookups retain input order.
-        items_by_folder: dict[str, list[tuple[int, dict[str, Any]]]] = {}
-        resolved_items: list[dict[str, Any] | None] = [None] * len(items)
+        items_by_folder: dict[str, list[tuple[int, ManualFilterItem]]] = {}
+        resolved_items: list[ManualFilterItem | None] = [None] * len(items)
         for index, item in enumerate(items):
             folder = self.path_utils.normalize_path(str(item.get("media_folder", "")))
             if not folder:

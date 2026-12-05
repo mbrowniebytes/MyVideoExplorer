@@ -4,6 +4,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
+
 # Package-local defaults directory where built-in config files live.
 PACKAGE_CFG_DIR = Path(__file__).resolve().parent / "cfg"
 PLAYLISTS_FILE = PACKAGE_CFG_DIR / "filters_playlists.json"
@@ -13,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 def migrate_legacy_filters(
     filter_store: Any, legacy_filters: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+) -> list[SavedFilterRecord]:
     """Import old JSON filters once without replacing catalog-owned records."""
     if filter_store.is_data_migration_complete(LEGACY_FILTER_MIGRATION_KEY):
         return filter_store.list_filters()
@@ -87,9 +89,9 @@ def migrate_legacy_filters(
 def load_playlists_from_json(
     filter_store: Any,
     json_util: Any,
-    saved_filters: list[dict[str, Any]] | None = None,
+    saved_filters: list[SavedFilterRecord] | None = None,
     on_filters_changed: Any = None,
-) -> list[dict[str, Any]]:
+) -> list[SavedFilterRecord]:
     """Load playlist templates from JSON and sync them as system filters.
 
     Reads the predefined playlist templates from ``filters_playlists.json``
@@ -217,9 +219,9 @@ def load_playlists_from_json(
 
 def _refresh_filters(
     filter_store: Any,
-    saved_filters: list[dict[str, Any]] | None,
+    saved_filters: list[SavedFilterRecord] | None,
     on_filters_changed: Any,
-) -> list[dict[str, Any]]:
+) -> list[SavedFilterRecord]:
     """Refresh the filter list and optionally emit a changed signal."""
     filters = filter_store.list_filters()
     if on_filters_changed is not None:

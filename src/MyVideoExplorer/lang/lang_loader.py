@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from MyVideoExplorer.lang.lang_en import LangEn
 
 

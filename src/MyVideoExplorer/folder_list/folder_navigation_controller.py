@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import random
 
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import re
 import shutil
 from collections.abc import Generator, Sequence
@@ -14,6 +16,7 @@ from MyVideoExplorer.db.db_filters import (
     DbFilters,
     _UnsetValue,
 )
+from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
 from MyVideoExplorer.settings.settings_filter_import import (
     load_playlists_from_json,
     migrate_legacy_filters,
@@ -91,7 +94,7 @@ class SettingsState(QObject):
         self.tags: list[dict[str, str]] = []
         self._db_enabled = False
         self.ffmpeg_path = ""
-        self.saved_filters: list[dict[str, Any]] = []
+        self.saved_filters: list[SavedFilterRecord] = []
         self._load_settings()
         self._filter_update_batch_depth = 0
         self._filters_changed_in_batch = False

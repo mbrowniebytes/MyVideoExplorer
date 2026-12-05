@@ -14,6 +14,7 @@
   - large internal folder/file/code re-organizations
   - large internal optimizations
   - more tests
+  - update docs
 
 release - [MyVideoExplorer-20261200-0.009](https://github.com/mbrowniebytes/MyVideoExplorer/releases/tag/20261200-0.009)
 

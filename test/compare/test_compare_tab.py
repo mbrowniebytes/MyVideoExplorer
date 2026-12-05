@@ -22,6 +22,7 @@ from MyVideoExplorer.settings.settings_state import SettingsState
 
 class StubCompareTableModel(QStandardItemModel):
     query_error_changed = Signal(str)
+    page_loaded_changed = Signal()
 
     @property
     def query_error(self) -> str:
@@ -217,6 +218,13 @@ def test_compare_query_failure_should_show_actionable_error_and_clear_on_recover
 
     assert compare_tab_widget._model is not None
     compare_tab_widget._model.set_search_query("")
+    qtbot.waitUntil(
+        lambda: (
+            compare_tab_widget._model is not None
+            and compare_tab_widget._model.query_error == ""
+        ),
+        timeout=5000,
+    )
 
     assert error_label.isHidden()
     assert error_label.text() == ""

@@ -23,6 +23,7 @@ from MyVideoExplorer.db.db_filter_worker import (
     retain_db_filter_worker,
 )
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
@@ -286,7 +287,7 @@ class FolderFilters(QWidget, ThemableMixin):
                 self.settings.settings_data_model.saved_filters,
                 key=lambda item: str(item.get("name", "")).casefold(),
             )
-            grouped_filters: dict[str, list[tuple[dict[str, Any], int | None]]] = {}
+            grouped_filters: dict[str, list[tuple[SavedFilterRecord, int | None]]] = {}
             for filter_cfg in saved:
                 name = str(filter_cfg.get("name", ""))
                 if not name or not filter_cfg.get("is_visible", True):
@@ -554,7 +555,7 @@ class FolderFilters(QWidget, ThemableMixin):
         if has_filter and filters:
             for filter_item in filters:
                 self.filter_table.add_filter(
-                    filter_item["filter"], filter_item["value"]
+                    str(filter_item["filter"]), filter_item["value"]
                 )
         self.filter_table._check_empty_state()
 
@@ -756,7 +757,7 @@ class FolderFilters(QWidget, ThemableMixin):
             return
         index = self.saved_filters_combo.currentIndex()
         filter_name = ""
-        filters: list[dict[str, str]] = []
+        filters: list[dict[str, Any]] = []
         sort_option = "default"
         group_id: int | None = None
         is_visible = True

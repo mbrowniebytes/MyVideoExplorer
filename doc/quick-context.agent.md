@@ -2,46 +2,76 @@
 
 > **CRITICAL RULE**: NEVER run `git add` or `git commit`.
 
-## Quick Reference
-- **Stack**: Python 3.15 | PySide6 6.12 | DuckDB | pytest-qt | ruff | ty
-- **Run App**: `python -m MyVideoExplorer`
-- **Run Tests**: `pytest` (mirrors `src/` in `test/`) | Headless: `$env:QT_QPA_PLATFORM='offscreen'; pytest`
-- **Lint & Format**: `ruff check --fix` && `ruff format`
-- **Type Check**: `ty check`
+## Quick reference
 
-## Architecture
-- **DI & Lifecycle**: `AppContainer` (`src/MyVideoExplorer/app/app_container.py`) creates and injects dependencies/singletons.
-- **Entry Flow**: `src/MyVideoExplorer/main.py` -> `app/app_main.py` -> wires `AppContainer` -> launches `MainWindow` (`app/app.py`).
-- **State & Signals**: `AppController` manages high-level state (selected folder/root). `AppSignals` (`app/app_signals.py`) routes cross-module Qt signals, while `AppSignalWiring` connects those signals to components and `AppInteractionHandler`.
-- **UI Layout (`QSplitter`)**:
-  - **Left**: Folder navigation & filtering (`folder_nav`, `folder_list`, `folder_filter`).
-  - **Right** (`media_info_tabs`): Tabbed workspace:
-    - *media*: Content browsing via `file_list` (table) or `image_list` (grid/posters).
-    - *info*: Metadata & `movie.nfo` details (`media_info*`, `tag_cloud`).
-    - *settings*: Application preferences (`settings`).
-- **Data & Scanning**: `db/` uses DuckDB for media cataloging, metadata caching, and search filtering.
+- Stack: Python 3.15, PySide6 6.12, DuckDB, pytest/pytest-qt, Ruff, ty.
+- Run: `python -m MyVideoExplorer`
+- Test: `pytest`
+- Headless test: `$env:QT_QPA_PLATFORM='offscreen'; pytest`
+- Lint/format: `ruff check .` then `ruff format --check .`
+- Type check: `ty check`
+- Local CI: `.\ci.ps1` or `bash ci.sh`
 
-## Key Modules (`src/MyVideoExplorer/`)
-- `app/`: `AppContainer` composes dependencies and owns resource lifecycle and window geometry; `AppSignalWiring` declares Qt connections; `AppInteractionHandler` handles app-level UI reactions; `AppController`, the signal registry, and main-window lifecycle remain in their focused modules.
-- `app_operations/`: Search and filtered-playlist request sequencing, worker lifecycle/cancellation, stale-result suppression, GUI-thread result dispatch, and operation shutdown. The coordinator uses explicit callbacks rather than depending on `AppContainer` internals.
-- `app_loading/`: Top-level splash/loading widget and controller used during application startup.
-- `db/`: DuckDB schemas, repositories, file scanner, query filters, and database-specific workers. Database execution remains in its domain services, while app-level asynchronous coordination lives in `app_operations/`. Saved-filter definitions and cached per-media-folder filtered-folder counts are stored in `db/filter_catalog.db`; Manual-sorted filters additionally store ordered video identities and relative paths. Library scans mark stale manual entries for rebuild, while **Refresh filter** reconciles their list.
-- `file_list/`, `image_list/`: Table and thumbnail/poster grid views.
-- `folder_list/`, `folder_nav/`, `folder_filter/`: Folder tree, breadcrumbs, search filtering.
-- `media_info*/`: Metadata panels, sections, sidebars, and tab manager.
-- `tag_cloud/`: Tag generation, browsing, and filtering widget.
-- `video_player/`: Video playback integration.
-- `settings/`: Configuration persistence and UI dialogs.
-- `theme/`: Styling, palettes, QSS stylesheets.
-- `utils/`: Path, file, datetime, and platform helpers. `utils/media/ffprobe_util.py` and `utils/media/ffprobe_worker.py` are the canonical implementations of `FfprobeUtil` and `FfprobeWorker`; there are no `db/` compatibility aliases.
-- `widgets/`: Reusable custom Qt components.
+## Startup and composition
 
-## AI Guidelines & Conventions
-- **One class per file**: Snake_case filename, PascalCase class name. Keep classes in dedicated modules.
-- **Imports**: Top-of-file only; no conditional imports; enforce `from __future__ import annotations`.
-- **Paths**: Use `pathlib` for path operations and `utils/file_utils.py` for shared normalization. Keep application, filesystem, UI, and database path strings POSIX-formatted with `/` separators, including on Windows.
-- **Threading**: Run long-running tasks (DB scan/filter, thumbnail gen) off the GUI thread with progress/cancellation.
-- **Decoupling**: Keep UI widgets self-contained; communicate via `AppSignals` or `AppController`.
-- **Test Naming**: `test_{func}_{condition}_should_{expected}`.
-- **Docs**: Google-style docstrings (focus on *why*, not *what*).
-- **References**: `doc/python-best-practices.agent.md` | `doc/development.md`.
+1. `src/MyVideoExplorer/__main__.py` delegates to `main.py`.
+2. `main.py` exposes the thin `main()` launcher used by both module execution
+   and the `myvideoexplorer` console script.
+3. `app/app_main.py` creates `QApplication`, logging/settings, splash UI,
+   `AppContainer`, and `App`; it runs the PySide6 asyncio event loop.
+4. `app/app_container.py` is the composition root. It creates services, widgets,
+   signal wiring, interaction handling, and operation workers.
+5. `app/app.py` delegates UI construction and state initialization to
+   `AppBuilder` and `AppStateHandler`.
+
+Cross-feature communication uses `AppSignals` / `SignalRegistry`,
+`AppController`, `AppSignalWiring`, and `AppInteractionHandler`. Keep widgets
+self-contained and do not have them directly manipulate peers.
+
+## Source layout
+
+- `app/`: lifecycle, composition, state, controller, signals, and app wiring.
+- `app_loading/`: startup splash and loading controller.
+- `app_operations/`: app-level search/playlist sequencing, worker lifecycle,
+  cancellation, stale-result suppression, and GUI-thread result dispatch.
+- `db/`: DuckDB schemas, migrations, repositories, scanners, filters, and
+  database workers. Filter catalog, tag catalog, and media databases are
+  runtime data.
+- `file_list/`, `image_list/`: table and poster/thumbnail media views.
+- `folder_filter/`, `folder_list/`, `folder_nav/`: filter logic, folders, and
+  navigation.
+- `media_info/`, `media_info_section/`, `media_info_side/`,
+  `media_info_tabs/`: metadata and right-side tabbed workspace.
+- `media_nav_search/`: media navigation search criteria, chips, options, and
+  widget.
+- `compare/`: comparison models, services, worker, schema, and comparison tab.
+- `tag_cloud/`: tag browsing, generation, and filtering.
+- `video_player/`: Qt player integration and lifecycle.
+- `settings/`: persisted settings, defaults, models, and dialogs.
+- `theme/`: palettes, styles, icons, and application styling.
+- `lang/`: localized text definitions.
+- `utils/`: focused filesystem, filtering, logging, media, serialization, text,
+  and UI helpers.
+- `widgets/`: reusable Qt components.
+
+Tests mirror the source under `test/`. Root integration tests and feature tests
+belong beside the corresponding source package.
+
+## Implementation rules
+
+- Use dedicated snake-case modules and one primary class per file.
+- Put `from __future__ import annotations` first in Python modules.
+- Do not create __init__.py files.
+- Use complete built-in type annotations and follow Ruff/ty.
+- Use `pathlib.Path`; normalize application, filesystem, UI, and database paths
+  with `/` separators, including on Windows.
+- Offload scans, DB work, FFprobe, image processing, and other blocking work.
+  Dispatch results back to the Qt GUI thread and stop/cancel workers on close.
+- Use parameterized DuckDB queries. Keep SQL in DB-domain modules.
+- Use `FileUtil.get_resource_path()` for bundled assets and migration/default
+  resources.
+- Test names: `test_{functionality}_{condition}_should_{expected_result}`.
+- Write concise Google-style docstrings that explain purpose and why.
+
+References: `doc/python-best-practices.agent.md`,
+`doc/maintainability-review.agent.md`, `doc/development.md`.

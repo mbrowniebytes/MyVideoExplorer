@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Any, ClassVar, cast
 
 from PySide6.QtCore import QObject, Signal

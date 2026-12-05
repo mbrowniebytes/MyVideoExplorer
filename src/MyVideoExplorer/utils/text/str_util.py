@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from typing import Any
 
 from MyVideoExplorer.utils.logging.log_util import LogUtil

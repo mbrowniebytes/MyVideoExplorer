@@ -3,10 +3,21 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from MyVideoExplorer.db.db_scan_worker import ScanWorker
+from MyVideoExplorer.settings.settings_media_db import same_media_database_path
 from MyVideoExplorer.settings.settings_media_folder_browser_section import (
     SettingsMediaFolderBrowserSection,
 )
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+
+
+def test_same_media_database_path_should_use_shared_path_identity(tmp_path):
+    first = tmp_path / "Movies.db"
+    second = tmp_path / "movies.db"
+
+    assert same_media_database_path(first, second) is (
+        FileUtils.path_identity(first) == FileUtils.path_identity(second)
+    )
 
 
 def test_settings_state_get_db_path(tmp_path):

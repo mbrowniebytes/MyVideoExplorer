@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Slot
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -357,6 +358,7 @@ class CompareTab(SettingsBaseTab):
         if compare_db is not None and result_count is not None:
             self._model = CompareTableModel(compare_db, self)
             self._model.query_error_changed.connect(self._on_query_error_changed)
+            self._model.page_loaded_changed.connect(self._update_pagination)
             self._on_query_error_changed(self._model.query_error)
             self._table_view.setModel(self._model)
             self._update_pagination()
@@ -407,3 +409,12 @@ class CompareTab(SettingsBaseTab):
             )
             self._prev_btn.setEnabled(current > 0)
             self._next_btn.setEnabled(current + 1 < total)
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Cancel any active paged database query before the tab closes."""
+        model = getattr(self, "_model", None)
+        if model is not None:
+            shutdown = getattr(model, "shutdown", None)
+            if shutdown is not None:
+                shutdown()
+        super().closeEvent(event)

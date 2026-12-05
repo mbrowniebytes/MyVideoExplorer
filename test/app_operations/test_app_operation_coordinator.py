@@ -8,6 +8,7 @@ import pytest
 from MyVideoExplorer.app_operations.app_operation_coordinator import (
     AppOperationCoordinator,
 )
+from MyVideoExplorer.app_operations.app_operation_result import SearchOperationResult
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
 )
@@ -59,7 +60,10 @@ def test_search_requests_should_cancel_superseded_work_and_reject_stale_results(
     coordinator._on_operation_result(
         "search",
         first_request_id,
-        (first_criteria, (("dir", "old", "/old", 1, None, None, None),)),
+        SearchOperationResult(
+            criteria=first_criteria,
+            items=(("dir", "old", "/old", 1, None, None, None),),
+        ),
     )
     release_first.set()
     qtbot.waitUntil(lambda: coordinator.active_worker_count == 0)

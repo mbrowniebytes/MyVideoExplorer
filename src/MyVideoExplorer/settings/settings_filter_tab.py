@@ -33,6 +33,7 @@ from MyVideoExplorer.app.app_version import (
     format_version_for_display,
 )
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -138,7 +139,7 @@ class SettingsFilterTab(SettingsBaseTab):
         self._refresh_errors: list[str] = []
         self._refresh_succeeded = False
         self._import_result: tuple[int, list[str]] | None = None
-        self._filtered_filters: list[dict[str, Any]] = []
+        self._filtered_filters: list[SavedFilterRecord] = []
         # Keeps the non-blocking dialog alive while it is open
         self._active_dialog: FilterCriteriaDialog | None = None
         # Sorting state for the filter list table
@@ -584,7 +585,7 @@ class SettingsFilterTab(SettingsBaseTab):
             popup.move(pos)
         popup.show()
 
-    def _matches_search(self, filter_cfg: dict[str, Any]) -> bool:
+    def _matches_search(self, filter_cfg: SavedFilterRecord) -> bool:
         """Check if a filter matches the current search criteria."""
         name = filter_cfg.get("name", "").lower()
         filters = filter_cfg.get("filters", [])
@@ -831,7 +832,7 @@ class SettingsFilterTab(SettingsBaseTab):
         store = getattr(self.state, "filter_store", None)
         return store if isinstance(store, DbFilters) else None
 
-    def _display_count(self, filter_cfg: dict[str, Any]) -> int | None:
+    def _display_count(self, filter_cfg: SavedFilterRecord) -> int | None:
         store = self._filter_store()
         if store is None:
             count = filter_cfg.get("total_count")
@@ -841,18 +842,18 @@ class SettingsFilterTab(SettingsBaseTab):
             getattr(self.state, "selected_media_folders", []),
         )
 
-    def _sort_count_key(self, filter_cfg: dict[str, Any]) -> tuple[bool, int]:
+    def _sort_count_key(self, filter_cfg: SavedFilterRecord) -> tuple[bool, int]:
         count = self._display_count(filter_cfg)
         return count is not None, count or 0
 
     @staticmethod
-    def _criteria_count_key(filter_cfg: dict[str, Any]) -> int:
+    def _criteria_count_key(filter_cfg: SavedFilterRecord) -> int:
         return len(filter_cfg.get("filters", []))
 
     def _on_media_folder_selection_changed(self, _folders: object = None) -> None:
         self._refresh_filter_list()
 
-    def _ordered_saved_filters(self) -> list[dict[str, Any]]:
+    def _ordered_saved_filters(self) -> list[SavedFilterRecord]:
         filters = list(self.state.saved_filters)
         if self._sort_column == self.COL_NAME:
             filters.sort(
@@ -1092,7 +1093,7 @@ class SettingsFilterTab(SettingsBaseTab):
             return
         self.open_edit_dialog(self._filtered_filters[row])
 
-    def open_edit_dialog(self, filter_cfg: dict[str, Any]) -> None:
+    def open_edit_dialog(self, filter_cfg: SavedFilterRecord) -> None:
         original_name = str(filter_cfg.get("name", ""))
         store = self._filter_store()
         is_system = filter_cfg.get("is_system", False)

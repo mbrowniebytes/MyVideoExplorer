@@ -317,6 +317,7 @@ class TestCompareTableModelPagination:
 
         # Navigate to next page
         assert model.next_page() is True
+        model.wait_for_page()
         assert model.rowCount() == PAGE_SIZE * 2
         assert model.data(model.index(0, 1)) == "Title 149"
         assert model.data(model.index(1, 1)) == "Compare 149"
@@ -327,6 +328,7 @@ class TestCompareTableModelPagination:
 
         # Navigate to last page
         assert model.next_page() is True
+        model.wait_for_page()
         # Last page: 50 DB rows → 100 display rows (paired)
         assert model.rowCount() == 50 * 2
         assert model.data(model.index(0, 1)) == "Title 049"
@@ -341,11 +343,13 @@ class TestCompareTableModelPagination:
 
         # Go back
         assert model.prev_page() is True
+        model.wait_for_page()
         current_page, _ = model.page_info()
         assert current_page == 1
 
         # Go back to start
         assert model.prev_page() is True
+        model.wait_for_page()
         current_page, _ = model.page_info()
         assert current_page == 0
 
@@ -354,17 +358,20 @@ class TestCompareTableModelPagination:
 
         model.set_status_filters(["match"])
         model.set_search_query("Title 149")
+        model.wait_for_page()
         assert [model.data(model.index(row, 1)) for row in range(model.rowCount())] == [
             "Title 149",
             "Compare 149",
         ]
 
         model.set_search_query("not present")
+        model.wait_for_page()
         assert model.rowCount() == 0
         assert model.query_error == ""
 
         model.set_search_query("")
         model.sort(1, Qt.SortOrder.AscendingOrder)
+        model.wait_for_page()
         assert [model.data(model.index(row, 1)) for row in range(4)] == [
             "Title 000",
             "Compare 000",
@@ -372,6 +379,7 @@ class TestCompareTableModelPagination:
             "Compare 001",
         ]
         model.sort(1, Qt.SortOrder.DescendingOrder)
+        model.wait_for_page()
         assert [model.data(model.index(row, 1)) for row in range(4)] == [
             "Title 249",
             "Compare 249",
@@ -440,9 +448,11 @@ class TestCompareTableModelPagination:
         )
 
         model.set_status_filters(["missing"])
+        model.wait_for_page()
         assert model.rowCount() == 2
         assert model.query_error == ""
         model.set_status_filters(["match"])
+        model.wait_for_page()
         assert model.rowCount() == 0
         assert model.query_error == ""
 
@@ -450,13 +460,30 @@ class TestCompareTableModelPagination:
 class TestCompareTableModelFiltering:
     """Test filtering functionality."""
 
+    def test_model_should_ignore_superseded_page_result(self, compare_model):
+        compare_model.set_search_query("Inception")
+        compare_model.set_search_query("not present")
+        compare_model.wait_for_page()
+
+        assert compare_model.rowCount() == 0
+        assert compare_model.query_error == ""
+
+    def test_model_should_cancel_page_when_shutdown(self, compare_model):
+        compare_model.set_search_query("Inception")
+        compare_model.shutdown()
+        compare_model.wait_for_page()
+
+        assert compare_model._active_page_worker is None
+
     def test_model_should_filter_by_status(self, compare_model, compared_db):
         total_before = compare_model.rowCount()
 
         compare_model.set_status_filter("missing")
+        compare_model.wait_for_page()
         missing_count = compare_model.rowCount()
 
         compare_model.set_status_filter("")
+        compare_model.wait_for_page()
         all_count = compare_model.rowCount()
 
         assert all_count == total_before
@@ -466,6 +493,7 @@ class TestCompareTableModelFiltering:
         total_before = compare_model.rowCount()
 
         compare_model.set_show_missing(False)
+        compare_model.wait_for_page()
         without_missing = compare_model.rowCount()
 
         conn = duckdb.connect(str(compared_db))
@@ -484,19 +512,23 @@ class TestCompareTableModelFiltering:
 
     def test_model_should_search_by_title(self, compare_model):
         compare_model.set_search_query("Inception")
+        compare_model.wait_for_page()
         inception_count = compare_model.rowCount()
         assert inception_count >= 0
 
         compare_model.set_search_query("")
+        compare_model.wait_for_page()
         all_count = compare_model.rowCount()
         assert all_count >= inception_count
 
     def test_model_should_search_case_insensitive(self, compare_model):
         """Verify search is case-insensitive."""
         compare_model.set_search_query("inception")
+        compare_model.wait_for_page()
         lower_count = compare_model.rowCount()
 
         compare_model.set_search_query("Inception")
+        compare_model.wait_for_page()
         upper_count = compare_model.rowCount()
 
         # Both should return the same results
@@ -506,20 +538,25 @@ class TestCompareTableModelFiltering:
         """Verify search works across all text columns, not just title."""
         # Search by codec
         compare_model.set_search_query("h264")
+        compare_model.wait_for_page()
         codec_count = compare_model.rowCount()
         assert codec_count >= 0
 
         compare_model.set_search_query("")
+        compare_model.wait_for_page()
 
     def test_model_should_filter_by_multiple_statuses(self, compare_model):
         """Verify multi-status filtering works."""
         compare_model.set_status_filters(["missing"])
+        compare_model.wait_for_page()
         missing_count = compare_model.rowCount()
 
         compare_model.set_status_filters(["match", "similar"])
+        compare_model.wait_for_page()
         matched_count = compare_model.rowCount()
 
         compare_model.set_status_filters([])
+        compare_model.wait_for_page()
         all_count = compare_model.rowCount()
 
         assert all_count >= missing_count
@@ -528,11 +565,13 @@ class TestCompareTableModelFiltering:
     def test_model_should_combine_filters(self, compare_model):
         compare_model.set_status_filter("missing")
         compare_model.set_show_missing(False)
+        compare_model.wait_for_page()
         # Show missing = False should override status filter for missing
         compare_model.rowCount()
 
         compare_model.set_show_missing(True)
         compare_model.set_status_filter("missing")
+        compare_model.wait_for_page()
         missing_count = compare_model.rowCount()
 
         assert missing_count >= 0
@@ -567,6 +606,7 @@ class TestCompareTableModelSorting:
     def test_model_should_sort_by_status_ascending(self, compare_model):
         # Sort by status ascending (column 3)
         compare_model.sort(3, Qt.SortOrder.AscendingOrder)
+        compare_model.wait_for_page()
 
         statuses = []
         for row in range(compare_model.rowCount()):
@@ -586,6 +626,7 @@ class TestCompareTableModelSorting:
     def test_model_should_sort_by_status_descending(self, compare_model):
         # Sort by status descending (column 3)
         compare_model.sort(3, Qt.SortOrder.DescendingOrder)
+        compare_model.wait_for_page()
 
         statuses = []
         for row in range(compare_model.rowCount()):
@@ -601,6 +642,7 @@ class TestCompareTableModelSorting:
     def test_model_should_sort_by_title_ascending(self, compare_model):
         # Sort by title ascending (column 1)
         compare_model.sort(1, Qt.SortOrder.AscendingOrder)
+        compare_model.wait_for_page()
 
         titles = []
         for row in range(compare_model.rowCount()):

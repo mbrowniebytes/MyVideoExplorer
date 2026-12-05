@@ -1,9 +1,27 @@
 # Copilot Maintainability Review Checklist
 
-Status: in progress
+Status: complete
 
 ## Whole-app review checkpoint
 
+- Review plan:
+  1. Reconcile source/test inventory and direct coverage with the current
+     checkout; keep the synthesis partial unless every feature folder has a
+     current completed report.
+  2. Target entry, lifecycle, composition, signal, operation, database,
+     settings, media navigation, metadata, comparison, player, theme, and
+     shared utility boundaries.
+  3. Verify only evidence-backed findings against current source and tests;
+     record package-level coverage and independent cross-app risks.
+  4. Update `doc/reviews/copilot-whole-app.md` with coverage accounting,
+     findings, omitted areas, and a highest-value next action.
+  5. Preserve this tracker as the sole unresolved checklist. Do not implement
+     application code or run `git add` / `git commit`.
+- Active review work: `[X]` reconstructed a current partial whole-app synthesis
+  and reconcile the 21 feature/package folders against direct source and test
+  evidence.
+- Current quality gate checkpoint: `.venv` Ruff lint passed, Ruff formatting
+  passed, `.venv` ty check passed, and the headless pytest suite passed.
 - Coverage is partial. The current source inventory contains 21 immediate
   feature folders, 159 production Python files, and 107 test Python files.
 - A full test run is now verified: `ci.ps1 test` passed 959 tests. Focused
@@ -45,7 +63,47 @@ Status: in progress
 
 ## Unresolved review work
 
+No unresolved implementation items remain in the canonical Copilot checklist.
+
 ## Completed work
+
+- [x] [P3] Normalize module and path conventions across remaining drift.
+  Added `from __future__ import annotations` to every production Python module
+  that omitted it. Updated `same_media_database_path()` to delegate to
+  `FileUtils.path_identity()` instead of `resolve()` plus `os.path.normcase`.
+  Added a shared identity compatibility test.
+  Evidence: `src/MyVideoExplorer/`,
+  `src/MyVideoExplorer/settings/settings_media_db.py`,
+  `test/settings/test_media_db_name.py`.
+  Validation: no production module remains without the future import; focused
+  media database/path suite passed; Ruff, formatting, and ty pass.
+
+- [x] [P2] Replace repeated unbounded operation payloads and name saved-filter
+  persistence shapes. Added immutable `SearchOperationResult` and
+  `PlaylistOperationResult` dataclasses and removed tuple casting from the
+  app-operation coordinator. Added named `SavedFilterRecord` and
+  `ManualFilterItem` aliases at the filter catalog boundary; legacy JSON
+  dictionaries remain accepted at persistence/import adapters.
+  Evidence: `src/MyVideoExplorer/app_operations/app_operation_result.py`,
+  `src/MyVideoExplorer/app_operations/app_operation_coordinator.py`,
+  `src/MyVideoExplorer/db/models/saved_filter.py`,
+  `src/MyVideoExplorer/db/db_filters.py`,
+  `test/app_operations/test_app_operation_coordinator.py`.
+  Validation: operation, database-filter, filter-import, and folder-filter
+  suites passed; ty and Ruff pass.
+
+- [x] [P2] Workerize `CompareTableModel._load_page()` and protect paged DuckDB
+  reads from stale or close-time results. Added `ComparePageWorker` for count
+  and page queries, request-ID stale-result suppression, DuckDB connection
+  interruption, and model/tab close cancellation. Added initial synchronous
+  loading compatibility and a page-loaded signal for pagination updates.
+  Evidence: `src/MyVideoExplorer/compare/compare_worker.py`,
+  `src/MyVideoExplorer/compare/compare_model.py`,
+  `src/MyVideoExplorer/compare/compare_tab.py`,
+  `test/compare/test_compare_model.py`,
+  `test/compare/test_compare_tab.py`.
+  Validation: compare model/tab suites pass; added stale supersession and
+  shutdown coverage. Ruff and `ty check` pass.
 
 - [x] [P2] Consolidate repeated inline icon/progress styles.
   Added shared transparent-icon, colored-close-icon, and transparent-progress
