@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     parse_last_played_filter_value,
     parse_qty_filter_value,
     tag_filter_requires_all_exact,
+    validate_filter_criteria,
 )
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
@@ -45,11 +47,11 @@ class FolderFilterEngine:
         items: list[FileUtilModel],
         filters: Sequence[FilterCriterion],
     ) -> list[FileUtilModel]:
+        validate_filter_criteria(filters)
         if not filters:
             return self._default_folders(items)
 
         # Separate and group items by directory
-        from collections import defaultdict
 
         dir_items: list[FileUtilModel] = []
         dir_by_path: dict[str, FileUtilModel] = {}

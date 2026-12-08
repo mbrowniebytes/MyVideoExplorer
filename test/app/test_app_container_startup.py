@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
+from MyVideoExplorer.app import app_container as app_container_module
 from MyVideoExplorer.app.app_container import AppContainer
 from MyVideoExplorer.app.app_signals_model import SignalPayload
 
@@ -70,6 +72,20 @@ def test_play_history_should_record_only_after_player_process_starts(
 
     container.video_player.video_launch_started.emit(file_path)
     container.db_play_history.record_playback.assert_called_once_with(file_path)
+
+
+def test_app_container_should_inject_settings_state_into_media_info_side_view(
+    container_patches,
+):
+    QApplication.instance() or QApplication([])
+    patches, _mock_log = container_patches
+    _, container = _make_container(patches)
+
+    media_info_side_view = cast(MagicMock, app_container_module.MediaInfoSideView)
+    _args, kwargs = media_info_side_view.call_args
+
+    assert kwargs["settings_state"] is container.settings.settings_data_model
+    assert kwargs["tag_state"] is container.settings.settings_data_model
 
 
 def test_app_container_should_close_partial_resources_when_initialization_fails(

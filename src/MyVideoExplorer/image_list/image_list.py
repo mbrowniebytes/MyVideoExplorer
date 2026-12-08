@@ -191,6 +191,8 @@ class ImageList(QWidget, ThemableMixin):
         self.image_list_view.build_nfo(nfo)
 
     def _reset_image_state(self) -> None:
+        self._image_scan_generation += 1
+        self._cancel_active_image_scan()
         self.images = []
         self.selected_image_index = -1
         self.selected_image_path = ""
@@ -292,6 +294,7 @@ class ImageList(QWidget, ThemableMixin):
                 return
             self._active_image_scan = None
             self._active_image_scan_cancel_event = None
+            self._reset_image_state()
             self.log_util.error(f"Failed to discover images in {folder_path}: {error}")
             self.image_list_view.show_empty_state()
 

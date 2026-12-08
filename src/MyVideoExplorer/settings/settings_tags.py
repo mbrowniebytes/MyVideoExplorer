@@ -50,6 +50,7 @@ class SettingsTagsTab(SettingsBaseTab):
 
         self._export_worker: SettingsExportWorker | None = None
         self._import_worker: SettingsImportWorker | None = None
+        self._import_persist_error: str | None = None
         self._export_btn: ActionButton
         self._import_btn: ActionButton
         self._progress_bar: QProgressBar | None = None
@@ -146,6 +147,7 @@ class SettingsTagsTab(SettingsBaseTab):
         )
         if not file_path:
             return
+        self._import_persist_error = None
         self._set_export_import_enabled(False)
         worker = SettingsImportWorker(Path(file_path), TagsExportPayload)
         self._import_worker = worker
@@ -163,20 +165,32 @@ class SettingsTagsTab(SettingsBaseTab):
     def _on_import_data_ready(self, data: TagsExportPayload) -> None:
         """Apply the validated import data to the tag store."""
         tags_data = [{"tag": t.tag, "color": t.color} for t in data.tags]
-        if self.tag_store is not None:
-            self._import_to_store(tags_data, self.tag_store)
-        else:
-            self._import_to_state(tags_data)
-        # Refresh the tag cloud display
-        if hasattr(self.tag_cloud_settings, "refresh"):
-            self.tag_cloud_settings.refresh()
+        try:
+            if self.tag_store is not None:
+                failed_tags = self._import_to_store(tags_data, self.tag_store)
+                if failed_tags:
+                    self._import_persist_error = (
+                        self.lang.ui.settings.tags.import_write_failed.format(
+                            tags=", ".join(failed_tags)
+                        )
+                    )
+            else:
+                self._import_to_state(tags_data)
+        except Exception as error:
+            self._import_persist_error = str(error)
+            if self.log_util is not None:
+                self.log_util.error(f"Failed to save imported tags: {error}")
+        finally:
+            if hasattr(self.tag_cloud_settings, "refresh"):
+                self.tag_cloud_settings.refresh()
 
     def _import_to_store(
         self, tags_data: list[dict[str, Any]], tag_store: DbTags
-    ) -> None:
-        """Import tags into the DbTags store, treating duplicates as updates."""
+    ) -> list[str]:
+        """Import tags and return names rejected by the DbTags store."""
         existing = tag_store.list_tags()
         existing_map: dict[str, str] = {t["tag"].casefold(): t["tag"] for t in existing}
+        failed_tags: list[str] = []
         for t in tags_data:
             name = t.get("tag", "").strip()
             color = t.get("color", "#808080")
@@ -184,10 +198,15 @@ class SettingsTagsTab(SettingsBaseTab):
                 continue
             if name.casefold() in existing_map:
                 # Update existing tag's color
-                tag_store.set_tag_color(name, color)
+                saved = tag_store.set_tag_color(name, color)
             else:
                 # Add new tag
-                tag_store.add_catalog_tag(name, color)
+                saved = tag_store.add_catalog_tag(name, color)
+            if not saved:
+                failed_tags.append(name)
+            else:
+                existing_map[name.casefold()] = name
+        return failed_tags
 
     def _import_to_state(self, tags_data: list[dict[str, Any]]) -> None:
         """Import tags into the in-memory state, treating duplicates as updates."""
@@ -214,11 +233,19 @@ class SettingsTagsTab(SettingsBaseTab):
         self._hide_progress()
         self._import_worker = None
         self._set_export_import_enabled(True)
-        QMessageBox.information(
-            self,
-            self.lang.ui.settings.tags.import_complete,
-            self.lang.ui.settings.tags.import_complete_msg,
-        )
+        if self._import_persist_error:
+            QMessageBox.critical(
+                self,
+                self.lang.ui.settings.tags.import_failed,
+                self._import_persist_error,
+            )
+        else:
+            QMessageBox.information(
+                self,
+                self.lang.ui.settings.tags.import_complete,
+                self.lang.ui.settings.tags.import_complete_msg,
+            )
+        self._import_persist_error = None
 
     def _on_import_failed(self, error_msg: str) -> None:
         self._hide_progress()

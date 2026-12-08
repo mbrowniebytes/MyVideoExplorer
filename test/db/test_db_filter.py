@@ -9,6 +9,7 @@ from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    FilterCriteriaValidationError,
     decode_custom_filter_value,
     encode_custom_filter_value,
     parse_last_played_filter_value,
@@ -106,6 +107,28 @@ def test_build_query_single_and_multiple():
     assert "AND" in sql
     assert "sci-fi" in params
     assert 1999 in params
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        [{"filter": "unsupported", "value": "text"}],
+        [{"filter": "year", "value": "custom|~|2020"}],
+        [{"filter": "qty played", "value": "not-a-quantity"}],
+    ],
+)
+def test_build_query_invalid_criteria_should_be_rejected(filters):
+    with pytest.raises(FilterCriteriaValidationError):
+        DbFilter(MagicMock()).build_query(filters)
+
+
+def test_folder_count_invalid_criteria_should_be_rejected_before_database_access():
+    db_filter = DbFilter(MagicMock(media_configs=[]))
+
+    with pytest.raises(FilterCriteriaValidationError):
+        db_filter.count_filtered_media_folders(
+            [{"filter": "unsupported", "value": "text"}]
+        )
 
 
 def test_filter_by_genre(test_media_db):

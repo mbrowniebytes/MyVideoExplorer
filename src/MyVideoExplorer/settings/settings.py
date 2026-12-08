@@ -168,6 +168,9 @@ class Settings(QWidget, ThemableMixin):
             self._media_settings_tab.library_scan_succeeded.connect(
                 self._filter_settings_tab.validate_manual_items_after_scan
             )
+            self._media_settings_tab.library_scan_succeeded.connect(
+                self._on_library_scan_succeeded
+            )
             self._tags_settings_tab = SettingsTagsTab(
                 self.settings_data_model,
                 self.log_util,
@@ -246,6 +249,13 @@ class Settings(QWidget, ThemableMixin):
             tab.changed.connect(lambda _, t=tab: self._mark_tab_dirty(t))
             tab.saved.connect(self._check_all_tabs_saved)
         self._signals_connected = True
+
+    def _on_library_scan_succeeded(self, _media_config: dict) -> None:
+        """Refresh cached tag usage after a media scan has committed."""
+        if self._tag_store is not None:
+            self._tag_store.invalidate_tag_counts()
+        if self._tags_settings_tab is not None:
+            self._tags_settings_tab.tag_cloud_settings.refresh()
 
     def _mark_tab_dirty(self, tab: SettingsBaseTab) -> None:
         """Marks a specific tab as dirty and notifies the container."""

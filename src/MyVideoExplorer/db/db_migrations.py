@@ -9,6 +9,7 @@ from typing import Literal
 
 import duckdb
 
+from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
@@ -120,6 +121,7 @@ class DbMigrations:
             return cls._migration_locks.setdefault(resolved_path, threading.Lock())
 
     def _run_migrations_locked(self) -> None:
+        database_existed = Path(self.db_path).is_file()
         db_dir = Path(self.db_path).parent
         if db_dir != Path():
             db_dir.mkdir(parents=True, exist_ok=True)
@@ -183,26 +185,33 @@ class DbMigrations:
                 if header["db"] == self.db_type:
                     migration_files.append((path, header))
 
-            for migration_path, header in migration_files:
+            pending_migrations = [
+                (migration_path, header)
+                for migration_path, header in migration_files
+                if migration_path.name not in applied
+            ]
+            if database_existed and pending_migrations:
+                backup_database(self.db_path)
+
+            for migration_path, header in pending_migrations:
                 migration_file = migration_path.name
-                if migration_file not in applied:
-                    _logger.info(f"Applying migration: {migration_file}")
-                    pre_step_name = self._get_python_pre_step(header)
-                    with migration_path.open(encoding="utf-8") as f:
-                        sql = f.read()
-                    con.begin()
-                    try:
-                        if pre_step_name is not None:
-                            pre_step_dispatch[pre_step_name](con)
-                        con.execute(sql)
-                        con.execute(
-                            "INSERT INTO schema_migrations (version) VALUES (?)",
-                            (migration_file,),
-                        )
-                        con.commit()
-                    except BaseException:
-                        con.rollback()
-                        raise
+                _logger.info(f"Applying migration: {migration_file}")
+                pre_step_name = self._get_python_pre_step(header)
+                with migration_path.open(encoding="utf-8") as f:
+                    sql = f.read()
+                con.begin()
+                try:
+                    if pre_step_name is not None:
+                        pre_step_dispatch[pre_step_name](con)
+                    con.execute(sql)
+                    con.execute(
+                        "INSERT INTO schema_migrations (version) VALUES (?)",
+                        (migration_file,),
+                    )
+                    con.commit()
+                except BaseException:
+                    con.rollback()
+                    raise
         finally:
             con.close()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtTest import QSignalSpy
 
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_cloud_media import TagCloudMedia
@@ -105,3 +106,22 @@ def test_rejected_catalog_changes_should_keep_authoritative_media_tags(qtbot):
     media._popup.tag_removed.emit("Favorite")
     assert media._popup.operation_status_label.isVisible()
     assert media.tags == ["Favorite"]
+
+
+def test_committed_tag_creation_should_assign_when_snapshot_reload_fails(qtbot):
+    state = _TagState()
+    store = MagicMock()
+    store.list_tags.return_value = []
+    store.get_tag_counts.return_value = {}
+    store.add_catalog_tag.return_value = True
+    media = TagCloudMedia(state, store)
+    qtbot.addWidget(media)
+    media._reload_catalog_snapshot = MagicMock(
+        side_effect=RuntimeError("snapshot unavailable")
+    )
+    added = QSignalSpy(media.tag_added)
+
+    media._create_and_add_tag("NewTag")
+
+    store.add_catalog_tag.assert_called_once_with("NewTag")
+    assert added.count() == 1

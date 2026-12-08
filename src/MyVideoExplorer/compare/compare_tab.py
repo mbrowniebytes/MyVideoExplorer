@@ -291,11 +291,17 @@ class CompareTab(SettingsBaseTab):
             if idx >= 0:
                 self._compare_db_combo.setCurrentIndex(idx)
             self._update_compare_button_state()
+            self._query_error_label.clear()
+            self._query_error_label.setVisible(False)
             if self.log_util:
                 self.log_util.info(f"Imported compare database: {dest}")
         except Exception as e:
             if self.log_util:
                 self.log_util.error(f"Failed to import database: {e}")
+            self._query_error_label.setText(
+                self.lang.ui.compare.import_error.format(error=e)
+            )
+            self._query_error_label.setVisible(True)
 
     def _on_compare(self) -> None:
         """Handle compare button click."""

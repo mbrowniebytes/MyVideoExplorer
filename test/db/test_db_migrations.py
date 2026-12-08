@@ -48,6 +48,7 @@ def test_run_migrations_on_fresh_install(tmp_path):
         ("20261110_ffprobe_meta_tables.sql",),
         ("20261113_remove_ffprobe_foreign_keys.sql",),
         ("20261123_add_file_mtime_ns.sql",),
+        ("20261207_ffprobe_scan_complete.sql",),
     ]
     columns = {
         row[0]
@@ -58,6 +59,55 @@ def test_run_migrations_on_fresh_install(tmp_path):
     }
     assert {"qty_played", "last_played", "user_tags", "file_mtime_ns"}.issubset(columns)
     con.close()
+    assert not (tmp_path / "backups").exists()
+
+
+def test_existing_database_with_pending_migration_should_be_backed_up_first(
+    tmp_path,
+):
+    db_path = tmp_path / "existing.db"
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute("CREATE TABLE records (value INTEGER)")
+        con.execute("INSERT INTO records VALUES (42)")
+
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990102_add_status.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Add a status column\n"
+        "ALTER TABLE records ADD COLUMN status VARCHAR;\n",
+        encoding="utf-8",
+    )
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+
+    migration.run_migrations()
+
+    backup_path = next((tmp_path / "backups").glob("existing_*.db"))
+    with duckdb.connect(backup_path.as_posix(), read_only=True) as con:
+        columns = {
+            row[0]
+            for row in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'records'"
+            ).fetchall()
+        }
+        assert con.execute("SELECT value FROM records").fetchall() == [(42,)]
+    assert columns == {"value"}
+
+    with duckdb.connect(db_path.as_posix(), read_only=True) as con:
+        columns = {
+            row[0]
+            for row in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'records'"
+            ).fetchall()
+        }
+    assert columns == {"value", "status"}
 
 
 def test_migration_pre_step_failure_should_roll_back_and_allow_retry(

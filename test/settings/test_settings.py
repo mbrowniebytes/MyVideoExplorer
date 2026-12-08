@@ -97,6 +97,21 @@ class TestSettings:
         # Adjusting to actual Settings attribute if it exists, or just check media_configs
         assert len(settings.settings_data_model.media_configs) == 1
 
+    def test_library_scan_success_should_invalidate_and_refresh_tag_counts(
+        self, settings, monkeypatch
+    ):
+        tag_store = MagicMock()
+        settings.tag_store = tag_store
+        refresh = MagicMock()
+        monkeypatch.setattr(
+            settings.tags_settings_tab.tag_cloud_settings, "refresh", refresh
+        )
+
+        settings.media_settings_tab.library_scan_succeeded.emit({"label": "Test"})
+
+        tag_store.invalidate_tag_counts.assert_called_once_with()
+        refresh.assert_called_once_with()
+
     def test_settings_state_batch_filter_updates_should_emit_once(self, settings):
         state = settings.settings_data_model
         spy = QSignalSpy(state.settings_changed)

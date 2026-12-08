@@ -226,7 +226,10 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
         self.content_layout.addWidget(self.meta_widget, 0)
         self.content_layout.addWidget(self.nfo_widget, 1)
 
-        self._nfo_available = True
+        self._meta_available = False
+        self._nfo_available = False
+        self.meta_widget.hide()
+        self.nfo_widget.hide()
         self.meta_collapse_button.toggled.connect(self._set_meta_collapsed)
         self.header_widget.collapse_toggled.connect(self._set_nfo_collapsed)
         self.played_spin_box.valueChanged.connect(self.played_count_changed)
@@ -256,9 +259,16 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
 
     def set_nfo_available(self, available: bool) -> None:
         self._nfo_available = available
+        self.nfo_widget.setVisible(available)
         self.nfo_body_widget.setVisible(
             available and not self.header_widget.collapse_button.isChecked()
         )
+        self._set_column_widths()
+
+    def set_meta_available(self, available: bool) -> None:
+        self._meta_available = available
+        self.meta_widget.setVisible(available)
+        self._set_column_widths()
 
     def apply_default_collapse_states(
         self, nfo_collapsed: bool, meta_collapsed: bool
@@ -346,16 +356,21 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
         self._set_column_widths()
 
     def _set_column_widths(self) -> None:
-        meta_width = (
-            self.meta_collapse_button.width()
-            if self.meta_collapse_button.isChecked()
-            else self._meta_expanded_width
-        )
-        nfo_width = (
-            self.header_widget.collapse_button.width()
-            if self.header_widget.collapse_button.isChecked()
-            else self._nfo_expanded_width
-        )
+        meta_width = 0
+        if self._meta_available:
+            meta_width = (
+                self.meta_collapse_button.width()
+                if self.meta_collapse_button.isChecked()
+                else self._meta_expanded_width
+            )
+        nfo_width = 0
+        if self._nfo_available:
+            nfo_width = (
+                self.header_widget.collapse_button.width()
+                if self.header_widget.collapse_button.isChecked()
+                else self._nfo_expanded_width
+            )
         self.meta_widget.setFixedWidth(meta_width)
         self.nfo_widget.setFixedWidth(nfo_width)
-        self.column_widths_changed.emit(meta_width + nfo_width + 8)
+        column_spacing = 8 if self._meta_available and self._nfo_available else 0
+        self.column_widths_changed.emit(meta_width + nfo_width + column_spacing)

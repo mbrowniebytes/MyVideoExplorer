@@ -25,6 +25,7 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     parse_last_played_filter_value,
     parse_qty_filter_value,
     tag_filter_requires_all_exact,
+    validate_filter_criteria,
 )
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ class DbFilter:
 
     def build_query(self, filters: Sequence[FilterCriterion]) -> tuple[str, list[Any]]:
         """Construct a parameterized DuckDB SQL query from filter table criteria."""
+        validate_filter_criteria(filters)
         grouped: dict[str, list[Any]] = defaultdict(list)
         for f in filters:
             ftype = str(f.get("filter", "")).strip().casefold()
@@ -291,6 +293,7 @@ class DbFilter:
         self, filters: Sequence[FilterCriterion]
     ) -> dict[str, int]:
         """Count filtered folder rows independently in each configured media DB."""
+        validate_filter_criteria(filters)
         media_filters: set[str] = set()
         criteria = []
         for filter_item in filters:

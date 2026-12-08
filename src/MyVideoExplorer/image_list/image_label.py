@@ -20,8 +20,9 @@ class ImageLabel(QLabel):
         super().__init__(text, parent)
         self.log_util = log_util
 
-        self.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        self.setFont(QFont(APP_THEME.font_family, max(1, APP_THEME.font_size - 2)))
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setWordWrap(True)
         self.setStyleSheet(APP_THEME.label_qss())
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 

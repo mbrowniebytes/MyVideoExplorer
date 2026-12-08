@@ -4,10 +4,13 @@
 
 ### 2026-12-00
 
--settings
+- settings
   - filters
     - fix import filters
     - fix refresh all filters
+- media
+  - do not show meta section if no movie
+  - do not show nfo section if no nfo data
 - internal:
   - add json msgspec for faster, better defined import/export
   - update to python 3.15, pyside6 6.12, duckdb 2.0, and other packages

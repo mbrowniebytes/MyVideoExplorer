@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
-from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_state import FONT_SIZE_OPTIONS, SettingsState
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.logging.log_util import LogUtil
@@ -68,7 +68,7 @@ class SettingsUITab(SettingsBaseTab):
         # Font size
         self.font_size_combo = SelectComboBox(self)
         current_index = 0
-        for index, font_size in enumerate(range(15, 26)):
+        for index, font_size in enumerate(FONT_SIZE_OPTIONS):
             if font_size == APP_THEME.font_size:
                 current_index = index
             self.font_size_combo.addItem(str(font_size), font_size)

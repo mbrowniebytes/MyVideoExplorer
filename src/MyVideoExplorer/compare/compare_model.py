@@ -108,7 +108,7 @@ class CompareTableModel(QAbstractTableModel):
         self._active_page_worker: ComparePageWorker | None = None
         self._closed = False
         self.destroyed.connect(lambda *_args: self.shutdown())
-        self._load_page(initial=True)
+        self._load_page()
 
     @property
     def query_error(self) -> str:
@@ -680,7 +680,7 @@ class CompareTableModel(QAbstractTableModel):
             worker.cancel()
         self._active_page_worker = None
 
-    def _load_page(self, *, initial: bool = False) -> None:
+    def _load_page(self) -> None:
         """Start one background paged database query."""
         if self._closed:
             return
@@ -714,16 +714,6 @@ class CompareTableModel(QAbstractTableModel):
             worker._release_after_finish()
             self._active_page_worker = None
             self._apply_page_error(request_id, str(error))
-            return
-
-        if initial:
-            worker.wait(5000)
-            if worker.error is not None:
-                self._apply_page_error(request_id, worker.error)
-            elif not worker.isRunning():
-                self._apply_page_result(request_id, worker.total_count, worker.rows)
-            elif worker.isRunning():
-                _logger.warning("_load_page initial worker exceeded the wait timeout")
 
     @Slot(int, int, object)
     def _on_page_loaded(self, request_id: int, total_count: int, rows: object) -> None:

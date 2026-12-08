@@ -141,6 +141,10 @@ class DbScanUtil:
             con.execute(
                 db_query.DbQuery.FfprobeSubtitle.DELETE_BY_FILE, (media_file_id,)
             )
+            con.execute(
+                "UPDATE media_file SET ffprobe_scanned_at = NULL WHERE id = ?",
+                (media_file_id,),
+            )
 
         self._run_in_transaction(_delete)
 
@@ -201,6 +205,11 @@ class DbScanUtil:
                 if path not in current_paths or changed:
                     invalidated_ids.append(file_id)
             if invalidated_ids:
+                con.execute(
+                    "UPDATE media_file SET ffprobe_scanned_at = NULL "
+                    "WHERE id IN (SELECT unnest(?::BIGINT[]))",
+                    (invalidated_ids,),
+                )
                 for table in (
                     "media_file_video",
                     "media_file_audio",
@@ -240,6 +249,10 @@ class DbScanUtil:
                 if year is None or year <= 0:
                     year = FileUtil.extract_year_from_path(normalized_file_path)
 
+                score = metadata.get("score")
+                if isinstance(score, str):
+                    score = score.strip() or None
+
                 runtime = metadata.get("runtime")
                 if runtime == "" or runtime is None:
                     runtime = 0
@@ -262,7 +275,7 @@ class DbScanUtil:
                         Path(normalized_file_path).stem,
                         year,
                         metadata.get("plot"),
-                        metadata.get("score"),
+                        score,
                         metadata.get("rated"),
                         runtime,
                         self._normalize_array_value(metadata.get("tags")),

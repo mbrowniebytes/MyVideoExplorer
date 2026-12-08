@@ -265,6 +265,11 @@ class FfprobeUtil:
                     con.execute(db_query.DbQuery.FfprobeAudio.UPSERT, row)
                 for row in subtitle_rows:
                     con.execute(db_query.DbQuery.FfprobeSubtitle.UPSERT, row)
+                con.execute(
+                    "UPDATE media_file SET ffprobe_scanned_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ?",
+                    (media_file_id,),
+                )
 
             self._run_in_transaction(_upsert)
         except Exception:
@@ -294,7 +299,7 @@ class FfprobeUtil:
         return streams
 
     def get_scanned_file_ids(self) -> set[int]:
-        """Return media_file_ids that already have video metadata rows."""
+        """Return media file IDs with a successfully completed probe."""
         try:
             with duckdb.connect(self.db_path) as con:
                 rows = con.execute(
@@ -325,6 +330,10 @@ class FfprobeUtil:
             con.execute(db_query.DbQuery.FfprobeAudio.DELETE_BY_FILE, (media_file_id,))
             con.execute(
                 db_query.DbQuery.FfprobeSubtitle.DELETE_BY_FILE, (media_file_id,)
+            )
+            con.execute(
+                "UPDATE media_file SET ffprobe_scanned_at = NULL WHERE id = ?",
+                (media_file_id,),
             )
 
         self._run_in_transaction(_delete)

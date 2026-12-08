@@ -436,7 +436,7 @@ class TagCloudMedia(QWidget):
             self._reload_catalog_snapshot()
         except Exception as error:
             self._report_operation_error(str(error))
-            return False
+            return True
         self._render_presentations()
         if self._popup is not None:
             self._popup.clear_operation_error()

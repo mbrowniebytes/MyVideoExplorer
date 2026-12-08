@@ -40,7 +40,11 @@ from MyVideoExplorer.utils.filesystem.file_util_worker import (
     FileScanFailure,
     FileScanHandle,
 )
-from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    FilterCriteriaValidationError,
+    FilterCriterion,
+    validate_filter_criteria,
+)
 from MyVideoExplorer.utils.media.media_constants import DEFAULT_GENRES
 from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
@@ -846,6 +850,11 @@ class FolderFilters(QWidget, ThemableMixin):
 
         filters = deepcopy(self.filter_table.collect_filters())
         filters.extend(deepcopy(self.collect_media_filters()))
+        try:
+            validate_filter_criteria(filters)
+        except FilterCriteriaValidationError as error:
+            self.scan_failed.emit(str(error))
+            return
         db_enabled = self.settings.settings_data_model.db_enabled()
         sort_context = self._get_saved_filter_sort_context(db_enabled)
 
@@ -918,7 +927,18 @@ class FolderFilters(QWidget, ThemableMixin):
                 if not shiboken6.isValid(self) or request_id != self._filter_request_id:
                     return
                 items.extend(path_items)
-                run_scan(index + 1)
+                try:
+                    run_scan(index + 1)
+                except Exception as error:
+                    if (
+                        not shiboken6.isValid(self)
+                        or request_id != self._filter_request_id
+                    ):
+                        return
+                    self.log_util.error(
+                        f"Failed to process folder scan results: {error}"
+                    )
+                    self.scan_failed.emit(str(error))
 
             def folder_scan_failed(error: FileScanFailure) -> None:
                 nonlocal scan_finished

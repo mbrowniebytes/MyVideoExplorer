@@ -93,3 +93,13 @@ def test_component_signals_should_connect_to_interaction_handler():
     components[
         "image_list_view"
     ].title_widget.set_video_players.assert_called_once_with(player_configs)
+
+
+def test_video_launch_failure_should_route_to_interaction_handler():
+    wiring, components, _player_configs = _make_wiring()
+
+    wiring.wire_all_signals()
+
+    components["video_player"].video_launch_failed.connect.assert_called_once_with(
+        components["interaction_handler"]._on_video_launch_failed
+    )

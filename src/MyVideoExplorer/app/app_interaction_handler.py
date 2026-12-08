@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 
 from MyVideoExplorer.app.app_controller import AppController
@@ -237,6 +239,20 @@ class AppInteractionHandler:
             return
         if self.media_info_side_view.media_file_path == file_path:
             self.media_info_side_view.refresh_play_history()
+
+    def _on_video_launch_failed(self, request_path: str, error: str) -> None:
+        """Show a short, non-modal playback outcome in the main window."""
+        target = Path(request_path).name or request_path
+        if error.startswith("No video file found"):
+            message = f"No video file found in {target}."
+            duration_ms = 5000
+        else:
+            message = f"Unable to play {target}: {error}"
+            duration_ms = 10000
+
+        status_bar = getattr(self.folder_list.window(), "statusBar", None)
+        if callable(status_bar):
+            status_bar().showMessage(message, duration_ms)
 
     def _on_filtered_items(
         self,

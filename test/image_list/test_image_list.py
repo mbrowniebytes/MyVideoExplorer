@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -278,6 +279,49 @@ class TestImageList:
         image_list.set_selected_image("")
         assert image_list.selected_image_path == ""
         image_list.image_list_view.load_pixmap.assert_called_with(None)
+
+    def test_clear_selection_during_scan_should_ignore_stale_result(
+        self, image_list, monkeypatch, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        scan_started = threading.Event()
+        finish_scan = threading.Event()
+
+        def get_images_from_folder(_folder_path):
+            scan_started.set()
+            assert finish_scan.wait(timeout=2)
+            return ["stale.jpg"], ""
+
+        image_list.file_util.get_images_from_folder.side_effect = get_images_from_folder
+        image_list.update_image_from_folder("/media/old")
+        assert scan_started.wait(timeout=2)
+
+        image_list.set_selected_image("")
+        finish_scan.set()
+        qtbot.waitUntil(lambda: not image_list._retained_image_scans, timeout=2000)
+        qtbot.wait(10)
+
+        assert image_list.images == []
+        assert image_list.selected_image_index == -1
+        assert image_list.selected_image_path == ""
+
+    def test_failed_scan_should_clear_previous_image_model(
+        self, image_list, monkeypatch, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.images = ["old.jpg"]
+        image_list.selected_image_index = 0
+        image_list.selected_image_path = "old.jpg"
+        image_list.file_util.get_images_from_folder.side_effect = RuntimeError(
+            "scan failed"
+        )
+
+        image_list.update_image_from_folder("/media/new")
+        qtbot.waitUntil(lambda: image_list._active_image_scan is None, timeout=2000)
+
+        assert image_list.images == []
+        assert image_list.selected_image_index == -1
+        assert image_list.selected_image_path == ""
 
     def test_apply_theme_should_propagate_to_view(self, image_list):
         image_list.apply_theme()

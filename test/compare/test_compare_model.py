@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import duckdb
 import pytest
 from PySide6.QtCore import Qt
 
+from MyVideoExplorer.compare import compare_model as compare_model_module
 from MyVideoExplorer.compare.compare_model import (
     COMPARE_COLUMNS,
     PAGE_SIZE,
@@ -42,11 +44,27 @@ def compared_db(local_test_db, compare_test_db):
 @pytest.fixture
 def compare_model(compared_db):
     """Create a CompareTableModel from the compared database."""
-    return CompareTableModel(Path(compared_db))
+    model = CompareTableModel(Path(compared_db))
+    model.wait_for_page()
+    return model
 
 
 class TestCompareTableModelBasic:
     """Test basic table model functionality."""
+
+    def test_initial_page_should_start_without_waiting(self, tmp_path, monkeypatch):
+        worker = MagicMock()
+        worker.error = None
+        worker.isRunning.return_value = True
+        monkeypatch.setattr(
+            compare_model_module, "ComparePageWorker", lambda *_args: worker
+        )
+
+        model = CompareTableModel(tmp_path / "compare.db")
+
+        worker.wait.assert_not_called()
+        assert model._active_page_worker is worker
+        model.shutdown()
 
     def test_model_should_close_connection_after_query_failure(
         self, tmp_path, monkeypatch
@@ -81,6 +99,7 @@ class TestCompareTableModelBasic:
         monkeypatch.setattr(duckdb, "connect", connect_with_failure)
 
         model = CompareTableModel(db_path)
+        model.wait_for_page()
 
         assert model.rowCount() == 0
         assert "injected query failure" in model.query_error
@@ -139,6 +158,7 @@ class TestCompareTableModelBasic:
         connection.close()
 
         model = CompareTableModel(db_path)
+        model.wait_for_page()
 
         local_row = tuple(
             model.data(model.index(0, column)) for column in range(model.columnCount())
@@ -189,6 +209,7 @@ class TestCompareTableModelBasic:
         conn.close()
 
         model = CompareTableModel(db_path)
+        model.wait_for_page()
         assert model.rowCount() == 0
         assert model.query_error == ""
 
@@ -199,6 +220,7 @@ class TestCompareTableModelBasic:
         conn.close()
 
         model = CompareTableModel(db_path)
+        model.wait_for_page()
 
         assert model.rowCount() == 0
         assert "local_file_path" in model.query_error
@@ -304,6 +326,7 @@ class TestCompareTableModelPagination:
         conn.close()
 
         model = CompareTableModel(Path(db_path))
+        model.wait_for_page()
 
         # First page: 100 DB rows → 200 display rows (paired)
         assert model.rowCount() == PAGE_SIZE * 2
@@ -426,6 +449,7 @@ class TestCompareTableModelPagination:
         connection.close()
 
         model = CompareTableModel(db_path)
+        model.wait_for_page()
         local_row = tuple(
             model.data(model.index(0, column)) for column in range(model.columnCount())
         )
@@ -861,6 +885,7 @@ class TestCompareTableModelScoreAdjustment:
         conn.close()
 
         model = CompareTableModel(Path(db_path))
+        model.wait_for_page()
         assert model.rowCount() == 2  # 2 display rows for 1 DB row
 
         # Row 0 (Local) should have higher score than Row 1 (Compare)
@@ -920,6 +945,7 @@ class TestCompareTableModelScoreAdjustment:
         conn.close()
 
         model = CompareTableModel(Path(db_path))
+        model.wait_for_page()
         local_score = int(model.data(model.index(0, 4)))
         compare_score = int(model.data(model.index(1, 4)))
         assert local_score < compare_score, (
@@ -976,6 +1002,7 @@ class TestCompareTableModelScoreAdjustment:
         conn.close()
 
         model = CompareTableModel(Path(db_path))
+        model.wait_for_page()
         local_score = int(model.data(model.index(0, 4)))
         compare_score = int(model.data(model.index(1, 4)))
         assert local_score == compare_score == 95, (
@@ -1032,6 +1059,7 @@ class TestCompareTableModelScoreAdjustment:
         conn.close()
 
         model = CompareTableModel(Path(db_path))
+        model.wait_for_page()
         local_score = int(model.data(model.index(0, 4)))
         compare_score = int(model.data(model.index(1, 4)))
         assert 0 <= local_score <= 100, f"Local score {local_score} out of bounds"

@@ -28,8 +28,21 @@ class CustomFormatter(logging.Formatter):
         extra_info = getattr(record, "extra_info", {})
 
         extra = f" - {extra_info}" if extra_info else ""
+        formatted_message = (
+            f"{record.asctime} - {level:<7} - {message} [{caller}]{extra}"
+        )
 
-        return f"{record.asctime} - {level:<7} - {message} [{caller}]{extra}"
+        if record.exc_info:
+            if not record.exc_text:
+                record.exc_text = self.formatException(record.exc_info)
+            if record.exc_text:
+                formatted_message = f"{formatted_message}\n{record.exc_text}"
+        if record.stack_info:
+            formatted_message = (
+                f"{formatted_message}\n{self.formatStack(record.stack_info)}"
+            )
+
+        return formatted_message
 
 
 class DevelopmentConsoleHandler(logging.StreamHandler):
@@ -40,7 +53,8 @@ class DevelopmentConsoleHandler(logging.StreamHandler):
 
 # Define log directory and file paths
 BASE_PATH = FileUtils.normalize_path(Path().cwd())
-SRC_PATH = Path(BASE_PATH + "/MyVideoExplorer/")
+SRC_PATH = Path(__file__).resolve().parents[2]
+LOGGER_PATH = FileUtils.normalize_path(Path(__file__).resolve())
 LOG_DIR = Path("log")
 
 
@@ -113,7 +127,6 @@ class LogUtil:
 
         # Patterns to skip — anything outside MyVideoExplorer/ or in virtualenv
         skip_prefixes = [
-            "MyVideoExplorer/utils/log_util.py",
             ".venv/",
             "site-packages/",
             "/usr/lib/python",
@@ -121,7 +134,9 @@ class LogUtil:
 
         app_frame = None
         for frame in reversed(frames):
-            filename = FileUtils.normalize_path(frame.filename)
+            filename = FileUtils.normalize_path(Path(frame.filename).resolve())
+            if filename == LOGGER_PATH:
+                continue
 
             # Only accept frames that contain 'MyVideoExplorer/' — our application code
             if IS_DEVELOPMENT:
@@ -141,10 +156,12 @@ class LogUtil:
         full_path = FileUtils.normalize_path(app_frame.filename)
 
         if full_path.find("MyVideoExplorer/") != -1:
-            root_path = str(SRC_PATH)
+            root_path = FileUtils.normalize_path(str(SRC_PATH))
         else:
             root_path = str(BASE_PATH)
         root_path = FileUtils.normalize_path(root_path)
+        if not root_path.endswith("/"):
+            root_path += "/"
         rel_path = full_path.removeprefix(root_path) or "app"
 
         # Format as "filename@lineno"

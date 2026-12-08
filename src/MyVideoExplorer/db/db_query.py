@@ -60,7 +60,9 @@ class DbQuery:
                 modified_at = NOW()
         """
 
-        SELECT_SCANNED_IDS = "SELECT DISTINCT media_file_id FROM media_file_video"
+        SELECT_SCANNED_IDS = (
+            "SELECT id FROM media_file WHERE ffprobe_scanned_at IS NOT NULL"
+        )
 
         DELETE_BY_FILE = "DELETE FROM media_file_video WHERE media_file_id = ?"
 
@@ -125,23 +127,11 @@ class DbQuery:
     class FfprobeStats:
         SELECT = """
             SELECT
-                (SELECT COUNT(*) FROM (
-                    SELECT media_file_id FROM media_file_video
-                    UNION
-                    SELECT media_file_id FROM media_file_audio
-                    UNION
-                    SELECT media_file_id FROM media_file_subtitle
-                )),
+                (SELECT COUNT(*) FROM media_file WHERE ffprobe_scanned_at IS NOT NULL),
                 (SELECT COUNT(*) FROM media_file_video),
                 (SELECT COUNT(*) FROM media_file_audio),
                 (SELECT COUNT(*) FROM media_file_subtitle),
-                (SELECT MAX(modified_at) FROM (
-                    SELECT modified_at FROM media_file_video
-                    UNION ALL
-                    SELECT modified_at FROM media_file_audio
-                    UNION ALL
-                    SELECT modified_at FROM media_file_subtitle
-                ))
+                (SELECT MAX(ffprobe_scanned_at) FROM media_file)
         """
 
     class MediaPathStats:

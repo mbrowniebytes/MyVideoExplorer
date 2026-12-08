@@ -139,9 +139,10 @@ class _ImageListStrings:
             "Open Settings → Media and rescan your media folders."
         )
         self.no_image_found = (
-            "    No image found.\n"
-            "    Select a folder by Mouse Wheel over this area\n"
-            "    or by Selecting a folder in the Folder list to the left."
+            "No image found.\n"
+            "Use the mouse wheel to select a folder,\n"
+            "or choose one in the folder list\n"
+            "on the left."
         )
         self.loading = "Loading..."
         self.tooltip = (
@@ -310,7 +311,10 @@ class _SettingsAppStrings:
         self.media_group = "Media"
         self.app_group = "App"
         self.auto_select_folder = "Auto select folder"
-        self.auto_select_tooltip = "When Folder Nav list refreshes, either select the First Folder, or the Prior Folder"
+        self.auto_select_tooltip = (
+            "When Folder Nav list refreshes,\n"
+            "either select the First Folder, or the Prior Folder"
+        )
         self.first_folder = "First Folder"
         self.prior_folder = "Prior Folder"
         self.app_size = "App size"
@@ -357,8 +361,8 @@ class _SettingsMediaStrings:
         self.scan_all_tooltip = "Scan all configured media folders into the database"
         self.scan_in_progress_title = "Media Scan In Progress"
         self.scan_in_progress_message = (
-            "Wait for media scans and file operations to finish before changing "
-            "media folders."
+            "Wait for media scans and file operations to finish\n"
+            "before changing media folders."
         )
         self.invalid_media_config_title = "Invalid Media Settings"
         self.media_folders = "Media Folders"
@@ -452,7 +456,8 @@ class _SettingsFilterStrings:
         self.import_summary_msg = "{imported} {filter_word} imported successfully."
         self.import_partial_title = "Filter Import Partially Completed"
         self.import_partial_msg = (
-            "{imported} {filter_word} imported; {failed} {failure_word} failed:\n"
+            "{imported} {filter_word} imported\n"
+            "{failed} {failure_word} failed:\n"
             "{errors}"
         )
 
@@ -539,14 +544,14 @@ class _SettingsPlayerStrings:
         self.os_default_placeholder = "Provided by the operating system"
         self.executable_placeholder = "Full path to player executable"
         self.arguments_placeholder = (
-            "Optional launch arguments (for example: --fullscreen)"
+            "Optional launch arguments"
         )
         self.arguments_tooltip = (
-            "Arguments are passed to this player before the media file. "
-            'Quote values that contain spaces, for example: --profile "My Profile".'
+            "Arguments are passed to this player before the media file.\n"
+            'Quote values that contain spaces, for example: --fullscreen --profile "My Profile".'
         )
         self.os_default_args_tooltip = (
-            "Stored for reference; OS-default playback uses the system file association, "
+            "OS-default playback uses the system file association,\n"
             "which does not accept custom launch arguments."
         )
         self.browse_tooltip = "Browse for the player's executable."
@@ -567,6 +572,7 @@ class _SettingsTagsStrings:
         self.import_complete = "Import Complete"
         self.import_complete_msg = "Tags imported successfully."
         self.import_failed = "Import Failed"
+        self.import_write_failed = "Some imported tags could not be saved: {tags}"
 
 
 class _SettingsFilterGroupsStrings:
@@ -639,8 +645,9 @@ class _CompareStrings:
         self.next = "Next"
         self.page = "Page {current} / {total}"
         self.import_title = "Import Compare Database"
+        self.import_error = "Unable to import comparison database. Details: {error}"
         self.query_error = (
-            "Unable to load comparison results. Check that the selected database is "
+            "Unable to load comparison results. Check that the selected database is\n"
             "valid and contains a compatible compare_results table. Details: {error}"
         )
 

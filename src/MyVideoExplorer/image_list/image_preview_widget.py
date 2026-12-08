@@ -66,7 +66,7 @@ class ImagePreviewWidget(QWidget, ThemableMixin):
             self.image_label.setStyleSheet(APP_THEME.label_qss())
             self.image_label.setPixmap(QPixmap())
             self.image_label.setText("")
-            self.apply_scaled_pixmap()
+            self.resize_pixmap()
         except Exception as e:
             if self.log_util:
                 self.log_util.error(f"Error in load_pixmap: {e!s}")

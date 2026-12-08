@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, cast
@@ -15,6 +15,133 @@ COMPARISON_OPERATORS: frozenset[str] = frozenset({"=", "!=", ">", ">=", "<", "<=
 FilterValue = str | int | list[str] | tuple[str, ...] | set[str] | dict[str, Any]
 
 FilterCriterion = Mapping[str, FilterValue]
+
+SUPPORTED_FILTER_TYPES = frozenset(
+    {
+        "media",
+        "file",
+        "folder",
+        "last played",
+        "tag",
+        "qty played",
+        "nfo",
+        "actor",
+        "director",
+        "genre",
+        "title",
+        "year",
+    }
+)
+
+
+class FilterCriteriaValidationError(ValueError):
+    """Raised when saved or active filter criteria cannot be interpreted safely."""
+
+
+def validate_filter_criteria(filters: Sequence[FilterCriterion]) -> None:
+    """Reject criteria that either backend would otherwise ignore or misread."""
+    for index, criterion in enumerate(filters, start=1):
+        if not isinstance(criterion, Mapping):
+            raise FilterCriteriaValidationError(f"Criterion {index} must be an object.")
+        filter_name = criterion.get("filter")
+        if not isinstance(filter_name, str) or not filter_name.strip():
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} has no filter type."
+            )
+        filter_type = filter_name.strip().casefold()
+        if filter_type not in SUPPORTED_FILTER_TYPES:
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} uses unsupported filter type '{filter_name}'."
+            )
+
+        value = criterion.get("value")
+        if value is None:
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} ({filter_name}) has no value."
+            )
+        if filter_type == "tag":
+            _validate_tag_value(index, value)
+        elif filter_type in {"year", "qty played", "last played"}:
+            _validate_typed_values(index, filter_type, value)
+        else:
+            _validate_text_values(index, filter_name, value)
+
+
+def _validate_tag_value(index: int, value: Any) -> None:
+    if isinstance(value, dict):
+        if type(value.get("version")) is not int or value.get("version") != 1:
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} (tag) has an unsupported value version."
+            )
+        if value.get("match", TAG_MATCH_ANY_SUBSTRING) not in {
+            TAG_MATCH_ANY_SUBSTRING,
+            TAG_MATCH_ALL_EXACT,
+        }:
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} (tag) has an unsupported match mode."
+            )
+        raw_tags = value.get("tags")
+        if not isinstance(raw_tags, (list, tuple, set)):
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} (tag) must contain a list of tag names."
+            )
+        tags = list(raw_tags)
+    elif isinstance(value, str):
+        tags = decode_tag_filter_value(value)
+    elif isinstance(value, (list, tuple, set)):
+        tags = list(value)
+    else:
+        raise FilterCriteriaValidationError(
+            f"Criterion {index} (tag) has an invalid value."
+        )
+    if not tags or any(not isinstance(tag, str) or not tag.strip() for tag in tags):
+        raise FilterCriteriaValidationError(
+            f"Criterion {index} (tag) must contain non-empty tag names."
+        )
+
+
+def _validate_typed_values(index: int, filter_type: str, value: Any) -> None:
+    values = list(value) if isinstance(value, (list, tuple, set)) else [value]
+    if not values:
+        raise FilterCriteriaValidationError(
+            f"Criterion {index} ({filter_type}) has no values."
+        )
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, (str, int)):
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} ({filter_type}) has an invalid value."
+            )
+        text = str(item).strip()
+        if filter_type == "year":
+            parts = [part.strip() for part in text.replace(";", ",").split(",")]
+            valid = all(_is_valid_year(part) for part in parts)
+        elif filter_type == "qty played":
+            valid = parse_qty_filter_value(text) is not None
+        else:
+            valid = parse_last_played_filter_value(text) is not None
+        if not valid:
+            raise FilterCriteriaValidationError(
+                f"Criterion {index} ({filter_type}) has invalid value '{text}'."
+            )
+
+
+def _is_valid_year(value: str) -> bool:
+    custom = decode_custom_filter_value(value)
+    try:
+        int(custom.value if custom is not None else value)
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_text_values(index: int, filter_name: str, value: Any) -> None:
+    values = list(value) if isinstance(value, (list, tuple, set)) else [value]
+    if not values or any(
+        not isinstance(item, str) or not item.strip() for item in values
+    ):
+        raise FilterCriteriaValidationError(
+            f"Criterion {index} ({filter_name}) must contain non-empty text values."
+        )
 
 
 @dataclass(frozen=True)
@@ -158,7 +285,7 @@ def decode_tag_filter_value(value: Any) -> list[str]:
     elif isinstance(value, str):
         value = value.split(",")
 
-    if not isinstance(value, (list, tuple)):
+    if not isinstance(value, (list, tuple, set)):
         return []
     return [str(tag).strip() for tag in value if str(tag).strip()]
 

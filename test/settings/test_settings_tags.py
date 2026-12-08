@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import Qt
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QLineEdit, QToolButton
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.settings.export_schemas import TagItem, TagsExportPayload
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_tags import SettingsTagsTab
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
@@ -402,6 +403,31 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
     assert any(
         tag["tag"] == "NewTag" for tag in settings_tab.tag_cloud_settings.cloud.tags
     )
+
+
+def test_tag_import_rejected_write_should_report_failure(qtbot, monkeypatch):
+    store = MagicMock()
+    store.list_tags.return_value = []
+    store.get_tag_counts.return_value = {}
+    store.add_catalog_tag.return_value = False
+    tab = SettingsTagsTab(MagicMock(), MagicMock(), LangEn(), tag_store=store)
+    qtbot.addWidget(tab)
+
+    with (
+        patch("MyVideoExplorer.settings.settings_tags.QMessageBox.critical") as error,
+        patch(
+            "MyVideoExplorer.settings.settings_tags.QMessageBox.information"
+        ) as success,
+    ):
+        tab._on_import_data_ready(
+            TagsExportPayload(app_version="1.0", tags=[TagItem(tag="Rejected")])
+        )
+        tab._on_import_finished()
+
+    store.add_catalog_tag.assert_called_once_with("Rejected", "#808080")
+    error.assert_called_once()
+    assert "Rejected" in error.call_args.args[2]
+    success.assert_not_called()
 
 
 def test_tag_name_validation(qtbot, tmp_path, monkeypatch):

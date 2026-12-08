@@ -69,6 +69,17 @@ class TestDbScanUtil:
         assert data[0][1] == "video1"
         con.close()
 
+    def test_save_media_blank_score_should_store_null(self, db_util, db_path):
+        db_util.save_media(
+            [{"file_path": "/test/path/video.mp4", "metadata": {"score": ""}}],
+            "/test/path",
+        )
+
+        with duckdb.connect(db_path) as con:
+            score = con.execute("SELECT score FROM media_file").fetchone()
+
+        assert score == (None,)
+
     def test_save_media_cleanup_does_not_remove_sibling_roots(self, db_util, db_path):
         db_util.save_media(
             [{"file_path": "/media/movie.mp4", "metadata": {"title": "Movie"}}],
@@ -127,6 +138,7 @@ class TestDbScanUtil:
         db_util.save_media(records((unchanged, changed, removed)), str(media))
         with duckdb.connect(db_path) as con:
             ids = dict(con.execute("SELECT file_path, id FROM media_file").fetchall())
+            con.execute("UPDATE media_file SET ffprobe_scanned_at = CURRENT_TIMESTAMP")
             for table in (
                 "media_file_video",
                 "media_file_audio",
@@ -151,6 +163,9 @@ class TestDbScanUtil:
                 unchanged.as_posix(): ids[unchanged.as_posix()],
                 changed.as_posix(): ids[changed.as_posix()],
             }
+            assert con.execute(
+                "SELECT id FROM media_file WHERE ffprobe_scanned_at IS NOT NULL"
+            ).fetchall() == [(ids[unchanged.as_posix()],)]
             for table in (
                 "media_file_video",
                 "media_file_audio",
@@ -187,6 +202,11 @@ class TestDbScanUtil:
                     f"INSERT INTO {table} (id, media_file_id, stream_index) VALUES (?, ?, 0)",
                     (index, file_id),
                 )
+            con.execute(
+                "UPDATE media_file SET ffprobe_scanned_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (file_id,),
+            )
 
         previous_mtime = video.stat().st_mtime_ns
         video.write_bytes(b"other")

@@ -10,6 +10,7 @@ import duckdb
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItemModel
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QComboBox, QLabel, QToolButton
 
 from MyVideoExplorer.db.db_filter import DbFilter
@@ -25,6 +26,7 @@ from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    FilterCriteriaValidationError,
     encode_tag_filter_value,
 )
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
@@ -210,6 +212,78 @@ class TestFolderNavFilters:
             table.add_filter(filter_item["filter"], filter_item["value"])
 
         assert table.collect_filters() == expected
+
+    @pytest.mark.parametrize(
+        ("filter_type", "value"),
+        [
+            ("Qty Played", "custom|~|bad"),
+            ("Last Played", "custom|>|not-a-date"),
+            ("Tag", {"version": 2, "tags": ["Drama"]}),
+        ],
+    )
+    def test_invalid_filter_value_should_round_trip_without_normalizing(
+        self, qtbot, filter_type, value
+    ):
+        table = FolderFilterTable([], [], readonly=False)
+        qtbot.addWidget(table)
+        table.add_filter(filter_type, value)
+
+        assert table.collect_filters() == [{"filter": filter_type, "value": value}]
+
+    def test_invalid_filter_should_block_dialog_save(self, qtbot):
+        dialog = FilterCriteriaDialog(
+            genres=[],
+            media_configs=[],
+            filter_name="Broken",
+            filters=[{"filter": "Qty Played", "value": "not-a-quantity"}],
+        )
+        qtbot.addWidget(dialog)
+        saved = QSignalSpy(dialog.saved)
+
+        dialog._on_save()
+
+        assert saved.count() == 0
+        assert dialog._results_error_label is not None
+        assert "invalid value" in dialog._results_error_label.text().casefold()
+
+    def test_invalid_filter_should_not_start_folder_scan(self, nav_filters):
+        errors: list[str] = []
+        nav_filters.scan_failed.connect(errors.append)
+        nav_filters.file_util.get_files_from_path_async = MagicMock()
+        nav_filters.filter_table.add_filter("Unknown", "value")
+
+        nav_filters.apply_filters()
+
+        assert len(errors) == 1
+        assert "unsupported filter type" in errors[0].casefold()
+        nav_filters.file_util.get_files_from_path_async.assert_not_called()
+
+    def test_filter_result_processing_failure_should_emit_scan_error(self, nav_filters):
+        nav_filters.settings.settings_data_model.db_enabled.return_value = False
+        nav_filters.filter_table.collect_filters = MagicMock(return_value=[])
+        nav_filters.collect_media_filters = MagicMock(return_value=[])
+        nav_filters._apply_filters_internal = MagicMock(
+            side_effect=RuntimeError("result processing failed")
+        )
+        nav_filters.file_util.get_files_from_path_async.side_effect = (
+            lambda _path, on_complete, **_kwargs: on_complete([])
+        )
+        errors: list[str] = []
+        nav_filters.scan_failed.connect(errors.append)
+
+        nav_filters.apply_filters(on_complete=lambda _items: None)
+
+        assert errors == ["result processing failed"]
+        nav_filters.log_util.error.assert_called_once_with(
+            "Failed to process folder scan results: result processing failed"
+        )
+
+    def test_local_filter_engine_invalid_criteria_should_be_rejected(self):
+        engine = FolderFilterEngine(MagicMock(), MagicMock())
+        items = [FileUtilModel("dir", "Movie", "/media/Movie")]
+
+        with pytest.raises(FilterCriteriaValidationError):
+            engine.apply_filters(items, [{"filter": "unsupported", "value": "text"}])
 
     def test_exact_tag_mode_should_survive_saved_filter_table_edits(self, qtbot):
         table = FolderFilterTable([], [], readonly=False)

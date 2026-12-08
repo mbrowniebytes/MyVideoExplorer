@@ -51,6 +51,8 @@ DEFAULTS_FILTER_FILE = PACKAGE_CFG_DIR / "defaults_filter.json"
 SCAN_MEDIA_TIMEOUT_OPTIONS = (30, 60, 120, 300, 600)
 DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS = 120
 DEFAULT_SHOW_LOADING_SCREEN = True
+FONT_SIZE_OPTIONS = tuple(range(15, 26))
+DEFAULT_FONT_SIZE = 18
 
 VIDEO_PLAYER_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
     ("os_default", "OS default", True),
@@ -139,11 +141,19 @@ class SettingsState(QObject):
 
     @staticmethod
     def _apply_ui_settings(ui_data: dict[str, Any]) -> None:
-        APP_THEME.font_size = ui_data.get("font_size", APP_THEME.font_size)
+        APP_THEME.font_size = SettingsState._validated_font_size(
+            ui_data.get("font_size", DEFAULT_FONT_SIZE)
+        )
         APP_THEME.font_family = ui_data.get("app_font", APP_THEME.font_family)
         APP_THEME.indent_indicator = ui_data.get(
             "indent_indicator", APP_THEME.indent_indicator
         )
+
+    @staticmethod
+    def _validated_font_size(value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return DEFAULT_FONT_SIZE
+        return value if value in FONT_SIZE_OPTIONS else DEFAULT_FONT_SIZE
 
     def _ensure_defaults(self) -> None:
         """Create user settings dir and package defaults if they don't exist."""
@@ -167,7 +177,7 @@ class SettingsState(QObject):
             "meta_collapsed_by_default": self.meta_collapsed_by_default,
         }
         ui_defaults: dict[str, int | str] = {
-            "font_size": 18,
+            "font_size": DEFAULT_FONT_SIZE,
             "app_font": "Lato",
             "indent_indicator": "・",
         }
@@ -431,15 +441,7 @@ class SettingsState(QObject):
 
     def load_ui(self) -> None:
         """Reload UI settings from file."""
-        ui_data = self.json_util.load_json(DEFAULTS_UI_FILE)
-        if SETTINGS_UI_FILE.exists():
-            ui_data.update(self.json_util.load_json(SETTINGS_UI_FILE))
-
-        APP_THEME.font_size = ui_data.get("font_size", APP_THEME.font_size)
-        APP_THEME.font_family = ui_data.get("app_font", APP_THEME.font_family)
-        APP_THEME.indent_indicator = ui_data.get(
-            "indent_indicator", APP_THEME.indent_indicator
-        )
+        self._apply_ui_settings(self._load_ui_settings(self.json_util))
 
     def load_app(self) -> None:
         """Reload App settings from file."""

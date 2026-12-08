@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,11 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    FilterCriteriaValidationError,
+    FilterCriterion,
+    validate_filter_criteria,
+)
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (
@@ -680,6 +686,21 @@ class FilterCriteriaDialog(QDialog):
             )
             self._results_error_label.show()
 
+    def _criteria_are_valid(self, filters: Sequence[FilterCriterion]) -> bool:
+        try:
+            validate_filter_criteria(filters)
+        except FilterCriteriaValidationError as error:
+            if self._results_error_label is not None:
+                self._results_error_label.setText(
+                    self.lang.ui.filter_criteria.preview_error.format(error=error)
+                )
+                self._results_error_label.show()
+            return False
+        if self._results_error_label is not None:
+            self._results_error_label.clear()
+            self._results_error_label.hide()
+        return True
+
     def _cancel_preview_worker(self) -> None:
         worker = self._preview_worker
         self._preview_worker = None
@@ -923,6 +944,8 @@ class FilterCriteriaDialog(QDialog):
             if self._filter_table is not None
             else []
         )
+        if not self._criteria_are_valid(filters):
+            return
         self._results_timer.stop()
         if self._results_stale:
             self._refresh_results()
@@ -974,6 +997,8 @@ class FilterCriteriaDialog(QDialog):
             if self._filter_table is not None
             else []
         )
+        if not self._criteria_are_valid(filters):
+            return
         is_visible = (
             self._visible_checkbox.isChecked()
             if self._visible_checkbox is not None

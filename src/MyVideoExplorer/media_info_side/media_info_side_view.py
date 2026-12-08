@@ -27,7 +27,6 @@ from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.utils.text.str_util import StrUtil
 from MyVideoExplorer.utils.ui.ui_utils import UIUtils
-from MyVideoExplorer.widgets.labels.label_value_widget import LabelValueWidget
 
 
 class MediaInfoSideView(QWidget, ThemableMixin):
@@ -81,13 +80,6 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.side_content_widget.column_widths_changed.connect(self.setFixedWidth)
         self.side_content_widget.tag_cloud_widget.tag_clicked.connect(self.tag_clicked)
 
-        self.empty_nfo_placeholder_widget = LabelValueWidget(
-            name="",
-            value="No NFO data found",
-            orientation=Qt.Orientation.Vertical,
-            parent=self,
-        )
-
         self.plot_section = MediaInfoPlotSection(self.lang)
 
         self.media_info_side_layout = self._ui_utils.apply_compact_layout(
@@ -97,7 +89,6 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.media_info_side_layout.setContentsMargins(0, 10, 0, 5)
 
         self.media_info_side_layout.addWidget(self.side_content_widget)
-        self.media_info_side_layout.addWidget(self.empty_nfo_placeholder_widget)
 
         self.setMinimumWidth(200)
         self.setMaximumWidth(400)
@@ -146,10 +137,9 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.set_movie_info(None)
 
     def _clear_nfo_presentation(self) -> None:
-        self.side_content_widget.show()
         self.side_content_widget.set_nfo_available(False)
         self.plot_section.build("")
-        self.empty_nfo_placeholder_widget.show()
+        self._sync_side_content_visibility()
 
     def build_nfo(self, movie_info: dict | None) -> None:
         """Backward-compatible wrapper for updating from a movie info dictionary."""
@@ -172,10 +162,10 @@ class MediaInfoSideView(QWidget, ThemableMixin):
             self._clear_nfo_presentation()
             return
 
-        self._ensure_side_content_widget()
         self.side_content_widget.set_nfo_available(True)
         self.side_content_widget.update_from_movie_info(movie_info)
         self.plot_section.build(movie_info.get("plot", ""))
+        self._sync_side_content_visibility()
 
     def set_media_file_path(self, file_path: str | None) -> None:
         """Load play history for the currently selected video's indexed record."""
@@ -185,6 +175,8 @@ class MediaInfoSideView(QWidget, ThemableMixin):
             tag_widget.set_enabled(False)
             tag_widget.set_tags(None)
         self.media_file_path = selected_path
+        self.side_content_widget.set_meta_available(bool(self.media_file_path))
+        self._sync_side_content_visibility()
         self.side_content_widget.set_play_history_status("")
         self.side_content_widget.set_tag_status("")
 
@@ -240,9 +232,9 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
         self.plot_section.apply_theme()
 
-    def _ensure_side_content_widget(self) -> None:
-        self.empty_nfo_placeholder_widget.hide()
-        self.side_content_widget.show()
+    def _sync_side_content_visibility(self) -> None:
+        has_content = bool(self.media_file_path) or self.current_movie_info is not None
+        self.side_content_widget.setVisible(has_content)
 
     def _display_play_history(self, history: PlayHistory | None) -> None:
         self._current_play_history = history

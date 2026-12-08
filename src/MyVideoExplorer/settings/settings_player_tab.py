@@ -118,23 +118,26 @@ class SettingsPlayerTab(SettingsBaseTab):
             executable_layout.addWidget(executable_edit)
             executable_layout.addWidget(browse_button)
             path_layout.addLayout(executable_layout)
-            arguments_edit = QLineEdit(config["arguments"], self)
-            arguments_edit.setObjectName(f"{player_id}_arguments")
-            arguments_edit.setPlaceholderText(
-                self.lang.ui.settings.player.arguments_placeholder
-            )
-            arguments_edit.setToolTip(
-                self.lang.ui.settings.player.arguments_tooltip
-                if player_id != "os_default"
-                else self.lang.ui.settings.player.os_default_args_tooltip
-            )
-            arguments_edit.textChanged.connect(
-                lambda value, selected_id=player_id: self._update_config(
-                    selected_id, "arguments", value
+
+            if player_id != "os_default":
+                arguments_edit = QLineEdit(config["arguments"], self)
+                arguments_edit.setObjectName(f"{player_id}_arguments")
+                arguments_edit.setPlaceholderText(
+                    self.lang.ui.settings.player.arguments_placeholder
                 )
-            )
-            path_layout.addWidget(arguments_edit)
-            self._argument_edits[player_id] = arguments_edit
+                arguments_edit.setToolTip(
+                    self.lang.ui.settings.player.arguments_tooltip
+                    if player_id != "os_default"
+                    else self.lang.ui.settings.player.os_default_args_tooltip
+                )
+                arguments_edit.textChanged.connect(
+                    lambda value, selected_id=player_id: self._update_config(
+                        selected_id, "arguments", value
+                    )
+                )
+                path_layout.addWidget(arguments_edit)
+                self._argument_edits[player_id] = arguments_edit
+
             show_icon = QCheckBox(self)
             show_icon.setObjectName(f"{player_id}_show_checkbox")
             show_icon.setChecked(config["show_icon"])

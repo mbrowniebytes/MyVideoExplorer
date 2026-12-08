@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+import stat
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,30 +62,55 @@ class VideoFinder:
     ) -> RecursiveDiscoveryResult:
         """Discover videos recursively and report whether traversal completed."""
         folder = Path(folder_path) if folder_path else None
-        if folder is None or not folder.is_dir():
+        if folder is None:
             return RecursiveDiscoveryResult(
                 status="error", error="Folder does not exist"
             )
 
         videos: list[Path] = []
-        try:
-            for file_path in folder.rglob("*"):
-                if cancel_event is not None and cancel_event.is_set():
-                    return RecursiveDiscoveryResult(status="cancelled")
-                if file_path.is_file() and file_path.suffix.lower() in self.VIDEO_EXTS:
-                    videos.append(file_path)
-        except OSError as error:
+        first_error: OSError | None = None
+        directories = [folder]
+        while directories:
+            if cancel_event is not None and cancel_event.is_set():
+                return RecursiveDiscoveryResult(status="cancelled")
+            current_directory = directories.pop()
+            try:
+                with os.scandir(current_directory) as entries:
+                    for entry in entries:
+                        if cancel_event is not None and cancel_event.is_set():
+                            return RecursiveDiscoveryResult(status="cancelled")
+                        try:
+                            entry_stat = entry.stat(follow_symlinks=False)
+                            if stat.S_ISDIR(entry_stat.st_mode):
+                                directories.append(Path(entry.path))
+                                continue
+                            if stat.S_ISLNK(entry_stat.st_mode):
+                                entry_stat = entry.stat(follow_symlinks=True)
+                                if stat.S_ISDIR(entry_stat.st_mode):
+                                    continue
+                            if (
+                                stat.S_ISREG(entry_stat.st_mode)
+                                and Path(entry.name).suffix.lower() in self.VIDEO_EXTS
+                            ):
+                                videos.append(Path(entry.path))
+                        except OSError as error:
+                            if first_error is None:
+                                first_error = error
+            except OSError as error:
+                if first_error is None:
+                    first_error = error
+
+        ordered_videos = self._normalize_discovered_videos(videos)
+        if first_error is not None:
             self.log_util.error(
-                f"Error listing videos recursively in {folder}: {error}"
+                f"Error listing videos recursively in {folder}: {first_error}"
             )
-            ordered_videos = self._normalize_discovered_videos(videos)
             return RecursiveDiscoveryResult(
                 status="partial" if ordered_videos else "error",
                 videos=ordered_videos,
-                error=str(error),
+                error=str(first_error),
             )
 
-        ordered_videos = self._normalize_discovered_videos(videos)
         return RecursiveDiscoveryResult(status="complete", videos=ordered_videos)
 
     def _normalize_discovered_videos(self, videos: list[Path]) -> tuple[str, ...]:

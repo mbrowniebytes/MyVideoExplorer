@@ -8,6 +8,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 
 from MyVideoExplorer.image_list.image_preview_widget import ImagePreviewWidget
+from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
@@ -15,6 +16,13 @@ class TestImagePreviewWidget:
     @pytest.fixture
     def app(self):
         return QApplication.instance() or QApplication([])
+
+    def test_empty_preview_label_should_wrap_text_at_reduced_font_size(self, qtbot):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
+
+        assert widget.image_label.wordWrap()
+        assert widget.image_label.font().pointSize() < APP_THEME.font_size
 
     def test_load_pixmap_crash_logging(self, app):
         log_util = LogUtil().configure("debug")
@@ -63,10 +71,12 @@ class TestImagePreviewWidget:
         assert not widget.timer.isActive()
         assert expected_text in widget.image_label.text()
 
-    def test_resize_should_scale_a_valid_pixmap_after_the_delay(self, qtbot, tmp_path):
+    def test_load_pixmap_before_timer_timeout_should_show_scaled_image(
+        self, qtbot, tmp_path
+    ):
         widget = ImagePreviewWidget(MagicMock())
         qtbot.addWidget(widget)
-        widget.resize(100, 60)
+        widget.setFixedSize(100, 60)
         widget.show()
         qtbot.waitUntil(lambda: widget.image_label.width() > 0)
         source = QPixmap(20, 10)
@@ -75,11 +85,17 @@ class TestImagePreviewWidget:
         assert source.save(str(image_path))
 
         widget.load_pixmap(str(image_path))
-        with qtbot.waitSignal(widget.timer.timeout, timeout=1000):
-            widget.resize_pixmap()
+        pixmap_before_scaling = widget.image_label.pixmap()
+        assert pixmap_before_scaling is None or pixmap_before_scaling.isNull()
 
-        assert widget.image_label.pixmap() is not None
-        assert not widget.image_label.pixmap().isNull()
+        with qtbot.waitSignal(widget.timer.timeout, timeout=1000):
+            pass
+
+        displayed_pixmap = widget.image_label.pixmap()
+        assert displayed_pixmap is not None
+        assert not displayed_pixmap.isNull()
+        assert displayed_pixmap.size().width() == widget.image_label.width()
+        assert displayed_pixmap.size().height() < widget.image_label.height()
         assert widget.timer.parent() is widget
 
     def test_resize_without_image_should_leave_status_message_unchanged(self, qtbot):

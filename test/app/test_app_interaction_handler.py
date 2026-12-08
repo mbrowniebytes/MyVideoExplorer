@@ -32,6 +32,35 @@ def _make_handler():
 
 
 @pytest.mark.parametrize(
+    ("path", "error", "expected_message", "duration_ms"),
+    [
+        (
+            "C:/Movies/movie.mkv",
+            "Player unavailable",
+            "Unable to play movie.mkv: Player unavailable",
+            10000,
+        ),
+        (
+            "C:/Movies/Empty",
+            "No video file found for C:/Movies/Empty",
+            "No video file found in Empty.",
+            5000,
+        ),
+    ],
+)
+def test_video_launch_failure_should_show_non_modal_status(
+    path, error, expected_message, duration_ms
+):
+    handler = _make_handler()
+    status_bar = MagicMock()
+    handler.folder_list.window.return_value.statusBar.return_value = status_bar
+
+    handler._on_video_launch_failed(path, error)
+
+    status_bar.showMessage.assert_called_once_with(expected_message, duration_ms)
+
+
+@pytest.mark.parametrize(
     ("current_folder", "items", "expected_folder"),
     [
         (

@@ -47,6 +47,24 @@ def test_ffprobe_stats_count_only_metadata_tables(tmp_path):
     assert stats.last_probed is not None
 
 
+def test_audio_only_probe_should_be_recorded_as_successfully_scanned(tmp_path):
+    db_path = str(tmp_path / "media.db")
+    util = FfprobeUtil(str(tmp_path), db_path)
+    with duckdb.connect(db_path) as con:
+        con.execute(
+            "INSERT INTO media_file (id, file_path) VALUES (1, 'audio-only.mp4')"
+        )
+
+    util.save_probe_result(
+        1,
+        {"streams": [{"index": 0, "codec_type": "audio"}], "format": {}},
+    )
+
+    assert util.get_scanned_file_ids() == {1}
+    assert util.get_stats().probed_files == 1
+    assert util.get_stats().video_streams == 0
+
+
 def test_missing_stream_bitrates_should_remain_unknown(tmp_path):
     db_path = str(tmp_path / "media.db")
     util = FfprobeUtil(str(tmp_path), db_path)

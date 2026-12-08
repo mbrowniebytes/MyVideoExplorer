@@ -53,6 +53,32 @@ def compare_tab_widget(tmp_path, monkeypatch):
     return widget
 
 
+def test_import_failure_should_show_error_without_registering_database(
+    compare_tab_widget, tmp_path, monkeypatch, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    source = tmp_path / "broken.db"
+    source.touch()
+    dialog = MagicMock()
+    dialog.getOpenFileName.return_value = (str(source), "")
+    monkeypatch.setattr(compare_tab, "QFileDialog", dialog)
+
+    class FailingCompareService:
+        def __init__(self, _path):
+            pass
+
+        def import_compare_db(self, _path, _name):
+            raise RuntimeError("copy failed")
+
+    monkeypatch.setattr(compare_tab, "CompareService", FailingCompareService)
+
+    compare_tab_widget._on_import_db()
+
+    assert "broken" not in compare_tab_widget._compare_dbs
+    assert not compare_tab_widget._query_error_label.isHidden()
+    assert "copy failed" in compare_tab_widget._query_error_label.text()
+
+
 def test_compare_job_while_running_should_preserve_paths_and_reject_overlap(
     compare_tab_widget, monkeypatch, qtbot
 ):

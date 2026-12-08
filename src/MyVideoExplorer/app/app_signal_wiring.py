@@ -168,6 +168,10 @@ class AppSignalWiring:
             self._interaction_handler._record_video_launch_started,
         )
         self._connect(
+            self._video_player.video_launch_failed,
+            self._interaction_handler._on_video_launch_failed,
+        )
+        self._connect(
             self._media_info.play_video_requested,
             lambda p: self._interaction_handler._play_video_from_current_folder(),
         )

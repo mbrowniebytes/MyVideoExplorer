@@ -37,10 +37,12 @@ from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     TAG_MATCH_ALL_EXACT,
     TAG_MATCH_ANY_SUBSTRING,
+    FilterCriteriaValidationError,
     FilterCriterion,
     decode_tag_filter_value,
     encode_tag_filter_value,
     tag_filter_requires_all_exact,
+    validate_filter_criteria,
 )
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
@@ -70,6 +72,8 @@ class FolderFilterTable(QTableWidget):
     # Group headers that separate sections in the table and dropdown;
     # displayed as non-selectable separators.
     FILTER_GROUP_HEADERS = {"OS", "NFO", "META"}
+    _RAW_FILTER_VALUE_ROLE = Qt.ItemDataRole.UserRole + 1
+    _RAW_FILTER_TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
 
     genre_changed = Signal(object)
     root_folder = Signal(object)
@@ -206,8 +210,8 @@ class FolderFilterTable(QTableWidget):
                             widget.add_tag(t)
                     elif not self.readonly:
                         widget.open_picker()
-                self._update_height()
-                return
+                    self._update_height()
+                    return
 
         row_nbr = self.rowCount()
         self.insertRow(row_nbr)
@@ -336,6 +340,20 @@ class FolderFilterTable(QTableWidget):
         self, row_nbr: int, filter_type: str, filter_value: Any = ""
     ) -> None:
         clean_type = filter_type.casefold().strip()
+        has_filter_value = filter_value is not None and filter_value != ""
+        if clean_type in {"media", "tag"} and not filter_value:
+            has_filter_value = False
+        if clean_type in {"tag", "last played", "qty played"} and has_filter_value:
+            if clean_type != "tag" and not isinstance(filter_value, str):
+                self._set_raw_filter_value_cell(row_nbr, filter_value)
+                return
+            try:
+                validate_filter_criteria(
+                    [{"filter": clean_type, "value": filter_value}]
+                )
+            except FilterCriteriaValidationError:
+                self._set_raw_filter_value_cell(row_nbr, filter_value)
+                return
         if clean_type == "tag":
             tag_cloud = FilterTagValueWidget(
                 table=self, readonly=self.readonly, parent=self
@@ -464,6 +482,10 @@ class FolderFilterTable(QTableWidget):
             self.setItem(row_nbr, 1, item)
             return
 
+        if not isinstance(filter_value, str):
+            self._set_raw_filter_value_cell(row_nbr, filter_value)
+            return
+
         filter_type_value = QTableWidgetItem(filter_value)
         if filter_type.upper() in ("OS", "NFO", "META"):
             filter_type_value.setFlags(
@@ -478,6 +500,18 @@ class FolderFilterTable(QTableWidget):
         filter_type_value.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
 
         self.setItem(row_nbr, 1, filter_type_value)
+
+    def _set_raw_filter_value_cell(self, row_nbr: int, value: Any) -> None:
+        item = QTableWidgetItem(str(value))
+        item.setData(Qt.ItemDataRole.UserRole, value)
+        item.setData(self._RAW_FILTER_VALUE_ROLE, True)
+        item.setData(self._RAW_FILTER_TEXT_ROLE, item.text())
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if not self.readonly:
+            flags |= Qt.ItemFlag.ItemIsEditable
+        item.setFlags(flags)
+        item.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
+        self.setItem(row_nbr, 1, item)
 
     @staticmethod
     def _normalize_media_path(path: str) -> str:
@@ -578,8 +612,17 @@ class FolderFilterTable(QTableWidget):
             )
 
             filter_value = self._filter_value_at(row, filter_type_raw)
-            if filter_value and not (
-                filter_type_raw == "tag" and not decode_tag_filter_value(filter_value)
+            value_item = self.item(row, 1)
+            raw_value = bool(
+                value_item is not None and value_item.data(self._RAW_FILTER_VALUE_ROLE)
+            )
+            has_value = filter_value is not None and filter_value != ""
+            if filter_type_raw in {"media", "tag"} and not filter_value:
+                has_value = False
+            if has_value and (
+                filter_type_raw != "tag"
+                or raw_value
+                or decode_tag_filter_value(filter_value)
             ):
                 filters.append({"filter": filter_type, "value": filter_value})
 
@@ -598,6 +641,12 @@ class FolderFilterTable(QTableWidget):
         return filter_item.text().casefold().strip()
 
     def _filter_value_at(self, row: int, filter_type: str) -> Any:
+        value_item = self.item(row, 1)
+        if value_item is not None and value_item.data(self._RAW_FILTER_VALUE_ROLE):
+            original_value = value_item.data(Qt.ItemDataRole.UserRole)
+            if value_item.text() == value_item.data(self._RAW_FILTER_TEXT_ROLE):
+                return original_value
+            return value_item.text().strip()
         widget = self.cellWidget(row, 1)
         if isinstance(widget, FilterTagValueWidget):
             return encode_tag_filter_value(widget.get_tags(), widget.match_mode)

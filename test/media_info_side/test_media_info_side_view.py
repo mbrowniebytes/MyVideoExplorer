@@ -100,23 +100,51 @@ class TestMediaInfoSideView:
         assert any("8.5" in t for t in texts)
 
     def test_clear_nfo(self, media_info_side_view, mock_nfo_data):
+        media_info_side_view.set_media_file_path("C:/movies/film.mkv")
         media_info_side_view.build_from_movie_info(mock_nfo_data)
         media_info_side_view.clear_nfo()
 
-        from PySide6.QtWidgets import QLabel
-
-        labels = media_info_side_view.findChildren(QLabel)
-        texts = [label.text() for label in labels]
-        assert any("No NFO data found" in t for t in texts)
+        content = media_info_side_view.side_content_widget
+        assert not content.meta_widget.isHidden()
+        assert content.nfo_widget.isHidden()
+        assert media_info_side_view.plot_section.get_plot_text().toPlainText() == ""
 
     def test_initial_missing_nfo_should_show_history_controls(
         self, media_info_side_view
     ):
+        media_info_side_view.set_media_file_path("C:/movies/film.mkv")
         media_info_side_view.set_movie_info(None)
 
         assert not media_info_side_view.side_content_widget.isHidden()
-        assert not media_info_side_view.empty_nfo_placeholder_widget.isHidden()
+        assert not media_info_side_view.side_content_widget.meta_widget.isHidden()
+        assert media_info_side_view.side_content_widget.nfo_widget.isHidden()
         assert media_info_side_view.plot_section.get_plot_text().toPlainText() == ""
+
+    @pytest.mark.parametrize(
+        ("file_path", "movie_info", "meta_visible", "nfo_visible", "panel_visible"),
+        [
+            (None, None, False, False, False),
+            ("C:/movies/film.mkv", None, True, False, True),
+            (None, {"title": "Film"}, False, True, True),
+            ("C:/movies/film.mkv", {"title": "Film"}, True, True, True),
+        ],
+    )
+    def test_info_columns_should_follow_media_and_nfo_availability(
+        self,
+        media_info_side_view,
+        file_path,
+        movie_info,
+        meta_visible,
+        nfo_visible,
+        panel_visible,
+    ):
+        media_info_side_view.set_media_file_path(file_path)
+        media_info_side_view.set_movie_info(movie_info)
+
+        content = media_info_side_view.side_content_widget
+        assert content.meta_widget.isHidden() is not meta_visible
+        assert content.nfo_widget.isHidden() is not nfo_visible
+        assert content.isHidden() is not panel_visible
 
     def test_direct_metadata_build_should_update_authoritative_state(
         self, media_info_side_view, mock_nfo_data
@@ -157,11 +185,12 @@ class TestMediaInfoSideView:
             media_info_side_view.plot_section.get_plot_text().toPlainText()
             == (mock_nfo_data["plot"])
         )
-        assert media_info_side_view.empty_nfo_placeholder_widget.isHidden()
+        assert not media_info_side_view.side_content_widget.nfo_widget.isHidden()
         assert not media_info_side_view.side_content_widget.nfo_body_widget.isHidden()
 
     def test_meta_and_nfo_columns_collapse_and_expand(self, media_info_side_view):
         content = media_info_side_view.side_content_widget
+        media_info_side_view.set_media_file_path("C:/movies/film.mkv")
         media_info_side_view.build_from_movie_info({"title": "Film"})
         expanded_meta_width = content.meta_widget.width()
         expanded_nfo_width = content.nfo_widget.width()

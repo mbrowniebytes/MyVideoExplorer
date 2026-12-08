@@ -515,3 +515,19 @@ class TestSettingsSplit:
         assert vlc["executable"] == "C:/Legacy/vlc.exe"
         assert vlc["show_icon"] is True
         assert vlc["is_default"] is True
+
+    @pytest.mark.parametrize("font_size", ["large", None, True, 14, 26])
+    def test_load_ui_should_fallback_for_invalid_font_size(
+        self, setup_cfg, mock_log_util, font_size
+    ):
+        old_font_size = APP_THEME.font_size
+        try:
+            (setup_cfg / "settings_ui.json").write_text(
+                json.dumps({"font_size": font_size}), encoding="utf-8"
+            )
+            state = SettingsState(mock_log_util)
+            state.load_ui()
+
+            assert APP_THEME.font_size == 18
+        finally:
+            APP_THEME.font_size = old_font_size

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import stat
 import threading
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.video_player import video_finder as video_finder_module
 from MyVideoExplorer.video_player.video_finder import RecursiveDiscoveryResult
 from MyVideoExplorer.video_player.video_launcher import LaunchOutcome
 from MyVideoExplorer.video_player.video_player import VideoPlayer
@@ -47,19 +52,34 @@ class TestVideoPlayer:
         ]
 
     def test_recursive_discovery_should_report_partial_after_traversal_error(
-        self, video_player, tmp_path
+        self, video_player, tmp_path, monkeypatch
     ):
         first_video = tmp_path / "Episode 1.mkv"
         first_video.touch()
+        nested_directory = tmp_path / "restricted"
+        video_entry = MagicMock()
+        video_entry.path = str(first_video)
+        video_entry.name = first_video.name
+        video_entry.stat.return_value.st_mode = stat.S_IFREG
+        nested_entry = MagicMock()
+        nested_entry.path = str(nested_directory)
+        nested_entry.name = nested_directory.name
+        nested_entry.stat.return_value.st_mode = stat.S_IFDIR
 
-        def interrupted_rglob(_folder, _pattern):
-            yield first_video
+        def interrupted_scandir(folder):
+            if Path(folder) == tmp_path:
+                return nullcontext([video_entry, nested_entry])
             raise OSError("access denied")
 
-        with patch("pathlib.Path.rglob", interrupted_rglob):
-            result = video_player.video_finder.find_videos_in_folder_recursive(
-                str(tmp_path)
-            )
+        monkeypatch.setattr(
+            video_finder_module,
+            "os",
+            SimpleNamespace(scandir=interrupted_scandir),
+            raising=False,
+        )
+        result = video_player.video_finder.find_videos_in_folder_recursive(
+            str(tmp_path)
+        )
 
         assert result.status == "partial"
         assert result.videos == (first_video.as_posix(),)

@@ -156,9 +156,10 @@ class AppContainer:
                 self.nfo_parse_util,
                 self.str_util,
                 self.log_util,
-                self.db_play_history,
-                self.db_tags,
-                self.settings.settings_data_model,
+                play_history=self.db_play_history,
+                tag_store=self.db_tags,
+                tag_state=self.settings.settings_data_model,
+                settings_state=self.settings.settings_data_model,
                 lang=self.lang,
             )
             self.media_info_side_view.setParent(self.window)

@@ -24,6 +24,10 @@ def clean_root_logger():
     root_logger.setLevel(original_level)
 
 
+def _read_caller_info(log_util: LogUtil) -> str:
+    return log_util._get_caller_info()
+
+
 def test_development_config_should_log_all_levels_to_console_and_filter_file(
     tmp_path, monkeypatch
 ):
@@ -93,3 +97,31 @@ def test_production_config_should_not_add_console_handler(tmp_path, monkeypatch)
         and getattr(handler, "_mve_console_handler", False)
     ]
     assert console_handlers == []
+
+
+def test_log_exception_before_close_should_include_traceback(tmp_path, monkeypatch):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+
+    configured = LogUtil().configure("error")
+    try:
+        raise RuntimeError("DuckDB write details")
+    except RuntimeError:
+        logging.getLogger("MyVideoExplorer.db.db_scan").exception(
+            "DuckDB transaction failed"
+        )
+
+    log_text = (tmp_path / "app.log").read_text(encoding="utf-8")
+    assert "DuckDB transaction failed" in log_text
+    assert "RuntimeError: DuckDB write details" in log_text
+    assert configured.get_file_handler() is not None
+
+
+def test_caller_info_should_skip_logging_implementation(monkeypatch):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+
+    caller = _read_caller_info(LogUtil()).replace("\\", "/")
+
+    assert caller.endswith("test/utils/logging/test_log_util.py@28")
+    assert "MyVideoExplorer/utils/logging/log_util.py@" not in caller
