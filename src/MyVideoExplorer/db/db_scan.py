@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,11 @@ logger = logging.getLogger(__name__)
 
 
 class DbScanUtil:
+    SMALLINT_MIN = -(2**15)
+    SMALLINT_MAX = 2**15 - 1
+    SCORE_QUANTUM = Decimal("0.01")
+    SCORE_MAX = Decimal("99.99")
+
     def __init__(self, db_path: str, path_utils: FileUtils | None = None):
         self.path_utils = path_utils or FileUtils()
         self.db_path = self.path_utils.normalize_path(db_path)
@@ -32,6 +38,8 @@ class DbScanUtil:
         if isinstance(value, (list, tuple, set)):
             items: list[str] = []
             for item in value:
+                if item is None:
+                    continue
                 if isinstance(item, dict):
                     extracted = (
                         item.get("name")
@@ -67,6 +75,80 @@ class DbScanUtil:
         parts = re.split(r"[,;|\n]+", text)
         cleaned = [part.strip() for part in parts if part and part.strip()]
         return cleaned or None
+
+    @staticmethod
+    def _normalize_text_value(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    @staticmethod
+    def _to_int(value: Any, default: int | None = None) -> int | None:
+        if value is None or isinstance(value, bool):
+            return default
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                return default
+        try:
+            result = int(value)
+        except OverflowError, TypeError, ValueError:
+            return default
+        if isinstance(value, (float, Decimal)) and value != result:
+            return default
+        return result
+
+    @classmethod
+    def _to_smallint(cls, value: Any) -> int | None:
+        result = cls._to_int(value)
+        if result is None or not cls.SMALLINT_MIN <= result <= cls.SMALLINT_MAX:
+            return None
+        return result
+
+    @classmethod
+    def _to_score(cls, value: Any) -> Decimal | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            score = Decimal(text)
+            if not score.is_finite():
+                return None
+            score = score.quantize(cls.SCORE_QUANTUM)
+        except InvalidOperation, TypeError, ValueError:
+            return None
+        if abs(score) > cls.SCORE_MAX:
+            return None
+        return score
+
+    @classmethod
+    def _normalize_media_metadata(cls, metadata: Any, file_path: str) -> dict[str, Any]:
+        if not isinstance(metadata, dict):
+            metadata = {}
+
+        year = cls._to_smallint(metadata.get("year"))
+        if year is None or year <= 0:
+            year = cls._to_smallint(FileUtil.extract_year_from_path(file_path))
+
+        runtime_minutes = cls._to_int(metadata.get("runtime"), default=0)
+        runtime_seconds = (runtime_minutes or 0) * 60
+        if not 0 <= runtime_seconds <= cls.SMALLINT_MAX:
+            runtime_seconds = 0
+
+        return {
+            "year": year,
+            "plot": cls._normalize_text_value(metadata.get("plot")),
+            "score": cls._to_score(metadata.get("score")),
+            "rated": cls._normalize_text_value(metadata.get("rated")),
+            "runtime": runtime_seconds,
+            "tags": cls._normalize_array_value(metadata.get("tags")),
+            "genres": cls._normalize_array_value(metadata.get("genres")),
+            "actors": cls._normalize_array_value(metadata.get("actors")),
+            "directors": cls._normalize_array_value(metadata.get("directors")),
+        }
 
     def _init_db(self):
         db_migrations.DbMigrations(self.db_path).run_migrations()
@@ -235,32 +317,9 @@ class DbScanUtil:
             for item, normalized_file_path in zip(
                 media_list, normalized_file_paths, strict=True
             ):
-                metadata = item.get("metadata") or {}
-
-                year = metadata.get("year")
-                if year == "" or year is None:
-                    year = None
-                else:
-                    try:
-                        year = int(year)
-                    except ValueError, TypeError:
-                        year = None
-
-                if year is None or year <= 0:
-                    year = FileUtil.extract_year_from_path(normalized_file_path)
-
-                score = metadata.get("score")
-                if isinstance(score, str):
-                    score = score.strip() or None
-
-                runtime = metadata.get("runtime")
-                if runtime == "" or runtime is None:
-                    runtime = 0
-                else:
-                    try:
-                        runtime = int(runtime) * 60
-                    except ValueError, TypeError:
-                        runtime = 0
+                metadata = self._normalize_media_metadata(
+                    item.get("metadata"), normalized_file_path
+                )
 
                 file_size, file_mtime_ns = file_stats[normalized_file_path]
 
@@ -271,17 +330,17 @@ class DbScanUtil:
                         else id_gen.generate(),
                         normalized_media_path,
                         normalized_file_path,
-                        item.get("type"),
+                        self._normalize_text_value(item.get("type")),
                         Path(normalized_file_path).stem,
-                        year,
-                        metadata.get("plot"),
-                        score,
-                        metadata.get("rated"),
-                        runtime,
-                        self._normalize_array_value(metadata.get("tags")),
-                        self._normalize_array_value(metadata.get("genres")),
-                        self._normalize_array_value(metadata.get("actors")),
-                        self._normalize_array_value(metadata.get("directors")),
+                        metadata["year"],
+                        metadata["plot"],
+                        metadata["score"],
+                        metadata["rated"],
+                        metadata["runtime"],
+                        metadata["tags"],
+                        metadata["genres"],
+                        metadata["actors"],
+                        metadata["directors"],
                         file_size,
                         file_mtime_ns,
                     )

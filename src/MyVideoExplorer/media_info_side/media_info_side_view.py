@@ -4,7 +4,7 @@ from copy import deepcopy
 from datetime import date
 
 from PySide6.QtCore import QDate, Qt, Signal
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
@@ -81,6 +81,11 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.side_content_widget.tag_cloud_widget.tag_clicked.connect(self.tag_clicked)
 
         self.plot_section = MediaInfoPlotSection(self.lang)
+        self.empty_nfo_placeholder_widget = QLabel(
+            self.lang.ui.media_info_side.empty_nfo, self
+        )
+        self.empty_nfo_placeholder_widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_nfo_placeholder_widget.setStyleSheet(APP_THEME.secondary_label_qss())
 
         self.media_info_side_layout = self._ui_utils.apply_compact_layout(
             self, QVBoxLayout
@@ -89,6 +94,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.media_info_side_layout.setContentsMargins(0, 10, 0, 5)
 
         self.media_info_side_layout.addWidget(self.side_content_widget)
+        self.media_info_side_layout.addWidget(self.empty_nfo_placeholder_widget)
 
         self.setMinimumWidth(200)
         self.setMaximumWidth(400)
@@ -235,6 +241,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
     def _sync_side_content_visibility(self) -> None:
         has_content = bool(self.media_file_path) or self.current_movie_info is not None
         self.side_content_widget.setVisible(has_content)
+        self.empty_nfo_placeholder_widget.setVisible(self.current_movie_info is None)
 
     def _display_play_history(self, history: PlayHistory | None) -> None:
         self._current_play_history = history

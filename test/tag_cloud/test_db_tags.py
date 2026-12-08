@@ -113,6 +113,18 @@ def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):
     assert tags.get_tag_counts() == {"loved": 2}
 
 
+def test_set_tags_should_normalize_user_values_before_database_write(
+    tmp_path, monkeypatch
+):
+    _state, _catalog_path, tags, _db_paths, file_paths = (
+        _create_cross_database_tag_fixture(tmp_path, monkeypatch)
+    )
+
+    assert tags.set_tags(str(file_paths[0]), [" Favorite ", None, 42])
+
+    assert tags.get_tags(str(file_paths[0])) == ["Favorite", "42"]
+
+
 def test_user_tags_case_matching_should_follow_host_path_rules(tmp_path):
     media_root = tmp_path / "media"
     media_root.mkdir()

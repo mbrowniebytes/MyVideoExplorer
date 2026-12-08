@@ -171,6 +171,7 @@ class _MediaInfoStrings:
 class _MediaInfoSideStrings:
     def __init__(self) -> None:
         self.nfo_title = "NFO"
+        self.empty_nfo = "No NFO metadata available."
         self.collapse_nfo = "Collapse NFO column"
         self.expand_nfo = "Expand NFO column"
         self.meta_title = "Meta"
@@ -543,9 +544,7 @@ class _SettingsPlayerStrings:
         )
         self.os_default_placeholder = "Provided by the operating system"
         self.executable_placeholder = "Full path to player executable"
-        self.arguments_placeholder = (
-            "Optional launch arguments"
-        )
+        self.arguments_placeholder = "Optional launch arguments"
         self.arguments_tooltip = (
             "Arguments are passed to this player before the media file.\n"
             'Quote values that contain spaces, for example: --fullscreen --profile "My Profile".'

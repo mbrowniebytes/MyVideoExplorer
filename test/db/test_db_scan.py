@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 
@@ -79,6 +80,60 @@ class TestDbScanUtil:
             score = con.execute("SELECT score FROM media_file").fetchone()
 
         assert score == (None,)
+
+    @pytest.mark.parametrize(
+        ("year", "score", "runtime"),
+        [
+            ("not-a-year", "not-a-score", "not-a-runtime"),
+            ("40000", "100.00", "600"),
+        ],
+    )
+    def test_save_media_invalid_metadata_numbers_should_use_safe_values(
+        self, db_util, db_path, year, score, runtime
+    ):
+        db_util.save_media(
+            [
+                {
+                    "file_path": "/test/path/video.mp4",
+                    "metadata": {"year": year, "score": score, "runtime": runtime},
+                }
+            ],
+            "/test/path",
+        )
+
+        with duckdb.connect(db_path) as con:
+            row = con.execute("SELECT year, score, runtime FROM media_file").fetchone()
+
+        assert row == (None, None, 0)
+
+    def test_media_metadata_should_be_normalized_to_duckdb_python_types(self):
+        metadata = DbScanUtil._normalize_media_metadata(
+            {
+                "year": "2024",
+                "plot": " Plot ",
+                "score": "8.25",
+                "rated": " PG-13 ",
+                "runtime": "10",
+                "tags": [" Tag ", None, 7],
+                "genres": "Drama, Science Fiction",
+                "actors": [{"name": " Actor "}],
+                "directors": [" Director "],
+            },
+            "/media/video.mp4",
+        )
+
+        assert metadata["year"] == 2024
+        assert type(metadata["year"]) is int
+        assert metadata["plot"] == "Plot"
+        assert metadata["score"] == Decimal("8.25")
+        assert isinstance(metadata["score"], Decimal)
+        assert metadata["rated"] == "PG-13"
+        assert metadata["runtime"] == 600
+        assert type(metadata["runtime"]) is int
+        assert metadata["tags"] == ["Tag", "7"]
+        assert metadata["genres"] == ["Drama", "Science Fiction"]
+        assert metadata["actors"] == ["Actor"]
+        assert metadata["directors"] == ["Director"]
 
     def test_save_media_cleanup_does_not_remove_sibling_roots(self, db_util, db_path):
         db_util.save_media(

@@ -236,6 +236,7 @@ class DbTags:
             if db_path is None:
                 return False
 
+            normalized_tags = self._normalize_user_tags(tags)
             DbMigrations(db_path).run_migrations()
             posix_path = self.path_utils.normalize_path(file_path)
             with duckdb.connect(self.path_utils.normalize_path(db_path)) as con:
@@ -243,7 +244,7 @@ class DbTags:
                     "UPDATE media_file SET user_tags = ? "
                     f"WHERE {self._file_path_predicate()} "
                     "RETURNING file_path",
-                    (tags, *self._file_path_parameters(posix_path)),
+                    (normalized_tags, *self._file_path_parameters(posix_path)),
                 ).fetchone()
                 if updated is None:
                     config = self._get_matching_config(file_path)
@@ -256,13 +257,33 @@ class DbTags:
                     con.execute(
                         "INSERT INTO media_file "
                         "(id, media_path, file_path, user_tags) VALUES (?, ?, ?, ?)",
-                        (row_id, media_path, posix_path, tags),
+                        (row_id, media_path, posix_path, normalized_tags),
                     )
                     updated = (posix_path,)
             if updated is not None:
                 self.invalidate_tag_counts()
                 return True
             return False
+
+    @staticmethod
+    def _normalize_user_tags(tags: Any) -> list[str]:
+        if tags is None:
+            return []
+        if isinstance(tags, str):
+            values = [tags]
+        elif isinstance(tags, (list, tuple, set)):
+            values = tags
+        else:
+            values = [tags]
+
+        normalized: list[str] = []
+        for value in values:
+            if value is None:
+                continue
+            tag = str(value).strip()
+            if tag and tag not in normalized:
+                normalized.append(tag)
+        return normalized
 
     def invalidate_tag_counts(self) -> None:
         self._tag_counts_cache = None
