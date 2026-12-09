@@ -233,6 +233,7 @@ def test_compare_query_failure_should_show_actionable_error_and_clear_on_recover
     qtbot.waitUntil(lambda: compare_tab_widget._worker is None, timeout=5000)
 
     error_label = compare_tab_widget._query_error_label
+    qtbot.waitUntil(lambda: not error_label.isHidden(), timeout=5000)
     assert not error_label.isHidden()
     assert "valid" in error_label.text()
     assert "compare_results" in error_label.text()

@@ -1,83 +1,48 @@
 # Maintainability Review Playbook
 
-Use this playbook for evidence-based reviews of feature packages in
-`src/MyVideoExplorer/`. It applies only to application source and directly
-related tests; keep review reports and implementation trackers under `doc/reviews/`.
-
-Before work, read `doc/quick-context.agent.md`,
-`doc/python-best-practices.agent.md`, `doc/development.md`, and
-`.junie/AGENTS.md`.
+Use this playbook for evidence-based reviews of `src/MyVideoExplorer/` and
+directly related tests. Store review reports and trackers in `doc/reviews/`.
+Consult `doc/quick-context.agent.md` and `doc/python-best-practices.agent.md`
+for project conventions; read `doc/development.md` when workflow details matter.
 
 ## Review records
 
-- Copilot: `doc/reviews/copilot-implementation.md` and
-  `doc/reviews/copilot-whole-app.md`.
-- Junie: `doc/reviews/junie-implementation.md` and
-  `doc/reviews/junie-whole-app.md`.
-
-Every AI may read every `[ai]-implementation.md` and `[ai]-whole-app.md`, but
-only its own implementation and synthesis files are its official working
-records. Do not create a separate progress queue or JSON state file.
-
-For Copilot reviews, the implementation tracker is canonical for unresolved
-work and cold-start continuation. Mark completed items `[X]` and unresolved
-items `[ ]`; mark active synthesis or review work `[-]`.
+- Use `copilot-implementation.md` / `copilot-whole-app.md` or
+  `junie-implementation.md` / `junie-whole-app.md` for the corresponding AI.
+- All AIs may read all records; each uses only its own tracker and synthesis as
+  official working records. Do not create another queue or state file.
+- The implementation tracker is canonical for unresolved work and continuation.
+  Mark items `[X]` complete, `[ ]` pending, and `[-]` active.
 
 ## Guardrails
 
 - Never run `git add` or `git commit`.
-- A review changes reports and its own tracker only. Do not implement application
-  changes unless the user separately requests implementation.
-- Review one package at a time unless the user explicitly authorizes a batch or
-  whole-app review.
-- Preserve existing reports and tracker history. Reconcile stale source coverage
-  rather than silently replacing historical findings.
-- Treat findings as evidence-based suggestions, not proof that a mechanical
-  split or rename is required.
-- Ignore `.venv`, `build/`, `dist/`, cache directories, runtime `db/`, `cfg/`,
-  `log/`, and generated assets unless a finding directly involves source-owned
-  defaults or packaging.
+- Change reports and your own tracker only; implement application changes only
+  when separately requested. Review one package unless broader scope is authorized.
+- Preserve report/tracker history; reconcile stale coverage instead of erasing
+  findings. Suggestions require evidence; avoid mechanical split/rename claims.
+- Ignore `.venv`, `build/`, `dist/`, caches, runtime `db/`, `cfg/`, `log/`, and
+  generated assets unless source defaults or packaging are directly involved.
 
-## Current app boundaries
+## Review boundaries
 
-Start with the named feature package and its mirrored `test/` package. Follow
-only relevant nearby boundaries:
-
-- Entry: `src/MyVideoExplorer/main.py` and `__main__.py`.
-- Startup/composition: `app/app_main.py`, `app/app_container.py`, `app/app.py`,
-  `app/app_builder.py`, and `app/app_state_handler.py`.
-- App control: `app/app_controller.py`, `app/app_signals.py`,
-  `app/app_signal_wiring.py`, and `app/app_interaction_handler.py`.
-- Async coordination: `app_operations/`.
-- DB domain: `db/`.
-- UI navigation/media: `folder_*`, `file_list/`, `image_list/`, `media_*`,
-  `media_nav_search/`, `tag_cloud/`, and `video_player/`.
-- Shared behavior: `utils/`, `theme/`, `settings/`, `lang/`, and `widgets/`.
+Start with the named feature and its mirrored tests. Follow only direct callers,
+signals, workers, and shared utilities needed to verify behavior; use the
+architecture and package map in `doc/quick-context.agent.md` to locate them.
 
 ## Review workflow
 
-1. Select the package named by the user, or use the official tracker for an
-   explicitly authorized continuation.
-2. Read the package recursively and inventory its mirrored tests. Follow only
-   direct callers, signals, utilities, and workers needed to verify behavior.
-3. Check responsibilities, cohesion, discoverability, naming, error handling,
-   thread boundaries, lifecycle, and test coverage.
-4. Cite repository-relative paths and line ranges. Distinguish source evidence,
-   inference, and optional improvement.
-5. For each finding, state the observation, focused suggestion, benefit and
-   trade-offs, affected callers/regression risk, and validation.
-6. Update the canonical tracker and report; then stop unless broader scope was
-   explicitly authorized.
+1. Select the requested package, or the tracker item for an authorized continuation.
+2. Read the package and inventory mirrored tests; trace only relevant integrations.
+3. Assess responsibility/cohesion, discoverability, errors, threading/lifecycle,
+   and test coverage.
+4. Report evidence (repository-relative path and lines), inference, focused
+   suggestion, benefit/trade-offs, affected callers/risk, and validation.
+5. Update the canonical report and tracker; stop at the authorized scope.
 
-## Implementation continuation
-
-When asked to continue implementation:
-
-- Choose the next pending tracker item with clear, linked evidence.
-- Consult the linked report for scope and validation.
-- Mark `[X]` only after relevant verification.
-- Preserve completed and unresolved history.
-- Do not expand scope because of an adjacent concern.
+For requested implementation continuation, take the next pending item with
+linked evidence, follow its report's scope/validation, and mark `[X]` only after
+verification. Preserve history and do not expand scope to adjacent concerns.
 
 ## Package report format
 
@@ -87,105 +52,71 @@ When asked to continue implementation:
 Status: complete | draft
 
 ## Scope
-- Source files examined: `...`
-- Tests examined: `...`
-- Related callers/integration points sampled: `...`
-- Omitted areas and uncertainty: `...`
+Source/tests examined: `...`; integrations sampled: `...`; omissions or
+uncertainty: `...`.
 
 ## Findings
 
 ### [status] [P1 | P2 | P3] Concise, actionable title
-- Evidence: `path/to/file.py:10-24`
-- Observation: What the code currently does, without overstating evidence.
-- Suggestion: A focused change and the responsibility/boundary it clarifies.
-- Benefit and trade-offs: Why this is worthwhile and what it costs.
-- Callers and regression risks: Affected integrations and likely failure modes.
-- Validation: Focused tests or checks that would establish safety.
+- Evidence: `path/to/file.py:10-24`; state observed behavior without overclaiming.
+- Suggestion and rationale/trade-offs: Focused change, responsibility clarified,
+  benefit, and cost.
+- Callers and regression risks: `...`
+- Validation: Focused tests or checks: `...`
 
 ## Review conclusion
 State the most important next action, or say no actionable findings were
 identified in the examined scope. This is not a claim about omitted areas.
 ```
 
-Use priorities consistently: `P1` for a high-impact maintainability or
-correctness risk that merits prompt attention, `P2` for a meaningful focused
-improvement, and `P3` for a low-risk optional refinement. Do not manufacture a
-finding to fill the template. A complete report with no findings is valid.
+Priorities: `P1` high-impact/prompt, `P2` meaningful/focused, `P3` optional/low
+risk. Do not invent findings; a complete report may have none.
 
 ## Pauses, failures, and explicit continuation
 
-- A failed operation does not authorize changing scope; preserve the report,
-  draft, and tracker before retrying.
-- Completing one package is not consent to review the next.
-- Save a checkpoint after interruption: reviewed paths, findings, open
-  questions, and exact next inspection targets.
-- Reconcile renamed or moved folders instead of silently deleting historical
-  evidence.
+- Failures do not expand scope; preserve reports and tracker history. One
+  package's completion does not authorize another.
+- On interruption, checkpoint reviewed paths, findings, open questions, and
+  next inspection targets. Reconcile moved folders; do not erase old evidence.
 
 ## Optional whole-app synthesis
 
-Normally synthesize after package reports. Synthesis does not replace direct
-folder evidence. An early overview must be labeled partial and enumerate
-unreviewed packages.
+Synthesize after package reports; synthesis supplements, not replaces, direct
+folder evidence. Label early overviews partial and list unreviewed packages.
 
 For an explicitly requested independent whole-app review:
 
-- Establish the current source-package and report inventory first, excluding
-  caches and generated files. Read application code directly before consulting
-  historical reports; use those reports as navigation and comparison material,
-  not as evidence for newly claimed findings.
-- Sample the important source and test boundaries across every feature area,
-  then follow the wiring needed to verify cross-app behavior. Record which
-  files and tests were directly examined and which were only inventoried or
-  sampled. Do not imply that a representative read covers every file or test.
-- Keep the synthesis `partial` unless every feature folder has a current
-  completed report and the report-to-source coverage has been reconciled.
-  Distinguish historical report completion from findings independently
-  revalidated in the current pass.
-- When usage limits or context make a full pass impractical, checkpoint the
-  exact reviewed areas, verified findings, open questions, and next inspection
-  targets in `doc/reviews/[ai]-implementation.md`. Continue using that file
-  as the sole checklist; do not create `progress.json` or another progress
-  queue.
-- Do not change application code during a review. For large classes, identify
-  a cohesive responsibility and migration benefit before suggesting an
-  extraction; a line count alone is not evidence that a widget or class should
-  be split.
+- Inventory current source packages and reports, excluding generated/runtime
+  files. Read code before historical reports; use reports for navigation, not
+  as evidence for new findings.
+- Sample source, tests, and relevant wiring across features. Record examined vs
+  inventoried/sampled areas; representative reads do not imply full coverage.
+- Claim `complete` only when every feature folder has a current completed report
+  and coverage is reconciled. Separate historical completion from findings
+  revalidated now.
+- If a full pass is impractical, checkpoint exact coverage, findings, questions,
+  and next targets in `doc/reviews/[ai]-implementation.md`; use it as the sole
+  checklist, with no extra queue/state file.
+- Do not change application code. Suggest class extraction only for a cohesive
+  responsibility and clear migration benefit, never line count alone.
 
 When the user requests synthesis:
 
-1. Read `doc/reviews/[ai]-implementation.md` and the available package reports.
-   Compare them with the current source-package inventory; identify missing,
-   stale, draft-only, or absent reports rather than treating them as complete.
-2. Group overlapping findings by underlying responsibility or integration,
-   retain the clearest evidence, and distinguish repeated symptoms from
-   independent risks. Preserve priority and uncertainty; do not inflate
-   severity because multiple reports mention the same concern.
-3. Target-read root entry points and wiring that connect features, such as
-   `src/MyVideoExplorer/main.py`, `src/MyVideoExplorer/__main__.py`,
-   `src/MyVideoExplorer/app/app_main.py`,
-   `src/MyVideoExplorer/app/app_container.py`,
-   `src/MyVideoExplorer/app/app_signals.py`, and
-   `src/MyVideoExplorer/app/app_controller.py`. Follow only the relevant
-   constructor dependencies, signals, and selected consumers needed to verify
-   cross-feature claims. Use reports to choose further reads rather than
-   reloading every module.
-4. Verify each synthesized finding against current code and cite
-   repository-relative paths and line ranges. Note any integration questions
-   that could not be confirmed, along with focused validation that would reduce
-   the uncertainty.
-5. Write the requested synthesis to `doc/reviews/[ai]-whole-app.md` unless
-   the user specifies another path. Include review coverage (completed, pending,
-   missing, stale, and draft-only folders), cross-app findings, deduplicated
-   folder-level findings, omitted integration areas, and an overall conclusion.
-   Do not create this report during setup.
+1. Compare the tracker and package reports with the current package inventory;
+   identify missing, stale, and draft-only coverage.
+2. Group overlapping findings by responsibility/integration. Keep clearest
+   evidence, distinguish repeated symptoms from independent risks, and preserve
+   priority and uncertainty.
+3. Target-read relevant entry points and wiring; follow only dependencies,
+   signals, and consumers needed to verify cross-feature claims.
+4. Verify findings in current code with repository-relative paths/lines; state
+   unresolved integration questions and focused validation.
+5. Write `doc/reviews/[ai]-whole-app.md` (unless directed elsewhere) with
+   coverage, cross-app and deduplicated folder findings, omissions, and conclusion.
 
-For an early overview, title the report **Partial whole-app overview** and say
-which feature reports or integration points remain unreviewed. For a final
-synthesis, only claim complete folder coverage if every inventoried feature
-folder has a current completed report; otherwise label it partial and list the
-gaps. The synthesis is a reasoned aggregation and targeted integration check,
-not evidence that unexamined files are defect-free.
+Title early work **Partial whole-app overview** and list unreviewed areas. Final
+coverage is `complete` only with a current report for every inventoried feature;
+otherwise list gaps. Synthesis is not evidence about unexamined files.
 
 ## Whole-app report format
 
@@ -196,23 +127,18 @@ Coverage: partial | complete
 Implementation status: `doc/reviews/[ai]-implementation.md`
 
 ## Coverage accounting
-- Completed folder reports: `N / N`
-- Pending, missing, stale, or draft-only folders: `...`
-- Integration points sampled: `...`
-- Omitted areas and uncertainty: `...`
+Completed: `N/N`; pending/missing/stale/draft: `...`; integrations sampled and
+omitted areas/uncertainty: `...`.
 
 ## Cross-app findings
 ### [status] [P1 | P2 | P3] Concise, actionable title
-- Evidence: `path/to/file.py:10-24`
-- Related folder reports: `...`
-- Observation and why it crosses boundaries: `...`
-- Suggested improvement and trade-offs: `...`
-- Affected callers and regression risks: `...`
-- Focused validation: `...`
+- Evidence: `path/to/file.py:10-24`; related reports: `...`
+- Cross-boundary observation; suggestion and trade-offs: `...`
+- Affected callers/risks; focused validation: `...`
 
 ## Deduplicated folder findings
-- Group related findings and link their folder reports; retain priority and
-  distinguish recurring symptoms from independently verified issues.
+Group related findings, link reports, and distinguish recurring symptoms from
+independent risks.
 
 ## Conclusion
 State whether coverage is complete, the highest-value next action, and what

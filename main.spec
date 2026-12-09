@@ -16,6 +16,7 @@ a = Analysis(
         'uuid',
         '_uuid',
         'duckdb',
+        'zoneinfo',
         'msgspec',
         'psutil',
         'pytz',
