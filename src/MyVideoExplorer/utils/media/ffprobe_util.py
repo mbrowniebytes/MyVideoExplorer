@@ -76,8 +76,9 @@ class FfprobeUtil:
         Returns `None` when ffprobe fails or produces no output.
         """
         try:
-            logger.info("Running ffprobe on: %s", file_path)
-            logger.info("Using ffprobe at: %s", self.ffprobe_path)
+            logger.debug(
+                "Running ffprobe on: %s using %s", file_path, self.ffprobe_path
+            )
 
             command = [
                 str(self.ffprobe_path),
@@ -116,7 +117,7 @@ class FfprobeUtil:
                 except subprocess.TimeoutExpired:
                     continue
 
-            logger.info(
+            logger.debug(
                 "ffprobe completed for %s (return code %d)",
                 file_path,
                 process.returncode,

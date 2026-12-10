@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QTableView,
@@ -22,8 +24,12 @@ from MyVideoExplorer.compare.compare_model import COMPARE_COLUMNS, CompareTableM
 from MyVideoExplorer.compare.compare_service import CompareService
 from MyVideoExplorer.compare.compare_worker import CompareWorker
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.reports.report_media_compare_worker import (
+    MediaCompareReportWorker,
+)
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.combo_boxes.checkbox_combo_box import CheckboxComboBox
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
@@ -59,7 +65,9 @@ class CompareTab(SettingsBaseTab):
         self.lang = lang
         self._compare_dbs: dict[str, Path] = {}
         self._worker: CompareWorker | None = None
+        self._report_worker: MediaCompareReportWorker | None = None
         self._submitted_compare_db_path: Path | None = None
+        self._results_db_path: Path | None = None
         self._model: CompareTableModel | None = None
 
         self._build_ui()
@@ -143,6 +151,10 @@ class CompareTab(SettingsBaseTab):
         filter_layout.addStretch()
         filter_layout.addWidget(self._search_label)
         filter_layout.addWidget(self._search_field, 1)
+        self._report_btn = QPushButton(self.lang.ui.compare.report)
+        self._report_btn.clicked.connect(self._on_report_clicked)
+        self._report_btn.setEnabled(False)
+        filter_layout.addWidget(self._report_btn)
         layout.addLayout(filter_layout)
 
         # Table section
@@ -258,7 +270,19 @@ class CompareTab(SettingsBaseTab):
         """Enable/disable the compare button based on selections."""
         local_ok = self._get_selected_local_db_path() is not None
         compare_ok = self._get_selected_compare_db_path() is not None
-        self._compare_btn.setEnabled(self._worker is None and local_ok and compare_ok)
+        self._compare_btn.setEnabled(
+            self._worker is None
+            and self._report_worker is None
+            and local_ok
+            and compare_ok
+        )
+
+    def _update_report_button_state(self) -> None:
+        self._report_btn.setEnabled(
+            self._results_db_path is not None
+            and self._worker is None
+            and self._report_worker is None
+        )
 
     def _set_worker_active(self, active: bool) -> None:
         """Keep selections stable while a comparison is running."""
@@ -269,6 +293,7 @@ class CompareTab(SettingsBaseTab):
             self._compare_btn.setEnabled(False)
         else:
             self._update_compare_button_state()
+        self._update_report_button_state()
 
     def _on_import_db(self) -> None:
         """Handle import database button click."""
@@ -306,7 +331,7 @@ class CompareTab(SettingsBaseTab):
 
     def _on_compare(self) -> None:
         """Handle compare button click."""
-        if self._worker is not None:
+        if self._worker is not None or self._report_worker is not None:
             return
 
         local_db = self._get_selected_local_db_path()
@@ -324,6 +349,7 @@ class CompareTab(SettingsBaseTab):
             compare_db,
         )
         self._worker = worker
+        self._update_report_button_state()
         worker.progress.connect(self._on_progress)
         worker.finished.connect(self._on_worker_finished)
         worker.retain_until_finished()
@@ -363,14 +389,87 @@ class CompareTab(SettingsBaseTab):
             return
 
         if compare_db is not None and result_count is not None:
+            self._results_db_path = compare_db
             self._model = CompareTableModel(compare_db, self)
             self._model.query_error_changed.connect(self._on_query_error_changed)
             self._model.page_loaded_changed.connect(self._update_pagination)
             self._on_query_error_changed(self._model.query_error)
             self._table_view.setModel(self._model)
             self._update_pagination()
+            self._update_report_button_state()
             if self.log_util:
                 self.log_util.info(f"Comparison complete: {result_count} results")
+
+    def _on_report_clicked(self) -> None:
+        """Prompt for a destination and start generating the comparison report."""
+        compare_db_path = self._results_db_path
+        if (
+            compare_db_path is None
+            or self._worker is not None
+            or self._report_worker is not None
+        ):
+            return
+
+        default_filename = f"mve_compare_{datetime.now():%Y%m%d%H%M}.csv"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            self.lang.ui.compare.report_title,
+            FileUtils.normalize_path(default_filename),
+            "CSV Files (*.csv)",
+        )
+        if not file_path:
+            return
+
+        destination_path = Path(FileUtils.normalize_path(file_path))
+        worker = MediaCompareReportWorker(compare_db_path, destination_path)
+        self._report_worker = worker
+        self._update_compare_button_state()
+        self._update_report_button_state()
+        worker.finished.connect(self._on_report_worker_finished)
+        worker.retain_until_finished()
+        try:
+            worker.start()
+        except RuntimeError as error:
+            worker._release_after_finish()
+            self._report_worker = None
+            self._update_compare_button_state()
+            self._update_report_button_state()
+            self._show_report_failure(str(error))
+
+    @Slot()
+    def _on_report_worker_finished(self) -> None:
+        """Restore controls and report whether the CSV was generated."""
+        worker = self.sender()
+        if (
+            not isinstance(worker, MediaCompareReportWorker)
+            or worker is not self._report_worker
+        ):
+            return
+
+        error = worker.error
+        self._report_worker = None
+        self._update_compare_button_state()
+        self._update_report_button_state()
+        if error is not None:
+            self._show_report_failure(error)
+            return
+
+        if self.log_util:
+            self.log_util.info("Media comparison report created")
+        QMessageBox.information(
+            self,
+            self.lang.ui.compare.report_complete_title,
+            self.lang.ui.compare.report_complete_msg,
+        )
+
+    def _show_report_failure(self, error: str) -> None:
+        if self.log_util:
+            self.log_util.error(f"Media comparison report failed: {error}")
+        QMessageBox.critical(
+            self,
+            self.lang.ui.compare.report_failed_title,
+            self.lang.ui.compare.report_failed_msg.format(error=error),
+        )
 
     @Slot(str)
     def _on_query_error_changed(self, error: str) -> None:

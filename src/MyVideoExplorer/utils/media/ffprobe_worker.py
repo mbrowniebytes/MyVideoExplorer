@@ -165,7 +165,7 @@ class FfprobeWorker(QThread):
                         continue
 
                     ff_util.save_probe_result(file_id, probe_data)
-                    logger.info("Saved probe result for %s", file_name)
+                    logger.debug("Probe result saved for %s", file_name)
                     if self.isInterruptionRequested():
                         self.progress_stage.emit("Scan cancelled")
                         return

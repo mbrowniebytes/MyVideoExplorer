@@ -6,6 +6,7 @@
 
 Python 3.15 · PySide6 6.12 · DuckDB · pytest/pytest-qt · Ruff · ty
 
+- Activate: `source .venv/Scripts/activate` or `.\.venv\Scripts\Activate.ps1`
 - Run: `python -m MyVideoExplorer`
 - Test: `pytest` (headless: `$env:QT_QPA_PLATFORM='offscreen'; pytest`)
 - Check: `ruff check .`; `ruff format --check .`; `ty check`

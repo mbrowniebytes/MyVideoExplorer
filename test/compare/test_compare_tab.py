@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import re
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -13,11 +15,17 @@ from PySide6.QtCore import Signal
 from PySide6.QtGui import QStandardItemModel
 
 from MyVideoExplorer.compare import compare_tab, compare_worker
-from MyVideoExplorer.compare.compare_result_schema import CREATE_COMPARE_RESULTS_SQL
+from MyVideoExplorer.compare.compare_model import CompareTableModel
+from MyVideoExplorer.compare.compare_result_schema import (
+    COMPARE_RESULT_COLUMNS,
+    CREATE_COMPARE_RESULTS_SQL,
+    INSERT_COMPARE_RESULTS_SQL,
+)
 from MyVideoExplorer.compare.compare_tab import CompareTab
 from MyVideoExplorer.compare.compare_worker import _ACTIVE_COMPARE_WORKERS
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 class StubCompareTableModel(QStandardItemModel):
@@ -53,6 +61,47 @@ def compare_tab_widget(tmp_path, monkeypatch):
     return widget
 
 
+def _create_report_database(database_path: Path) -> None:
+    connection = duckdb.connect(str(database_path))
+    connection.execute(CREATE_COMPARE_RESULTS_SQL)
+    for row_id, status, local_title, compare_title in (
+        (1, "missing", None, "Missing result"),
+        (2, "similar", "Other local", "Other compare"),
+        (3, "match", "Match local", "Match result"),
+    ):
+        values = dict.fromkeys(COMPARE_RESULT_COLUMNS)
+        values.update(
+            {
+                "row_id": row_id,
+                "status": status,
+                "match_score": 82,
+                "confidence": 0.9,
+            }
+        )
+        for side, title in (("local", local_title), ("compare", compare_title)):
+            if title is None:
+                continue
+            values.update(
+                {
+                    f"{side}_file_path": f"/{side}/{row_id}.mkv",
+                    f"{side}_title": title,
+                    f"{side}_width": 1920,
+                    f"{side}_height": 1080,
+                    f"{side}_codec": "h264",
+                    f"{side}_bitrate": 12_000_000,
+                    f"{side}_audio_channels": 6,
+                    f"{side}_audio_bitrate": 600_000,
+                    f"{side}_has_subtitles": True,
+                    f"{side}_file_size": 2_147_483_648,
+                }
+            )
+        connection.execute(
+            INSERT_COMPARE_RESULTS_SQL,
+            [values[column] for column in COMPARE_RESULT_COLUMNS],
+        )
+    connection.close()
+
+
 def test_compare_controls_should_show_updated_labels_and_tooltip(
     compare_tab_widget, qtbot
 ):
@@ -70,6 +119,8 @@ def test_compare_controls_should_show_updated_labels_and_tooltip(
     assert (
         compare_tab_widget._local_db_combo.placeholderText() == "Select local Media DB"
     )
+    assert compare_tab_widget._report_btn.text() == "Report"
+    assert not compare_tab_widget._report_btn.isEnabled()
 
 
 def test_import_failure_should_show_error_without_registering_database(
@@ -164,6 +215,116 @@ def test_compare_job_while_running_should_preserve_paths_and_reject_overlap(
         (second_local_path, second_compare_path),
     ]
     assert model_paths == [first_compare_path, second_compare_path]
+    assert compare_tab_widget._results_db_path == second_compare_path
+
+
+def test_report_cancel_should_not_start_worker(
+    compare_tab_widget, monkeypatch, tmp_path
+):
+    compare_tab_widget._results_db_path = tmp_path / "results.duckdb"
+    compare_tab_widget._update_report_button_state()
+    dialog = MagicMock(return_value=("", "CSV Files (*.csv)"))
+    report_worker = MagicMock()
+    monkeypatch.setattr(compare_tab, "QFileDialog", MagicMock(getSaveFileName=dialog))
+    monkeypatch.setattr(compare_tab, "MediaCompareReportWorker", report_worker)
+
+    compare_tab_widget._on_report_clicked()
+
+    dialog.assert_called_once()
+    report_worker.assert_not_called()
+    assert compare_tab_widget._report_btn.isEnabled()
+
+
+def test_report_uses_displayed_results_database_and_ignores_active_filters(
+    compare_tab_widget, monkeypatch, tmp_path, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    results_db = tmp_path / "displayed-results.duckdb"
+    _create_report_database(results_db)
+    model = CompareTableModel(results_db, compare_tab_widget)
+    model.set_status_filters(["missing"])
+    model.set_search_query("not present in results")
+    model.wait_for_page()
+    assert model.rowCount() == 0
+    compare_tab_widget._model = model
+    compare_tab_widget._table_view.setModel(model)
+    compare_tab_widget._results_db_path = results_db
+    compare_tab_widget._update_report_button_state()
+    compare_tab_widget._compare_db_combo.setCurrentIndex(2)
+
+    report_path = tmp_path / "comparison.csv"
+    dialog = MagicMock(return_value=(str(report_path), "CSV Files (*.csv)"))
+    message_box = MagicMock()
+    monkeypatch.setattr(compare_tab, "QFileDialog", MagicMock(getSaveFileName=dialog))
+    monkeypatch.setattr(compare_tab, "QMessageBox", message_box)
+
+    compare_tab_widget._on_report_clicked()
+    worker = compare_tab_widget._report_worker
+    assert worker is not None
+    assert worker._compare_db_path == results_db
+    assert worker._destination_path == Path(FileUtils.normalize_path(report_path))
+    assert not compare_tab_widget._report_btn.isEnabled()
+    assert not compare_tab_widget._compare_btn.isEnabled()
+    compare_tab_widget._on_report_clicked()
+    assert dialog.call_count == 1
+
+    qtbot.waitUntil(lambda: compare_tab_widget._report_worker is None, timeout=5000)
+
+    assert compare_tab_widget._report_btn.isEnabled()
+    assert compare_tab_widget._compare_btn.isEnabled()
+    assert message_box.information.called
+    with report_path.open(encoding="utf-8", newline="") as report_file:
+        report_rows = list(csv.reader(report_file))
+    report_text = " ".join(" ".join(row) for row in report_rows)
+    assert "Missing result" in report_text
+    assert "Other local" in report_text
+    assert "Other compare" in report_text
+    assert "Match local" in report_text
+    assert "Match result" in report_text
+
+    dialog_args = dialog.call_args.args
+    assert dialog_args[1] == "Save Compare Report"
+    assert re.fullmatch(r"mve_compare_\d{12}\.csv", Path(dialog_args[2]).name)
+    assert dialog_args[3] == "CSV Files (*.csv)"
+
+
+def test_report_failure_restores_button_and_allows_retry(
+    compare_tab_widget, monkeypatch, tmp_path, qtbot
+):
+    invalid_db = tmp_path / "invalid.duckdb"
+    connection = duckdb.connect(str(invalid_db))
+    connection.close()
+    valid_db = tmp_path / "valid.duckdb"
+    _create_report_database(valid_db)
+    failed_path = tmp_path / "failed.csv"
+    successful_path = tmp_path / "successful.csv"
+    dialog = MagicMock(
+        side_effect=[
+            (str(failed_path), "CSV Files (*.csv)"),
+            (str(successful_path), "CSV Files (*.csv)"),
+        ]
+    )
+    message_box = MagicMock()
+    monkeypatch.setattr(compare_tab, "QFileDialog", MagicMock(getSaveFileName=dialog))
+    monkeypatch.setattr(compare_tab, "QMessageBox", message_box)
+    compare_tab_widget._results_db_path = invalid_db
+    compare_tab_widget._update_report_button_state()
+
+    compare_tab_widget._on_report_clicked()
+    qtbot.waitUntil(lambda: compare_tab_widget._report_worker is None, timeout=5000)
+
+    assert not failed_path.exists()
+    assert compare_tab_widget._report_btn.isEnabled()
+    assert message_box.critical.called
+
+    compare_tab_widget._results_db_path = valid_db
+    compare_tab_widget._update_report_button_state()
+    compare_tab_widget._on_report_clicked()
+    qtbot.waitUntil(lambda: compare_tab_widget._report_worker is None, timeout=5000)
+
+    assert successful_path.exists()
+    assert compare_tab_widget._report_btn.isEnabled()
+    assert message_box.information.called
 
 
 def test_compare_job_when_tab_closes_should_retain_worker_until_finished(

@@ -123,7 +123,7 @@ class TestCompareTableModelBasic:
         values_by_column = {
             "row_id": 7,
             "local_file_path": "/local/distinct.mkv",
-            "compare_file_path": "/compare/distinct.mkv",
+            "compare_file_path": "/compare/distinct.mp4",
             "local_title": "Local Distinct",
             "compare_title": "Compare Distinct",
             "match_score": 70,
@@ -177,6 +177,7 @@ class TestCompareTableModelBasic:
             "5.0 Mbps",
             "2 @ 0.1Mbps",
             "Yes",
+            ".mkv",
         )
         assert compare_row == (
             "1C",
@@ -189,6 +190,7 @@ class TestCompareTableModelBasic:
             "20.0 Mbps",
             "8 @ 0.3Mbps",
             "",
+            ".mp4",
         )
 
     def test_model_should_return_column_headers(self, compare_model):
@@ -457,7 +459,19 @@ class TestCompareTableModelPagination:
             model.data(model.index(1, column)) for column in range(model.columnCount())
         )
 
-        assert local_row == ("1L", "", "", "missing", "75", "", "", "", "", "")
+        assert local_row == (
+            "1L",
+            "",
+            "",
+            "missing",
+            "75",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+        )
         assert compare_row == (
             "1C",
             "Movie",
@@ -469,6 +483,7 @@ class TestCompareTableModelPagination:
             "10.0 Mbps",
             "2 @ 0.5Mbps",
             "Yes",
+            ".mkv",
         )
 
         model.set_status_filters(["missing"])
@@ -714,6 +729,7 @@ class TestCompareTableModelColumnInfo:
             "bitrate",
             "audio",
             "has_subtitles",
+            "file_extension",
         ]
         actual_keys = [c["key"] for c in COMPARE_COLUMNS]
         assert actual_keys == expected_order

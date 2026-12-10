@@ -648,6 +648,14 @@ class _CompareStrings:
         self.status = "Status:"
         self.search = "Search:"
         self.search_placeholder = "Search all columns..."
+        self.report = "Report"
+        self.report_title = "Save Compare Report"
+        self.report_complete_title = "Report Complete"
+        self.report_complete_msg = "The comparison report was created successfully."
+        self.report_failed_title = "Report Failed"
+        self.report_failed_msg = (
+            "Unable to create the comparison report. Details: {error}"
+        )
         self.previous = "Previous"
         self.next = "Next"
         self.page = "Page {current} / {total}"

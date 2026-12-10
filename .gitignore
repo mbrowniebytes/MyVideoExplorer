@@ -44,8 +44,8 @@ test/cfg/*
 test/tmp/*
 
 # ai
-.junie/
-!.junie/skills/
+.junie/*
+.lumo/*
 doc/reviews/folders
 
 # ci/cd

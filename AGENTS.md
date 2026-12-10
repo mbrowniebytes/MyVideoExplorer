@@ -2,7 +2,7 @@
 
 > **CRITICAL RULE**: NEVER run `git add` or `git commit`.
 
-Follow the project overview and implementation conventions in [`doc/quick-context.agent.md`](../doc/quick-context.agent.md); consult it instead of duplicating architecture and package details here.
+Follow the project overview and implementation conventions in [`doc/quick-context.agent.md`](doc/quick-context.agent.md); consult it instead of duplicating architecture and package details here.
 
 ## Non-negotiable
 

@@ -247,7 +247,7 @@ Keep pull requests small and focused.
 ## AI context
 
 Project-specific AI instructions and guidelines are located in:
-- `.junie/AGENTS.md`
+- `../AGENTS.md`
 - `doc/quick-context.agent.md`
 - `doc/python-best-practices.agent.md`
 - `doc/maintainability-review.agent.md`
