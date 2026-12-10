@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from PySide6.QtCore import QThread
+
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_worker import FileScanFailure
 
@@ -24,6 +26,20 @@ def test_async_scan_should_deliver_results_on_requesting_thread(qtbot, tmp_path)
 
     assert callbacks[0][0][0].name == "movie.mkv"
     assert callbacks[0][1] == requesting_thread
+    assert file_util.active_tasks == []
+
+
+def test_forgetting_scan_task_should_compare_qthread_by_identity():
+    class _EqualitySensitiveThread(QThread):
+        def __eq__(self, _other):
+            raise AssertionError("QThread wrappers should not be compared for equality")
+
+    file_util = FileUtil(MagicMock())
+    thread = _EqualitySensitiveThread()
+    file_util.active_tasks.append({"thread": thread})
+
+    file_util._forget_scan_task(thread)
+
     assert file_util.active_tasks == []
 
 

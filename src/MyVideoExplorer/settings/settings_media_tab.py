@@ -5,9 +5,10 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -41,7 +42,10 @@ from MyVideoExplorer.settings.settings_media_folder_browser_section import (
 )
 from MyVideoExplorer.settings.settings_meta_tab import SettingsMetaTab
 from MyVideoExplorer.settings.settings_state import (
+    DEFAULT_SCAN_MEDIA_OPTION,
     DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS,
+    SCAN_MEDIA_OPTION_NEW_ONLY,
+    SCAN_MEDIA_OPTION_RESCAN_ALL,
     SCAN_MEDIA_TIMEOUT_OPTIONS,
     SettingsState,
 )
@@ -78,6 +82,9 @@ class SettingsMediaTab(SettingsBaseTab):
         self.nfo_util = NfoParseUtil(file_util, log_util)
         self.media_configs = deepcopy(self.state.media_configs)
         self._db_enabled_draft = bool(self.state.db_enabled())
+        self._scan_media_option_draft = SettingsState._validated_scan_media_option(
+            getattr(self.state, "scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
+        )
 
         self._export_worker: SettingsExportWorker | None = None
         self._import_worker: SettingsImportWorker | None = None
@@ -136,6 +143,7 @@ class SettingsMediaTab(SettingsBaseTab):
 
         # Compare sub-tab (media comparison)
         self.compare_tab: CompareTab | None = None
+        self._on_media_scan_state_changed()
 
     def set_compare_tab(self, compare_tab: CompareTab) -> None:
         """Set the compare tab and add it to the tab widget.
@@ -145,6 +153,7 @@ class SettingsMediaTab(SettingsBaseTab):
         """
         self.compare_tab = compare_tab
         self.tab_widget.addTab(self.compare_tab, "Compare")
+        self._on_media_scan_state_changed()
 
     def _build_ui(self) -> None:
         # Dropdown
@@ -167,6 +176,27 @@ class SettingsMediaTab(SettingsBaseTab):
         )
         self.db_enabled_dropdown.currentIndexChanged.connect(self._on_setting_changed)
         db_dropdown_layout.addWidget(self.db_enabled_dropdown)
+
+        lbl_scan_option = QLabel(
+            self.lang.ui.settings.media.scan_media_option, parent=self
+        )
+        db_dropdown_layout.addWidget(lbl_scan_option)
+        self.scan_media_option_combo = SelectComboBox(self)
+        self.scan_media_option_combo.addItem(
+            self.lang.ui.settings.media.scan_new_only,
+            SCAN_MEDIA_OPTION_NEW_ONLY,
+        )
+        self.scan_media_option_combo.addItem(
+            self.lang.ui.settings.media.rescan_all,
+            SCAN_MEDIA_OPTION_RESCAN_ALL,
+        )
+        self.scan_media_option_combo.setCurrentIndex(
+            self.scan_media_option_combo.findData(self._scan_media_option_draft)
+        )
+        self.scan_media_option_combo.currentIndexChanged.connect(
+            self._on_scan_media_option_changed
+        )
+        db_dropdown_layout.addWidget(self.scan_media_option_combo)
         db_dropdown_layout.addStretch()
 
         self.scan_all_btn = ActionButton(
@@ -177,6 +207,23 @@ class SettingsMediaTab(SettingsBaseTab):
         )
         self.scan_all_btn.clicked.connect(self._on_scan_all_clicked)
         db_dropdown_layout.addWidget(self.scan_all_btn)
+
+        self._export_btn = ActionButton(
+            self,
+            icon_name="fa6s.file-export",
+            tooltip=self.lang.ui.settings.media.export_tooltip,
+        )
+        self._export_btn.clicked.connect(self._on_export_clicked)
+        db_dropdown_layout.addWidget(self._export_btn)
+
+        self._import_btn = ActionButton(
+            self,
+            icon_name="fa6s.file-import",
+            tooltip=self.lang.ui.settings.media.import_tooltip,
+        )
+        self._import_btn.clicked.connect(self._on_import_clicked)
+        db_dropdown_layout.addWidget(self._import_btn)
+        self.scan_toolbar_layout = db_dropdown_layout
 
         self.content_layout.addLayout(db_dropdown_layout)
 
@@ -260,22 +307,6 @@ class SettingsMediaTab(SettingsBaseTab):
         save_btn_layout.addWidget(self.reset_btn)
         save_btn_layout.addStretch()
 
-        self._export_btn = ActionButton(
-            self,
-            icon_name="fa6s.file-export",
-            tooltip=self.lang.ui.settings.media.export_tooltip,
-        )
-        self._export_btn.clicked.connect(self._on_export_clicked)
-        save_btn_layout.addWidget(self._export_btn)
-
-        self._import_btn = ActionButton(
-            self,
-            icon_name="fa6s.file-import",
-            tooltip=self.lang.ui.settings.media.import_tooltip,
-        )
-        self._import_btn.clicked.connect(self._on_import_clicked)
-        save_btn_layout.addWidget(self._import_btn)
-
         save_btn_layout.addStretch()
         save_btn_layout.addWidget(self.add_folder_btn)
         save_btn_layout.addStretch()
@@ -290,12 +321,17 @@ class SettingsMediaTab(SettingsBaseTab):
     def _on_export_clicked(self) -> None:
         if self._warn_media_operation_in_progress():
             return
-        from PySide6.QtWidgets import QFileDialog
-
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             self.lang.ui.settings.media.export_title,
-            "media_export.json",
+            FileUtils.normalize_path(
+                Path(
+                    QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.DownloadLocation
+                    )
+                )
+                / "media_export.json"
+            ),
             "JSON Files (*.json)",
         )
         if not file_path:
@@ -316,7 +352,15 @@ class SettingsMediaTab(SettingsBaseTab):
         """Build the JSON payload for exporting media settings."""
         return {
             "app_version": format_version_for_display(app_version),
-            "media_configs": self.media_configs,
+            "media_configs": [
+                {
+                    "label": config.get("label", ""),
+                    "path": FileUtils.normalize_path(config.get("path", "")),
+                    "icon": config.get("icon", "fa6s.folder"),
+                    "media_type": config.get("media_type", "movie"),
+                }
+                for config in self.media_configs
+            ],
             "db_enabled": self._db_enabled_draft,
         }
 
@@ -347,8 +391,6 @@ class SettingsMediaTab(SettingsBaseTab):
     def _on_import_clicked(self) -> None:
         if self._warn_media_operation_in_progress():
             return
-        from PySide6.QtWidgets import QFileDialog
-
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             self.lang.ui.settings.media.import_title,
@@ -459,6 +501,9 @@ class SettingsMediaTab(SettingsBaseTab):
         self.state.load_media()
         self.media_configs = deepcopy(self.state.media_configs)
         self._db_enabled_draft = bool(self.state.db_enabled())
+        self._scan_media_option_draft = SettingsState._validated_scan_media_option(
+            self.state.scan_media_option
+        )
         self.db_enabled_dropdown.blockSignals(True)
         self.db_enabled_dropdown.setCurrentText(
             self.lang.ui.settings.media.yes
@@ -466,6 +511,11 @@ class SettingsMediaTab(SettingsBaseTab):
             else self.lang.ui.settings.media.no
         )
         self.db_enabled_dropdown.blockSignals(False)
+        self.scan_media_option_combo.blockSignals(True)
+        self.scan_media_option_combo.setCurrentIndex(
+            self.scan_media_option_combo.findData(self._scan_media_option_draft)
+        )
+        self.scan_media_option_combo.blockSignals(False)
         self._refresh_folder_nav_settings()
         self.reset_save_button()
         self.refresh_scan_targets()
@@ -495,6 +545,13 @@ class SettingsMediaTab(SettingsBaseTab):
             )
         )
         self._update_db_tooltip()
+        self._on_media_scan_state_changed()
+        self._on_setting_changed()
+
+    def _on_scan_media_option_changed(self, index: int) -> None:
+        self._scan_media_option_draft = SettingsState._validated_scan_media_option(
+            self.scan_media_option_combo.itemData(index)
+        )
         self._on_setting_changed()
 
     def _update_db_tooltip(self) -> None:
@@ -557,6 +614,9 @@ class SettingsMediaTab(SettingsBaseTab):
                 validate_media_configs=lambda: self.state.validate_media_configs(
                     self.media_configs
                 ),
+                scan_new_only=lambda: (
+                    self._scan_media_option_draft == SCAN_MEDIA_OPTION_NEW_ONLY
+                ),
             )
             browser.config_changed.connect(self._on_config_changed)
             browser.remove_requested.connect(self._remove_folder)
@@ -568,11 +628,15 @@ class SettingsMediaTab(SettingsBaseTab):
         self._refresh_scan_all_button_state()
         self._on_media_scan_state_changed()
 
-    def _has_running_media_scans(self) -> bool:
+    def _has_running_media_scans(self, *, exclude_meta_scan: bool = False) -> bool:
         if getattr(self, "_scan_all_active", False):
             return True
         meta_tab = getattr(self, "meta_tab", None)
-        if meta_tab is not None and getattr(meta_tab, "_scan_active", False):
+        if (
+            not exclude_meta_scan
+            and meta_tab is not None
+            and getattr(meta_tab, "_scan_active", False)
+        ):
             return True
         content = getattr(self, "folder_nav_content", None)
         if content is None:
@@ -588,10 +652,10 @@ class SettingsMediaTab(SettingsBaseTab):
                 continue
         return False
 
-    def _is_media_operation_locked(self) -> bool:
-        return self._has_running_media_scans() or bool(
-            getattr(self, "_media_file_operation_active", False)
-        )
+    def _is_media_operation_locked(self, *, exclude_meta_scan: bool = False) -> bool:
+        return self._has_running_media_scans(
+            exclude_meta_scan=exclude_meta_scan
+        ) or bool(getattr(self, "_media_file_operation_active", False))
 
     def _warn_media_operation_in_progress(self) -> bool:
         if not self._is_media_operation_locked():
@@ -607,25 +671,40 @@ class SettingsMediaTab(SettingsBaseTab):
         if not hasattr(self, "folder_nav_content"):
             return
         scan_active = self._is_media_operation_locked()
+        scans_allowed = self._db_enabled_draft and not scan_active
+        meta_tab_allowed = (
+            self._db_enabled_draft
+            and not self._is_media_operation_locked(exclude_meta_scan=True)
+        )
         for section in self.folder_nav_content.findChildren(
             SettingsMediaFolderBrowserSection
         ):
             section.set_configuration_enabled(not scan_active)
-            if scan_active:
-                section.scan_btn.setEnabled(False)
-            else:
-                section._refresh_scan_button_state()
+            section.set_scan_allowed(scans_allowed)
         if hasattr(self, "add_folder_btn"):
             self.add_folder_btn.setEnabled(not scan_active)
         if hasattr(self, "db_enabled_dropdown"):
             self.db_enabled_dropdown.setEnabled(not scan_active)
+        if hasattr(self, "scan_media_option_combo"):
+            self.scan_media_option_combo.setEnabled(scans_allowed)
+        for tab in (
+            getattr(self, "meta_tab", None),
+            getattr(self, "compare_tab", None),
+        ):
+            if tab is not None:
+                tab_index = self.tab_widget.indexOf(tab)
+                if tab_index >= 0:
+                    tab_allowed = (
+                        meta_tab_allowed if tab is self.meta_tab else scans_allowed
+                    )
+                    self.tab_widget.setTabEnabled(tab_index, tab_allowed)
         if self.save_btn is not None:
             self.save_btn.setEnabled(not scan_active)
         if self.reset_btn is not None:
             self.reset_btn.setEnabled(not scan_active and self.is_dirty)
         if hasattr(self, "scan_all_btn"):
             self.scan_all_btn.setEnabled(
-                not scan_active and self._has_valid_media_folders()
+                scans_allowed and self._has_valid_media_folders()
             )
 
     def _on_media_section_scan_finished(self) -> None:
@@ -653,11 +732,15 @@ class SettingsMediaTab(SettingsBaseTab):
     def _refresh_scan_all_button_state(self) -> None:
         if not hasattr(self, "scan_all_btn"):
             return
-        if getattr(self, "_scan_all_active", False):
+        if self._is_media_operation_locked():
             return
-        self.scan_all_btn.setEnabled(self._has_valid_media_folders())
+        self.scan_all_btn.setEnabled(
+            self._db_enabled_draft and self._has_valid_media_folders()
+        )
 
     def _on_scan_all_clicked(self) -> None:
+        if not self._db_enabled_draft:
+            return
         if self._warn_media_operation_in_progress():
             return
         sections = self.folder_nav_content.findChildren(
@@ -872,6 +955,7 @@ class SettingsMediaTab(SettingsBaseTab):
 
         self.state.media_configs = deepcopy(self.media_configs)
         self.state._db_enabled = self._db_enabled_draft
+        self.state.scan_media_option = self._scan_media_option_draft
         if not self._save_with_feedback(self.state.save_media):
             return False
         self.reset_save_button()

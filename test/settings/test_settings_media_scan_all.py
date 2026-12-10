@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import QThread
+from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_media_folder_browser_section import (
@@ -65,6 +66,136 @@ class TestSettingsMediaScanAll:
         )
         assert sections
         assert all(not section.scan_btn.icon().isNull() for section in sections)
+
+    def test_scan_mode_selection_should_save_with_media_settings(self, media_tab):
+        combo = media_tab.scan_media_option_combo
+        assert [combo.itemText(index) for index in range(combo.count())] == [
+            "Scan new only",
+            "Re-scan all",
+        ]
+        assert combo.currentData() == "rescan_all"
+
+        combo.setCurrentIndex(combo.findData("new_only"))
+        assert media_tab._scan_media_option_draft == "new_only"
+        sections = media_tab.folder_nav_content.findChildren(
+            SettingsMediaFolderBrowserSection
+        )
+        assert sections
+        assert all(section.scan_new_only() for section in sections)
+
+        assert media_tab._save_media_settings()
+
+        assert media_tab.state.scan_media_option == "new_only"
+
+    def test_local_db_off_should_disable_scan_controls_and_tabs(self, media_tab):
+        media_tab.db_enabled_dropdown.setCurrentText(
+            media_tab.lang.ui.settings.media.no
+        )
+
+        assert not media_tab.scan_all_btn.isEnabled()
+        assert not media_tab.scan_media_option_combo.isEnabled()
+        assert all(
+            not section.scan_btn.isEnabled()
+            for section in media_tab.folder_nav_content.findChildren(
+                SettingsMediaFolderBrowserSection
+            )
+        )
+        assert not media_tab.tab_widget.isTabEnabled(
+            media_tab.tab_widget.indexOf(media_tab.meta_tab)
+        )
+
+        compare_tab = QWidget()
+        media_tab.set_compare_tab(compare_tab)
+        assert not media_tab.tab_widget.isTabEnabled(
+            media_tab.tab_widget.indexOf(compare_tab)
+        )
+
+        media_tab.db_enabled_dropdown.setCurrentText(
+            media_tab.lang.ui.settings.media.yes
+        )
+
+        assert media_tab.scan_all_btn.isEnabled()
+        assert media_tab.scan_media_option_combo.isEnabled()
+        assert all(
+            section.scan_btn.isEnabled()
+            for section in media_tab.folder_nav_content.findChildren(
+                SettingsMediaFolderBrowserSection
+            )
+        )
+        assert media_tab.tab_widget.isTabEnabled(
+            media_tab.tab_widget.indexOf(media_tab.meta_tab)
+        )
+        assert media_tab.tab_widget.isTabEnabled(
+            media_tab.tab_widget.indexOf(compare_tab)
+        )
+
+    def test_meta_scan_should_keep_meta_selected_and_compare_disabled(self, media_tab):
+        compare_tab = QWidget()
+        media_tab.set_compare_tab(compare_tab)
+        meta_index = media_tab.tab_widget.indexOf(media_tab.meta_tab)
+        compare_index = media_tab.tab_widget.indexOf(compare_tab)
+        media_tab.tab_widget.setCurrentWidget(media_tab.meta_tab)
+        media_tab.meta_tab._scan_active = True
+
+        media_tab._on_media_scan_state_changed()
+
+        assert media_tab.tab_widget.isTabEnabled(meta_index)
+        assert media_tab.tab_widget.currentWidget() is media_tab.meta_tab
+        assert not media_tab.tab_widget.isTabEnabled(compare_index)
+
+    @pytest.mark.parametrize(
+        "competing_operation", ["scan_all", "folder_scan", "file_operation"]
+    )
+    def test_meta_tab_should_disable_during_competing_operation(
+        self, media_tab, competing_operation
+    ):
+        media_tab.meta_tab._scan_active = True
+        if competing_operation == "scan_all":
+            media_tab._scan_all_active = True
+        elif competing_operation == "folder_scan":
+            section = media_tab.folder_nav_content.findChildren(
+                SettingsMediaFolderBrowserSection
+            )[0]
+            section._scan_active = True
+        else:
+            media_tab._media_file_operation_active = True
+
+        media_tab._on_media_scan_state_changed()
+
+        assert not media_tab.tab_widget.isTabEnabled(
+            media_tab.tab_widget.indexOf(media_tab.meta_tab)
+        )
+
+    def test_media_export_import_buttons_should_share_scan_toolbar(self, media_tab):
+        toolbar = media_tab.scan_toolbar_layout
+
+        assert toolbar.indexOf(media_tab.scan_all_btn) >= 0
+        assert toolbar.indexOf(media_tab._export_btn) >= 0
+        assert toolbar.indexOf(media_tab._import_btn) >= 0
+        assert not media_tab._import_btn.icon().isNull()
+
+    def test_media_export_should_omit_internal_rename_marker(self, media_tab):
+        media_tab.media_configs = [
+            {
+                "label": "Movies",
+                "path": "/media/movies",
+                "icon": "fa6s.film",
+                "media_type": "movie",
+                "_previous_label": "Old Movies",
+            }
+        ]
+
+        export_data = media_tab._build_export_data()
+
+        assert export_data["media_configs"] == [
+            {
+                "label": "Movies",
+                "path": "/media/movies",
+                "icon": "fa6s.film",
+                "media_type": "movie",
+            }
+        ]
+        assert media_tab.media_configs[0]["_previous_label"] == "Old Movies"
 
     def test_media_edit_should_remain_draft_when_meta_settings_are_saved(
         self, media_tab

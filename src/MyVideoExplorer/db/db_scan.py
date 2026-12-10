@@ -200,6 +200,15 @@ class DbScanUtil:
             return None
         return MediaPathStats(*row)
 
+    def get_media_file_paths(self, media_path: str) -> set[str]:
+        normalized_media_path = self.path_utils.normalize_path(media_path)
+        with duckdb.connect(self.db_path) as con:
+            rows = con.execute(
+                "SELECT file_path FROM media_file WHERE media_path = ?",
+                (normalized_media_path,),
+            ).fetchall()
+        return {self.path_utils.normalize_path(row[0]) for row in rows if row[0]}
+
     def delete_stats(self, media_path: str):
         def _delete(con):
             con.execute(
@@ -238,6 +247,7 @@ class DbScanUtil:
         *,
         stats: dict[str, Any] | None = None,
         require_files: bool = False,
+        discovered_file_paths: list[str] | None = None,
     ):
         normalized_media_path = self.path_utils.normalize_path(media_path)
         if (
@@ -252,6 +262,14 @@ class DbScanUtil:
             if not isinstance(file_path, str) or not file_path:
                 raise ValueError("Every media record must have a valid file_path.")
             normalized_file_paths.append(self.path_utils.normalize_path(file_path))
+
+        paths_to_keep = normalized_file_paths
+        if discovered_file_paths is not None:
+            paths_to_keep = []
+            for file_path in discovered_file_paths:
+                if not isinstance(file_path, str) or not file_path:
+                    raise ValueError("Every discovered file path must be valid.")
+                paths_to_keep.append(self.path_utils.normalize_path(file_path))
 
         file_stats = {}
         for path in normalized_file_paths:
@@ -275,15 +293,17 @@ class DbScanUtil:
                     (normalized_media_path,),
                 ).fetchall()
             }
-            current_paths = set(normalized_file_paths)
+            current_paths = set(paths_to_keep)
             invalidated_ids = []
             for path, (file_id, old_size, old_mtime) in existing.items():
-                size, mtime = file_stats.get(path, (None, None))
-                changed = (
-                    size is None
-                    or (old_size is not None and size != old_size)
-                    or (old_mtime is not None and mtime != old_mtime)
-                )
+                changed = False
+                if path in file_stats:
+                    size, mtime = file_stats[path]
+                    changed = (
+                        size is None
+                        or (old_size is not None and size != old_size)
+                        or (old_mtime is not None and mtime != old_mtime)
+                    )
                 if path not in current_paths or changed:
                     invalidated_ids.append(file_id)
             if invalidated_ids:
@@ -303,7 +323,7 @@ class DbScanUtil:
                     )
             con.execute(
                 db_query.DbQuery.MediaFile.DELETE_BY_DIR_NOT_IN,
-                (normalized_media_path, normalized_file_paths),
+                (normalized_media_path, paths_to_keep),
             )
             if not media_list and stats is None:
                 con.execute(

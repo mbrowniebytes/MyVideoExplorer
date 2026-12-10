@@ -57,6 +57,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         parent: QWidget | None = None,
         scan_timeout_seconds: Callable[[], int] | None = None,
         validate_media_configs: Callable[[], list[str]] | None = None,
+        scan_new_only: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -68,8 +69,10 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             lambda: self.SCAN_STALL_TIMEOUT_MS // 1000
         )
         self.validate_media_configs = validate_media_configs
+        self.scan_new_only = scan_new_only or (lambda: False)
         self.lang = LangLoader.get_lang("en")
         self.worker = None
+        self._scan_allowed = True
         self._stats_worker: SettingsMediaStatsWorker | None = None
         self._stats_request_generation = 0
         self._scan_error = False
@@ -323,6 +326,11 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         ):
             widget.setEnabled(enabled)
 
+    def set_scan_allowed(self, enabled: bool) -> None:
+        """Update whether this folder can be scanned from the settings UI."""
+        self._scan_allowed = enabled
+        self._refresh_scan_button_state()
+
     def _rename_db_file_if_needed(self, media_config: dict[str, Any]) -> None:
         previous_label = str(media_config.get("_previous_label", "")).strip()
         current_label = str(media_config.get("label", "")).strip()
@@ -343,7 +351,9 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         path = self.folder_edit.text()
         worker = getattr(self, "worker", None)
         is_running = worker is not None and worker.isRunning()
-        self.scan_btn.setEnabled(bool(label) and bool(path) and not is_running)
+        self.scan_btn.setEnabled(
+            self._scan_allowed and bool(label) and bool(path) and not is_running
+        )
 
     def apply_changes(self) -> None:
         previous_label = str(self.media_config.get("label", "")).strip()
@@ -584,7 +594,12 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         progress_bar.setTextVisible(True)
         progress_bar.setStyleSheet(APP_THEME.progress_bar_qss(active=True))
 
-        self.worker = ScanWorker(media_config, self.file_util, self.nfo_util)
+        self.worker = ScanWorker(
+            media_config,
+            self.file_util,
+            self.nfo_util,
+            scan_new_only=self.scan_new_only(),
+        )
         retain_background_worker(self.worker)
         self._scan_active = True
         self.worker.progress_init.connect(self._on_scan_progress_init)

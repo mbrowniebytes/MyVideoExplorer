@@ -98,6 +98,9 @@ class SettingsAppTab(SettingsBaseTab):
 
         auto_select_label = QLabel(self.lang.ui.settings.app.auto_select_folder)
         auto_select_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        auto_select_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(auto_select_label, row, 0)
         app_layout.addWidget(self.app_start_select_prior_combo, row, 1)
         row += 1
@@ -140,6 +143,9 @@ class SettingsAppTab(SettingsBaseTab):
 
         app_size_label = QLabel(self.lang.ui.settings.app.app_size)
         app_size_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        app_size_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(app_size_label, row, 0)
         app_layout.addWidget(self.launch_app_size_combo, row, 1)
         row += 1
@@ -175,6 +181,9 @@ class SettingsAppTab(SettingsBaseTab):
 
         app_pos_label = QLabel(self.lang.ui.settings.app.app_position)
         app_pos_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        app_pos_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(app_pos_label, row, 0)
         app_layout.addWidget(self.launch_app_pos_combo, row, 1)
         row += 1
@@ -197,6 +206,9 @@ class SettingsAppTab(SettingsBaseTab):
         )
         loading_screen_label = QLabel(self.lang.ui.settings.app.loading_screen)
         loading_screen_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        loading_screen_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(loading_screen_label, row, 0)
         app_layout.addWidget(self.show_loading_screen_combo, row, 1)
         row += 1
@@ -237,6 +249,9 @@ class SettingsAppTab(SettingsBaseTab):
         )
         scan_timeout_label = QLabel(self.lang.ui.settings.app.scan_media_timeout)
         scan_timeout_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        scan_timeout_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(scan_timeout_label, row, 0)
         app_layout.addWidget(self.scan_media_timeout_combo, row, 1)
         row += 1
@@ -266,6 +281,9 @@ class SettingsAppTab(SettingsBaseTab):
         )
         nfo_label = QLabel(self.lang.ui.settings.app.nfo_default_state)
         nfo_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        nfo_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(nfo_label, row, 0)
         app_layout.addWidget(self.nfo_collapsed_default_combo, row, 1)
         row += 1
@@ -295,6 +313,9 @@ class SettingsAppTab(SettingsBaseTab):
         )
         meta_label = QLabel(self.lang.ui.settings.app.meta_default_state)
         meta_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        meta_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(meta_label, row, 0)
         app_layout.addWidget(self.meta_collapsed_default_combo, row, 1)
         row += 1
@@ -333,6 +354,9 @@ class SettingsAppTab(SettingsBaseTab):
         )
         logging_label = QLabel(self.lang.ui.settings.app.logging_level)
         logging_label.setStyleSheet(APP_THEME.label_qss("nested"))
+        logging_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         app_layout.addWidget(logging_label, row, 0)
         app_layout.addWidget(self.logging_level_combo, row, 1)
 

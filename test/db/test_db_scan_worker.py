@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import duckdb
@@ -73,6 +74,65 @@ class TestScanWorker:
         assert all(item["metadata"] == {"title": "Test Movie"} for item in saved_media)
         saved_stats = mock_db_util.save_media.call_args.kwargs["stats"]
         assert saved_stats["videos_count"] == 2
+
+    def test_new_only_should_skip_known_paths_before_parsing_nfo(
+        self, tmp_path, mock_file_util, mock_nfo_util, monkeypatch
+    ):
+        media = tmp_path / "media"
+        known_folder = media / "known"
+        new_folder = media / "new"
+        known_folder.mkdir(parents=True)
+        new_folder.mkdir()
+        known_video = known_folder / "known.mp4"
+        known_video.touch()
+        (known_folder / "known.nfo").touch()
+        new_video = new_folder / "new.mp4"
+        new_video.touch()
+        new_nfo = new_folder / "new.nfo"
+        new_nfo.touch()
+        database_path = tmp_path / "media.db"
+        database_path.touch()
+        mock_file_util.find_nfo_in_list.side_effect = lambda root, files: str(
+            Path(root) / next(name for name in files if name.endswith(".nfo"))
+        )
+        mock_nfo_util.parse_nfo_file.return_value = {"plot": "New"}
+        mock_db_util = MagicMock()
+        known_path = mock_file_util.path_utils.normalize_path(str(known_video))
+        mock_db_util.get_media_file_paths.return_value = {known_path}
+        monkeypatch.setattr(
+            "MyVideoExplorer.db.db_scan_worker.DbScanUtil",
+            MagicMock(return_value=mock_db_util),
+        )
+
+        worker = ScanWorker(
+            {"label": "Test", "path": str(media)},
+            mock_file_util,
+            mock_nfo_util,
+            scan_new_only=True,
+        )
+        worker._get_db_path = lambda: str(database_path)
+        worker._backup_db = MagicMock()
+        errors = MagicMock()
+        worker.error.connect(errors)
+
+        worker.run()
+
+        errors.assert_not_called()
+        mock_db_util.get_media_file_paths.assert_called_once_with(
+            mock_file_util.path_utils.normalize_path(str(media))
+        )
+        mock_nfo_util.parse_nfo_file.assert_called_once_with(str(new_nfo))
+        saved_records = mock_db_util.save_media.call_args.args[0]
+        assert [record["file_path"] for record in saved_records] == [
+            mock_file_util.path_utils.normalize_path(str(new_video))
+        ]
+        discovered_paths = mock_db_util.save_media.call_args.kwargs[
+            "discovered_file_paths"
+        ]
+        assert set(discovered_paths) == {
+            known_path,
+            mock_file_util.path_utils.normalize_path(str(new_video)),
+        }
 
     @patch("MyVideoExplorer.db.db_scan_worker.DbScanUtil")
     def test_run_stops_when_interruption_is_requested(

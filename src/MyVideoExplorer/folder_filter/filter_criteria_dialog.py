@@ -187,7 +187,7 @@ class FilterCriteriaDialog(QDialog):
         header_layout.setSpacing(8)
 
         title_label = QLabel(self.lang.ui.filter_criteria.title, self)
-        title_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size + 2))
+        title_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
         header_layout.addWidget(title_label)
         header_layout.addStretch(1)
 

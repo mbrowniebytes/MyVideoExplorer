@@ -53,6 +53,25 @@ def compare_tab_widget(tmp_path, monkeypatch):
     return widget
 
 
+def test_compare_controls_should_show_updated_labels_and_tooltip(
+    compare_tab_widget, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+
+    assert compare_tab_widget._compare_db_label.text() == "Compare Media:"
+    assert (
+        compare_tab_widget._compare_db_combo.placeholderText() == "Load Media DB first"
+    )
+    assert compare_tab_widget._compare_db_combo.toolTip() == (
+        "Load a Media DB file to compare against.\n"
+        "Media DBs are in the db/ folder where you installed the app."
+    )
+    assert compare_tab_widget._local_db_label.text() == "Local Media:"
+    assert (
+        compare_tab_widget._local_db_combo.placeholderText() == "Select local Media DB"
+    )
+
+
 def test_import_failure_should_show_error_without_registering_database(
     compare_tab_widget, tmp_path, monkeypatch, qtbot
 ):

@@ -50,6 +50,20 @@ DEFAULTS_MEDIA_FILE = PACKAGE_CFG_DIR / "defaults_media.json"
 DEFAULTS_FILTER_FILE = PACKAGE_CFG_DIR / "defaults_filter.json"
 SCAN_MEDIA_TIMEOUT_OPTIONS = (30, 60, 120, 300, 600)
 DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS = 120
+SCAN_MEDIA_OPTION_NEW_ONLY = "new_only"
+SCAN_MEDIA_OPTION_RESCAN_ALL = "rescan_all"
+SCAN_MEDIA_OPTION_VALUES = (
+    SCAN_MEDIA_OPTION_NEW_ONLY,
+    SCAN_MEDIA_OPTION_RESCAN_ALL,
+)
+DEFAULT_SCAN_MEDIA_OPTION = SCAN_MEDIA_OPTION_RESCAN_ALL
+SCAN_META_OPTION_NEW_ONLY = SCAN_MEDIA_OPTION_NEW_ONLY
+SCAN_META_OPTION_RESCAN_ALL = SCAN_MEDIA_OPTION_RESCAN_ALL
+SCAN_META_OPTION_VALUES = (
+    SCAN_META_OPTION_NEW_ONLY,
+    SCAN_META_OPTION_RESCAN_ALL,
+)
+DEFAULT_SCAN_META_OPTION = SCAN_META_OPTION_RESCAN_ALL
 DEFAULT_SHOW_LOADING_SCREEN = True
 FONT_SIZE_OPTIONS = tuple(range(15, 26))
 DEFAULT_FONT_SIZE = 18
@@ -92,6 +106,8 @@ class SettingsState(QObject):
         self.video_player_configs = self._default_video_player_configs()
 
         self.media_configs: list[dict[str, Any]] = []
+        self.scan_media_option = DEFAULT_SCAN_MEDIA_OPTION
+        self.scan_meta_option = DEFAULT_SCAN_META_OPTION
         self.selected_media_folders: list[str] = []
         self.tags: list[dict[str, str]] = []
         self._db_enabled = False
@@ -185,6 +201,8 @@ class SettingsState(QObject):
             "media_configs": self.media_configs,
             "db_enabled": self._db_enabled,
             "ffmpeg_path": self.ffmpeg_path,
+            "scan_media_option": self.scan_media_option,
+            "scan_meta_option": self.scan_meta_option,
         }
         filter_defaults: dict[str, list[dict[str, Any]]] = {
             "saved_filters": self.saved_filters,
@@ -263,6 +281,12 @@ class SettingsState(QObject):
         self._normalize_media_config_paths()
         self._db_enabled = media_data.get("db_enabled", self._db_enabled)
         self.ffmpeg_path = media_data.get("ffmpeg_path", "")
+        self.scan_media_option = self._validated_scan_media_option(
+            media_data.get("scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
+        )
+        self.scan_meta_option = self._validated_scan_meta_option(
+            media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
+        )
 
         # Ensure each folder config has an icon
         for config in self.media_configs:
@@ -342,11 +366,17 @@ class SettingsState(QObject):
         """Save only Media tab settings."""
         self._ensure_defaults()
         self._normalize_media_config_paths()
+        self.scan_media_option = self._validated_scan_media_option(
+            self.scan_media_option
+        )
+        self.scan_meta_option = self._validated_scan_meta_option(self.scan_meta_option)
 
         media_settings: dict[str, Any] = {
             "media_configs": self.media_configs,
             "db_enabled": self._db_enabled,
             "ffmpeg_path": self.ffmpeg_path,
+            "scan_media_option": self.scan_media_option,
+            "scan_meta_option": self.scan_meta_option,
         }
 
         self.log_util.info(f"Saving media_settings: {media_settings}")
@@ -565,6 +595,14 @@ class SettingsState(QObject):
             else DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS
         )
 
+    @staticmethod
+    def _validated_scan_media_option(value: Any) -> str:
+        return value if value in SCAN_MEDIA_OPTION_VALUES else DEFAULT_SCAN_MEDIA_OPTION
+
+    @staticmethod
+    def _validated_scan_meta_option(value: Any) -> str:
+        return value if value in SCAN_META_OPTION_VALUES else DEFAULT_SCAN_META_OPTION
+
     def load_media(self) -> None:
         """Reload Media settings from file."""
         media_data = self.json_util.load_json(DEFAULTS_MEDIA_FILE)
@@ -575,6 +613,12 @@ class SettingsState(QObject):
         self.log_util.info(f"Loaded media_configs: {self.media_configs}")
         self._db_enabled = media_data.get("db_enabled", True)
         self.ffmpeg_path = media_data.get("ffmpeg_path", "")
+        self.scan_media_option = self._validated_scan_media_option(
+            media_data.get("scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
+        )
+        self.scan_meta_option = self._validated_scan_meta_option(
+            media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
+        )
         # Ensure each folder config has an icon
         for config in self.media_configs:
             if "icon" not in config:

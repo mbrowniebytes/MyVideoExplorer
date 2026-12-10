@@ -28,12 +28,17 @@ class ScanWorker(QThread):
     STALL_CHECK_INTERVAL = 100
 
     def __init__(
-        self, media_config: dict[str, Any], file_util: FileUtil, nfo_util: NfoParseUtil
+        self,
+        media_config: dict[str, Any],
+        file_util: FileUtil,
+        nfo_util: NfoParseUtil,
+        scan_new_only: bool = False,
     ):
         super().__init__()
         self.media_config = media_config
         self.file_util = file_util
         self.nfo_util = nfo_util
+        self.scan_new_only = scan_new_only
         self.lang = LangLoader.get_lang("en")
 
     @staticmethod
@@ -70,6 +75,20 @@ class ScanWorker(QThread):
             media_path = self.file_util.path_utils.normalize_path(
                 self.media_config.get("path", "")
             )
+            db_path = self._get_db_path()
+            db_util = None
+            known_paths: set[str] = set()
+            discovered_file_paths: list[str] = []
+            if self.scan_new_only:
+                if db_path == "":
+                    raise ValueError(
+                        "The media name is empty or contains no valid characters for database storage."
+                    )
+                if not media_path or not Path(media_path).is_dir():
+                    raise FileNotFoundError(f"Media folder not found: {media_path}")
+                if Path(db_path).exists():
+                    db_util = DbScanUtil(db_path, self.file_util.path_utils)
+                    known_paths = db_util.get_media_file_paths(media_path)
 
             self.progress_init.emit(100)
             self.progress_stage.emit(
@@ -137,15 +156,17 @@ class ScanWorker(QThread):
                             file_path = self.file_util.path_utils.normalize_path(
                                 file_path_obj
                             )
+                            discovered_file_paths.append(file_path)
 
-                            # Find NFO in the same directory as the video
-                            nfo_path = self.file_util.find_nfo_in_list(root, files)
-                            metadata = None
-                            if nfo_path:
-                                metadata = self.nfo_util.parse_nfo_file(nfo_path)
-                            new_results.append(
-                                {"file_path": file_path, "metadata": metadata}
-                            )
+                            if file_path not in known_paths:
+                                # Find NFO in the same directory as the video
+                                nfo_path = self.file_util.find_nfo_in_list(root, files)
+                                metadata = None
+                                if nfo_path:
+                                    metadata = self.nfo_util.parse_nfo_file(nfo_path)
+                                new_results.append(
+                                    {"file_path": file_path, "metadata": metadata}
+                                )
                         elif ext in FileUtilType.NFO_EXTS:
                             stats["nfo_count"] += 1
                         elif ext in FileUtilType.IMAGE_EXTS:
@@ -158,7 +179,6 @@ class ScanWorker(QThread):
                 return
 
             # Save to DB
-            db_path = self._get_db_path()
             if db_path == "":
                 raise ValueError(
                     "The media name is empty or contains no valid characters for database storage."
@@ -178,13 +198,17 @@ class ScanWorker(QThread):
                     min(100, max(75, int(75 + (pct / 100) * 25)))
                 )
 
-            db_util = DbScanUtil(db_path, self.file_util.path_utils)
+            if db_util is None:
+                db_util = DbScanUtil(db_path, self.file_util.path_utils)
             db_util.save_media(
                 new_results,
                 media_path,
                 progress_callback=lambda pct, label: on_db_progress(pct, label),
                 stats=stats,
                 require_files=True,
+                discovered_file_paths=(
+                    discovered_file_paths if self.scan_new_only else None
+                ),
             )
             self.progress_updated.emit(100)
         except InterruptedError:

@@ -9,7 +9,6 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -28,7 +27,12 @@ from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.settings.settings_meta_stats_worker import (
     SettingsMetaStatsWorker,
 )
-from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_state import (
+    DEFAULT_SCAN_MEDIA_OPTION,
+    SCAN_MEDIA_OPTION_NEW_ONLY,
+    SCAN_MEDIA_OPTION_RESCAN_ALL,
+    SettingsState,
+)
 from MyVideoExplorer.settings.settings_worker_lifecycle import (
     retain_background_worker,
 )
@@ -115,7 +119,6 @@ class SettingsMetaTab(SettingsBaseTab):
             "color: #58A6FF; text-decoration: underline;"
         )
         self.ffmpeg_download_link.linkActivated.connect(self._on_download_link_clicked)
-        self.content_layout.addWidget(self.ffmpeg_download_link)
 
         # ffmpeg path picker
         path_layout = QHBoxLayout()
@@ -132,29 +135,41 @@ class SettingsMetaTab(SettingsBaseTab):
 
         self.content_layout.addLayout(path_layout)
 
-        # ffmpeg status label
+        # ffmpeg download link and status
+        ffmpeg_info_layout = QHBoxLayout()
+        ffmpeg_info_layout.setSpacing(5)
+        ffmpeg_info_layout.addWidget(self.ffmpeg_download_link)
+
         self.ffmpeg_status_label = QLabel(parent=self)
         self.ffmpeg_status_label.hide()
-        self.content_layout.addWidget(self.ffmpeg_status_label)
+        ffmpeg_info_layout.addWidget(self.ffmpeg_status_label)
+        self.content_layout.addLayout(ffmpeg_info_layout)
 
-        # Scan target dropdown
+        # Scan target and mode dropdowns
         target_layout = QHBoxLayout()
         target_layout.setSpacing(5)
-        target_label = QLabel(self.lang.ui.settings.meta.scan_target, parent=self)
+        target_label = QLabel(self.lang.ui.settings.meta.scan_media, parent=self)
         target_layout.addWidget(target_label)
 
         self.scan_target_combo = SelectComboBox(self)
         self._populate_scan_targets()
         target_layout.addWidget(self.scan_target_combo, 1)
-        target_layout.addStretch()
+
+        self.scan_meta_option = SelectComboBox(self)
+        self.scan_meta_option.addItem(
+            self.lang.ui.settings.meta.scan_new_only,
+            SCAN_MEDIA_OPTION_NEW_ONLY,
+        )
+        self.scan_meta_option.addItem(
+            self.lang.ui.settings.meta.rescan_all,
+            SCAN_MEDIA_OPTION_RESCAN_ALL,
+        )
+        self.scan_meta_option.setCurrentIndex(
+            self.scan_meta_option.findData(DEFAULT_SCAN_MEDIA_OPTION)
+        )
+        target_layout.addWidget(self.scan_meta_option)
 
         self.content_layout.addLayout(target_layout)
-
-        # Scan mode checkbox
-        self.scan_new_checkbox = QCheckBox(
-            self.lang.ui.settings.meta.scan_new, parent=self
-        )
-        self.content_layout.addWidget(self.scan_new_checkbox)
 
         # Scan button + Stop button
         scan_btn_layout = QHBoxLayout()
@@ -250,7 +265,9 @@ class SettingsMetaTab(SettingsBaseTab):
         if self._closing or self._scan_active:
             return
         target = self.scan_target_combo.currentText()
-        scan_new_only = self.scan_new_checkbox.isChecked()
+        scan_new_only = (
+            self.scan_meta_option.currentData() == SCAN_MEDIA_OPTION_NEW_ONLY
+        )
         ffmpeg_folder = self.ffmpeg_path_edit.text().strip()
 
         if not ffmpeg_folder or not self._is_ffmpeg_valid():
@@ -496,6 +513,14 @@ class SettingsMetaTab(SettingsBaseTab):
         if not value:
             return self.lang.ui.settings.meta.na
         try:
+            return value.strftime("%m/%d %I%p").lower()
+        except AttributeError:
+            return self.lang.ui.settings.meta.na
+
+    def _format_last_probed_tooltip(self, value: datetime | None) -> str:
+        if not value:
+            return self.lang.ui.settings.meta.na
+        try:
             return value.strftime("%Y-%m-%d %I:%M%p").lower()
         except AttributeError:
             return self.lang.ui.settings.meta.na
@@ -651,7 +676,7 @@ class SettingsMetaTab(SettingsBaseTab):
             "fa6s.music": self.lang.ui.settings.meta.audio_streams,
             "fa6s.closed-captioning": self.lang.ui.settings.meta.subtitle_streams,
             "fa6s.clock": self.lang.ui.settings.meta.last_probed.format(
-                date=self._format_last_probed(latest_scan)
+                date=self._format_last_probed_tooltip(latest_scan)
             ),
         }
 
@@ -668,14 +693,14 @@ class SettingsMetaTab(SettingsBaseTab):
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
             lbl.setStyleSheet(APP_THEME.label_qss("secondary"))
-            if icon_name == "fa6s.clock":
-                lbl.setFixedWidth(110)
-            else:
+            self._apply_scan_stats_font(lbl)
+            if icon_name != "fa6s.clock":
                 lbl.setFixedWidth(50)
             pair_layout.addWidget(lbl)
 
             icon_lbl = QLabel(parent=self)
             icon_lbl.setObjectName(f"meta_stats_icon_{i}")
+            icon_lbl.setStyleSheet(APP_THEME.label_qss("secondary"))
             icon_lbl.setPixmap(
                 APP_THEME.icon(icon_name, color=APP_THEME.text_color).pixmap(16, 16)
             )
@@ -714,6 +739,11 @@ class SettingsMetaTab(SettingsBaseTab):
             error_label.setWordWrap(True)
             error_label.setStyleSheet(APP_THEME.label_qss("secondary"))
             self.scan_stats_layout.addWidget(error_label)
+
+    def _apply_scan_stats_font(self, label: QLabel) -> None:
+        label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 4))
+        if label.objectName() == "meta_stats_val_4":
+            label.setFixedWidth(max(110, label.sizeHint().width()))
 
     def _load_from_state(self) -> None:
         # Block signals while loading to avoid marking the tab as dirty
@@ -765,6 +795,9 @@ class SettingsMetaTab(SettingsBaseTab):
         super().apply_theme()
         font = QFont(APP_THEME.font_family, APP_THEME.font_size)
         self.setFont(font)
+        for label in self.findChildren(QLabel):
+            if label.objectName().startswith("meta_stats_val_"):
+                self._apply_scan_stats_font(label)
         self.ffmpeg_download_link.setStyleSheet(
             "color: #58A6FF; text-decoration: underline;"
         )

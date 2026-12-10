@@ -362,7 +362,9 @@ class FileUtil:
 
     def _forget_scan_task(self, thread: QThread) -> None:
         with self._scan_lock:
-            self.active_tasks = [t for t in self.active_tasks if t["thread"] != thread]
+            self.active_tasks = [
+                task for task in self.active_tasks if task["thread"] is not thread
+            ]
 
     def close(self) -> None:
         """Cancel and join scans before application-owned dependencies are released."""

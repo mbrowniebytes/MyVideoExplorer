@@ -360,6 +360,9 @@ class _SettingsMediaStrings:
         self.no = "No"
         self.scan_all = "Scan All"
         self.scan_all_tooltip = "Scan all configured media folders into the database"
+        self.scan_media_option = "Scan mode:"
+        self.scan_new_only = "Scan new only"
+        self.rescan_all = "Re-scan all"
         self.scan_in_progress_title = "Media Scan In Progress"
         self.scan_in_progress_message = (
             "Wait for media scans and file operations to finish\n"
@@ -499,9 +502,10 @@ class _SettingsMetaStrings:
         self.browse = "Browse..."
         self.browse_title = "Select ffmpeg Installation Folder"
         self.placeholder = "Select ffmpeg installation folder..."
-        self.scan_target = "Scan Target:"
+        self.scan_media = "Scan Media:"
         self.scan_all = "Scan All"
-        self.scan_new = "Scan New (only new files)"
+        self.scan_new_only = "Scan new only"
+        self.rescan_all = "Re-scan all"
         self.scan = "Scan"
         self.scan_tooltip = "Run ffmpeg-based media scan"
         self.stop = "Stop"
@@ -631,11 +635,15 @@ class _WidgetStrings:
 
 class _CompareStrings:
     def __init__(self) -> None:
-        self.compare_media = "Compare media:"
-        self.load_db_first = "Load DB first"
+        self.compare_media = "Compare Media:"
+        self.load_db_first = "Load Media DB first"
+        self.load_db_tooltip = (
+            "Load a Media DB file to compare against.\n"
+            "Media DBs are in the db/ folder where you installed the app."
+        )
         self.load_db = "Load DB"
-        self.local_media = "Local media:"
-        self.select_local = "Select local media"
+        self.local_media = "Local Media:"
+        self.select_local = "Select local Media DB"
         self.compare = "Compare"
         self.status = "Status:"
         self.search = "Search:"

@@ -4,7 +4,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtWidgets import QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtCore import QStandardPaths
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
 
 from MyVideoExplorer.app.app_version import (
     __version__ as app_version,
@@ -24,6 +25,7 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 )
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
@@ -79,12 +81,17 @@ class SettingsTagsTab(SettingsBaseTab):
     # ---- Export / Import ----
 
     def _on_export_clicked(self) -> None:
-        from PySide6.QtWidgets import QFileDialog
-
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             self.lang.ui.settings.tags.export_title,
-            "tags_export.json",
+            FileUtils.normalize_path(
+                Path(
+                    QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.DownloadLocation
+                    )
+                )
+                / "tags_export.json"
+            ),
             "JSON Files (*.json)",
         )
         if not file_path:
@@ -137,8 +144,6 @@ class SettingsTagsTab(SettingsBaseTab):
         self._set_export_import_enabled(True)
 
     def _on_import_clicked(self) -> None:
-        from PySide6.QtWidgets import QFileDialog
-
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             self.lang.ui.settings.tags.import_title,

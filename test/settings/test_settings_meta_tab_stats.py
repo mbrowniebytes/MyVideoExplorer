@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -14,6 +14,11 @@ from MyVideoExplorer.settings.settings_meta_stats_worker import (
     SettingsMetaStatsWorker,
 )
 from MyVideoExplorer.settings.settings_meta_tab import SettingsMetaTab
+from MyVideoExplorer.settings.settings_state import (
+    SCAN_MEDIA_OPTION_NEW_ONLY,
+    SCAN_MEDIA_OPTION_RESCAN_ALL,
+)
+from MyVideoExplorer.theme.theme import APP_THEME
 
 
 @pytest.fixture
@@ -96,6 +101,10 @@ def _get_stats_tooltips(tab) -> list[str]:
 
 def test_meta_stats_show_selected_config_and_aggregate_scan_all(meta_tab, qtbot):
     tab, _stats_by_path = meta_tab
+    tab.apply_theme()
+    stats_value_label = tab.findChild(QWidget, "meta_stats_val_0")
+    assert stats_value_label is not None
+    assert stats_value_label.font().pointSize() == APP_THEME.font_size - 4
 
     tab.scan_target_combo.setCurrentText("Movies")
     qtbot.waitUntil(lambda: _first_stats_value(tab) == "10")
@@ -117,6 +126,36 @@ def test_meta_stats_show_selected_config_and_aggregate_scan_all(meta_tab, qtbot)
     assert values[2] == "60"  # Audio streams (20 + 40)
     assert values[3] == "9"  # Subtitle streams (3 + 6)
     assert "2026-11-09 09:45am" in tooltips[4]
+
+
+def test_meta_last_scanned_value_should_fit_full_timestamp(meta_tab, qtbot):
+    tab, _stats_by_path = meta_tab
+    tab.apply_theme()
+    tab.scan_target_combo.setCurrentText("Movies")
+    qtbot.waitUntil(
+        lambda: (
+            (label := tab.findChild(QLabel, "meta_stats_val_4")) is not None
+            and label.text() == "11/08 08am"
+        )
+    )
+
+    last_scanned_label = tab.findChild(QLabel, "meta_stats_val_4")
+    assert last_scanned_label is not None
+    assert last_scanned_label.width() >= last_scanned_label.sizeHint().width()
+
+
+def test_ffmpeg_download_link_should_share_row_with_status_below_path_picker(meta_tab):
+    tab, _stats_by_path = meta_tab
+
+    path_picker_row = tab.content_layout.itemAt(1).layout()
+    link_status_row = tab.content_layout.itemAt(2).layout()
+
+    assert path_picker_row is not None
+    assert path_picker_row.itemAt(0).widget() is tab.ffmpeg_path_edit
+    assert link_status_row is not None
+    assert link_status_row.itemAt(0).widget() is tab.ffmpeg_download_link
+    assert link_status_row.itemAt(1).widget() is tab.ffmpeg_status_label
+    assert tab.ffmpeg_status_label.isHidden()
 
 
 def test_meta_stats_refresh_after_scan_finishes(meta_tab, qtbot):
@@ -227,3 +266,30 @@ def test_meta_settings_footer_is_last_after_expanding_spacer(meta_tab):
     assert footer is not None
     assert tab.content_layout.itemAt(tab.content_layout.count() - 1).widget() is footer
     assert tab.content_layout.itemAt(tab.content_layout.count() - 2).spacerItem()
+
+
+@pytest.mark.parametrize(
+    ("scan_option", "expected_scan_new_only"),
+    [
+        (SCAN_MEDIA_OPTION_NEW_ONLY, True),
+        (SCAN_MEDIA_OPTION_RESCAN_ALL, False),
+    ],
+)
+def test_meta_scan_option_should_emit_scan_new_only_value(
+    meta_tab, monkeypatch, scan_option, expected_scan_new_only
+):
+    tab, _stats_by_path = meta_tab
+    emitted_payloads = []
+    tab.scan_requested.connect(emitted_payloads.append)
+    monkeypatch.setattr(tab, "_is_ffmpeg_valid", lambda: True)
+    monkeypatch.setattr(tab, "_start_next_scan", lambda: None)
+    tab.ffmpeg_path_edit.setText("ffmpeg")
+    tab.scan_target_combo.setCurrentText("Scan All")
+    assert tab.scan_meta_option.currentData() == SCAN_MEDIA_OPTION_RESCAN_ALL
+    tab.scan_meta_option.setCurrentIndex(tab.scan_meta_option.findData(scan_option))
+
+    tab._on_scan_clicked()
+
+    assert len(emitted_payloads) == 1
+    assert emitted_payloads[0].data["target"] == "all"
+    assert emitted_payloads[0].data["scan_new_only"] is expected_scan_new_only

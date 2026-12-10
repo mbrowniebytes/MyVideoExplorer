@@ -70,6 +70,55 @@ class TestDbScanUtil:
         assert data[0][1] == "video1"
         con.close()
 
+    def test_incremental_save_should_preserve_known_files_and_prune_missing_files(
+        self, tmp_path, db_util
+    ):
+        media_path = tmp_path / "media"
+        media_path.mkdir()
+        existing_file = media_path / "existing.mp4"
+        removed_file = media_path / "removed.mp4"
+        new_file = media_path / "new.mp4"
+        existing_file.write_text("original")
+        removed_file.write_text("removed")
+        new_file.write_text("new")
+
+        db_util.save_media(
+            [
+                {
+                    "file_path": str(existing_file),
+                    "metadata": {"plot": "Keep this metadata"},
+                },
+                {"file_path": str(removed_file), "metadata": {"plot": "Remove"}},
+            ],
+            str(media_path),
+        )
+        existing_file.write_text("changed after the previous scan")
+        removed_file.unlink()
+
+        known_paths = db_util.get_media_file_paths(str(media_path))
+        db_util.save_media(
+            [{"file_path": str(new_file), "metadata": {"plot": "New metadata"}}],
+            str(media_path),
+            discovered_file_paths=[str(existing_file), str(new_file)],
+            require_files=True,
+        )
+
+        with duckdb.connect(db_util.db_path) as con:
+            rows = con.execute(
+                "SELECT file_path, plot FROM media_file WHERE media_path = ?",
+                (db_util.path_utils.normalize_path(str(media_path)),),
+            ).fetchall()
+
+        rows_by_path = {row[0]: row[1] for row in rows}
+        normalized_existing = db_util.path_utils.normalize_path(str(existing_file))
+        normalized_removed = db_util.path_utils.normalize_path(str(removed_file))
+        normalized_new = db_util.path_utils.normalize_path(str(new_file))
+        assert known_paths == {normalized_existing, normalized_removed}
+        assert rows_by_path == {
+            normalized_existing: "Keep this metadata",
+            normalized_new: "New metadata",
+        }
+
     def test_save_media_blank_score_should_store_null(self, db_util, db_path):
         db_util.save_media(
             [{"file_path": "/test/path/video.mp4", "metadata": {"score": ""}}],

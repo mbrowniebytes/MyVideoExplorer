@@ -64,7 +64,7 @@ class SettingsFilterGroupsDialog(QDialog):
         # Header
         header_layout = QHBoxLayout()
         title_label = QLabel(self.lang.ui.settings.filter_groups.title, self)
-        title_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size + 2))
+        title_label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
         header_layout.addWidget(title_label)
         header_layout.addStretch(1)
         layout.addLayout(header_layout)

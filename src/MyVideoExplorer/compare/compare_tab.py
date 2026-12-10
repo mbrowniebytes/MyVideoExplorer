@@ -78,6 +78,7 @@ class CompareTab(SettingsBaseTab):
         self._compare_db_label = QLabel(self.lang.ui.compare.compare_media)
         self._compare_db_combo = SelectComboBox()
         self._compare_db_combo.setPlaceholderText(self.lang.ui.compare.load_db_first)
+        self._compare_db_combo.setToolTip(self.lang.ui.compare.load_db_tooltip)
         self._compare_db_combo.setEnabled(False)
 
         self._import_btn = QPushButton(self.lang.ui.compare.load_db)

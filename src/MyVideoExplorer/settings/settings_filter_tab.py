@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer
+from PySide6.QtCore import QModelIndex, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QFont, QStandardItemModel
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -54,6 +54,7 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.media_constants import DEFAULT_GENRES
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
@@ -1347,7 +1348,14 @@ class SettingsFilterTab(SettingsBaseTab):
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             self.lang.ui.settings.filter.export_title,
-            "filters_export.json",
+            FileUtils.normalize_path(
+                Path(
+                    QStandardPaths.writableLocation(
+                        QStandardPaths.StandardLocation.DownloadLocation
+                    )
+                )
+                / "filters_export.json"
+            ),
             "JSON Files (*.json)",
         )
         if not file_path:
