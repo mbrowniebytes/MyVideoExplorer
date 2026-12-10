@@ -1,16 +1,34 @@
+from __future__ import annotations
+
 import re
 import shutil
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
-from MyVideoExplorer.db.db_filters import DEFAULT_FILTER_DB_PATH, DbFilters
-from MyVideoExplorer.settings.settings_filter_import import load_playlists_from_json
+from MyVideoExplorer.db.db_filters import (
+    DEFAULT_FILTER_DB_PATH,
+    GROUP_ID_UNSET,
+    DbFilters,
+    _UnsetValue,
+)
+from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
+from MyVideoExplorer.settings.settings_filter_import import (
+    load_playlists_from_json,
+    migrate_legacy_filters,
+)
+from MyVideoExplorer.settings.settings_media_db import (
+    rename_media_database_file,
+    same_media_database_path,
+)
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.json_util import JsonUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.serialization.json_util import JsonUtil
 
 # Use a package-local defaults directory so built-in defaults are versioned with
 # the application instead of living only at the repo root. Runtime user settings
@@ -32,6 +50,9 @@ DEFAULTS_MEDIA_FILE = PACKAGE_CFG_DIR / "defaults_media.json"
 DEFAULTS_FILTER_FILE = PACKAGE_CFG_DIR / "defaults_filter.json"
 SCAN_MEDIA_TIMEOUT_OPTIONS = (30, 60, 120, 300, 600)
 DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS = 120
+DEFAULT_SHOW_LOADING_SCREEN = True
+FONT_SIZE_OPTIONS = tuple(range(15, 26))
+DEFAULT_FONT_SIZE = 18
 
 VIDEO_PLAYER_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
     ("os_default", "OS default", True),
@@ -62,9 +83,9 @@ class SettingsState(QObject):
 
         self.auto_select_folder = "auto_select_prior_folder"
         self.log_level = "info"
-        self.launch_app_size = "app_size_min"
+        self.launch_app_size = "app_size_1200x800"
         self.launch_app_pos = "app_pos_center_center"
-        self.show_loading_screen = True
+        self.show_loading_screen = DEFAULT_SHOW_LOADING_SCREEN
         self.scan_media_timeout_seconds = DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS
         self.nfo_collapsed_by_default = False
         self.meta_collapsed_by_default = False
@@ -73,22 +94,66 @@ class SettingsState(QObject):
         self.media_configs: list[dict[str, Any]] = []
         self.selected_media_folders: list[str] = []
         self.tags: list[dict[str, str]] = []
-        self._db_enabled = True
+        self._db_enabled = False
         self.ffmpeg_path = ""
-        self.saved_filters: list[dict[str, Any]] = []
+        self.saved_filters: list[SavedFilterRecord] = []
         self._load_settings()
+        self._filter_update_batch_depth = 0
+        self._filters_changed_in_batch = False
         self.filter_store = DbFilters(
             self,
             db_path=filter_db_path or DEFAULT_FILTER_DB_PATH,
         )
-        self.saved_filters = self.filter_store.list_filters()
+        legacy_filters = (
+            self.saved_filters if isinstance(self.saved_filters, list) else []
+        )
+        self.saved_filters = migrate_legacy_filters(self.filter_store, legacy_filters)
         # Load playlist templates from JSON on startup
         self.saved_filters = load_playlists_from_json(
             self.filter_store,
             self.json_util,
+            self.saved_filters,
             on_filters_changed=self._emit_filters_changed,
         )
         self.log_util.debug(f"__init__ {self.__class__.__name__}")
+
+    @classmethod
+    def prepare_startup(cls, log_util: Any) -> bool:
+        """Load only the settings needed before showing the startup splash."""
+        json_util = JsonUtil(log_util)
+        app_data = cls._load_app_settings(json_util)
+        cls._apply_ui_settings(cls._load_ui_settings(json_util))
+        return app_data.get("show_loading_screen", DEFAULT_SHOW_LOADING_SCREEN)
+
+    @staticmethod
+    def _load_app_settings(json_util: JsonUtil) -> dict[str, Any]:
+        app_data = json_util.load_json(DEFAULTS_APP_FILE)
+        if SETTINGS_APP_FILE.exists():
+            app_data.update(json_util.load_json(SETTINGS_APP_FILE))
+        return app_data
+
+    @staticmethod
+    def _load_ui_settings(json_util: JsonUtil) -> dict[str, Any]:
+        ui_data = json_util.load_json(DEFAULTS_UI_FILE)
+        if SETTINGS_UI_FILE.exists():
+            ui_data.update(json_util.load_json(SETTINGS_UI_FILE))
+        return ui_data
+
+    @staticmethod
+    def _apply_ui_settings(ui_data: dict[str, Any]) -> None:
+        APP_THEME.font_size = SettingsState._validated_font_size(
+            ui_data.get("font_size", DEFAULT_FONT_SIZE)
+        )
+        APP_THEME.font_family = ui_data.get("app_font", APP_THEME.font_family)
+        APP_THEME.indent_indicator = ui_data.get(
+            "indent_indicator", APP_THEME.indent_indicator
+        )
+
+    @staticmethod
+    def _validated_font_size(value: Any) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return DEFAULT_FONT_SIZE
+        return value if value in FONT_SIZE_OPTIONS else DEFAULT_FONT_SIZE
 
     def _ensure_defaults(self) -> None:
         """Create user settings dir and package defaults if they don't exist."""
@@ -112,7 +177,7 @@ class SettingsState(QObject):
             "meta_collapsed_by_default": self.meta_collapsed_by_default,
         }
         ui_defaults: dict[str, int | str] = {
-            "font_size": 18,
+            "font_size": DEFAULT_FONT_SIZE,
             "app_font": "Lato",
             "indent_indicator": "・",
         }
@@ -164,17 +229,17 @@ class SettingsState(QObject):
         self.app_pos = state_data.get("app_pos", "")
 
         # Load App Settings
-        app_data = self.json_util.load_json(DEFAULTS_APP_FILE)
-        if SETTINGS_APP_FILE.exists():
-            app_data.update(self.json_util.load_json(SETTINGS_APP_FILE))
+        app_data = self._load_app_settings(self.json_util)
 
         self.log_level = app_data.get("log_level", self.log_level)
         self.auto_select_folder = app_data.get(
             "auto_select_folder", "auto_select_prior_folder"
         )
-        self.launch_app_size = app_data.get("launch_app_size", "app_size_min")
+        self.launch_app_size = app_data.get("launch_app_size", "app_size_1200x800")
         self.launch_app_pos = app_data.get("launch_app_pos", "app_pos_center_center")
-        self.show_loading_screen = app_data.get("show_loading_screen", True)
+        self.show_loading_screen = app_data.get(
+            "show_loading_screen", DEFAULT_SHOW_LOADING_SCREEN
+        )
         self.scan_media_timeout_seconds = self._validated_scan_media_timeout(
             app_data.get(
                 "scan_media_timeout_seconds", DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS
@@ -187,15 +252,8 @@ class SettingsState(QObject):
         self._load_player_settings(app_data)
 
         # Load UI Settings
-        ui_data = self.json_util.load_json(DEFAULTS_UI_FILE)
-        if SETTINGS_UI_FILE.exists():
-            ui_data.update(self.json_util.load_json(SETTINGS_UI_FILE))
-
-        APP_THEME.font_size = ui_data.get("font_size", APP_THEME.font_size)
-        APP_THEME.font_family = ui_data.get("app_font", APP_THEME.font_family)
-        APP_THEME.indent_indicator = ui_data.get(
-            "indent_indicator", APP_THEME.indent_indicator
-        )
+        ui_data = self._load_ui_settings(self.json_util)
+        self._apply_ui_settings(ui_data)
 
         # Load Media Settings
         media_data = self.json_util.load_json(DEFAULTS_MEDIA_FILE)
@@ -203,7 +261,7 @@ class SettingsState(QObject):
             media_data.update(self.json_util.load_json(SETTINGS_MEDIA_FILE))
         self.media_configs = media_data.get("media_configs", self.media_configs)
         self._normalize_media_config_paths()
-        self._db_enabled = media_data.get("db_enabled", False)
+        self._db_enabled = media_data.get("db_enabled", self._db_enabled)
         self.ffmpeg_path = media_data.get("ffmpeg_path", "")
 
         # Ensure each folder config has an icon
@@ -301,7 +359,28 @@ class SettingsState(QObject):
         self._ensure_defaults()
         self.filter_store.replace_all(self.saved_filters)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
+
+    @contextmanager
+    def batch_filter_updates(self) -> Generator[None]:
+        """Coalesce saved-filter mutations into one change notification."""
+        self._filter_update_batch_depth += 1
+        try:
+            yield
+        finally:
+            self._filter_update_batch_depth -= 1
+            if self._filter_update_batch_depth == 0:
+                if self._filters_changed_in_batch:
+                    self._filters_changed_in_batch = False
+                    self._emit_filters_changed()
+                else:
+                    self._filters_changed_in_batch = False
+
+    def _record_filters_changed(self) -> None:
+        if self._filter_update_batch_depth > 0:
+            self._filters_changed_in_batch = True
+        else:
+            self._emit_filters_changed()
 
     def _emit_filters_changed(self) -> None:
         self.settings_changed.emit(
@@ -362,15 +441,7 @@ class SettingsState(QObject):
 
     def load_ui(self) -> None:
         """Reload UI settings from file."""
-        ui_data = self.json_util.load_json(DEFAULTS_UI_FILE)
-        if SETTINGS_UI_FILE.exists():
-            ui_data.update(self.json_util.load_json(SETTINGS_UI_FILE))
-
-        APP_THEME.font_size = ui_data.get("font_size", APP_THEME.font_size)
-        APP_THEME.font_family = ui_data.get("app_font", APP_THEME.font_family)
-        APP_THEME.indent_indicator = ui_data.get(
-            "indent_indicator", APP_THEME.indent_indicator
-        )
+        self._apply_ui_settings(self._load_ui_settings(self.json_util))
 
     def load_app(self) -> None:
         """Reload App settings from file."""
@@ -389,7 +460,7 @@ class SettingsState(QObject):
         self.auto_select_folder = app_data.get(
             "auto_select_folder", "auto_select_prior_folder"
         )
-        self.launch_app_size = app_data.get("launch_app_size", "app_size_min")
+        self.launch_app_size = app_data.get("launch_app_size", "app_size_1200x800")
         self.launch_app_pos = app_data.get("launch_app_pos", "app_pos_last")
         self.show_loading_screen = app_data.get("show_loading_screen", True)
         self.scan_media_timeout_seconds = self._validated_scan_media_timeout(
@@ -521,11 +592,11 @@ class SettingsState(QObject):
     def save_filter(
         self,
         name: str,
-        filter_cfg: list[dict[str, Any]],
+        filter_cfg: Sequence[FilterCriterion],
         original_name: str | None = None,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,
-        group_id: int | None = None,
+        group_id: int | None | _UnsetValue = GROUP_ID_UNSET,
         is_system: bool = False,
         is_visible: bool = True,
     ) -> None:
@@ -554,25 +625,25 @@ class SettingsState(QObject):
             is_visible=is_visible,
         )
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def delete_filter(self, name: str) -> None:
         """Delete a named filter configuration from the catalog."""
         self.filter_store.delete_filter(name)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def set_filter_visibility(self, name: str, is_visible: bool) -> None:
         """Update the visibility flag for a saved filter."""
         self.filter_store.set_filter_visibility(name, is_visible)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def set_filter_group(self, name: str, group_id: int | None) -> None:
         """Update the group assignment for a saved filter."""
         self.filter_store.set_filter_group(name, group_id)
         self.saved_filters = self.filter_store.list_filters()
-        self._emit_filters_changed()
+        self._record_filters_changed()
 
     def list_filter_groups(self) -> list[dict[str, Any]]:
         """Return all filter groups with their filter counts."""
@@ -644,7 +715,8 @@ class SettingsState(QObject):
 
         for idx, config in enumerate(media_configs, start=1):
             label = str(config.get("label", "")).strip()
-            path = str(config.get("path", "")).strip()
+            path_value = config.get("path", "")
+            path = str(path_value) if path_value is not None else ""
             safe_label = self.sanitize_media_label(label)
 
             # Validate label characters using shared validation
@@ -666,7 +738,7 @@ class SettingsState(QObject):
                 )
             else:
                 # Validate path characters
-                from MyVideoExplorer.utils.file_util import validate_path
+                from MyVideoExplorer.utils.filesystem.file_util import validate_path
 
                 is_valid_path, path_error = validate_path(path)
                 if not is_valid_path:
@@ -680,7 +752,9 @@ class SettingsState(QObject):
 
             # Check for duplicate paths (normalized and case-insensitive on Windows)
             if path:
-                normalized_path = FileUtils.normalize_path(path).casefold()
+                normalized_path = FileUtils.path_identity(
+                    FileUtils.normalize_path(path)
+                )
                 if normalized_path in seen_paths:
                     errors.append(
                         f"Media folder path '{path}' is already registered. "
@@ -706,33 +780,59 @@ class SettingsState(QObject):
 
         old_db = Path(self.get_db_path({"label": previous_label}, previous_label))
         new_db = Path(self.get_db_path({"label": current_label}, current_label))
-
-        if old_db.resolve() == new_db.resolve():
-            media_config["_previous_label"] = current_label
-            return
-
-        if new_db.exists() and not old_db.exists():
-            raise ValueError(
-                f"The database file '{new_db.name}' already exists. "
-                "Please choose a unique media name."
-            )
-
-        if old_db.exists():
-            try:
-                old_db.replace(new_db)
-            except OSError as exc:
-                raise OSError(
-                    f"Unable to rename database file from '{old_db.name}' to '{new_db.name}'. "
-                    f"Original media name kept. Details: {exc}"
-                ) from exc
-
+        rename_media_database_file(old_db, new_db)
         media_config["_previous_label"] = current_label
 
     def sync_db_file_names(self, media_configs: list[dict[str, Any]]) -> None:
+        plans: list[tuple[dict[str, Any], str, Path, Path]] = []
+        destinations: set[str] = set()
         for config in media_configs:
             if not isinstance(config, dict):
                 continue
-            self.rename_db_for_media_config(config)
+            previous_label = str(config.get("_previous_label", "")).strip()
+            current_label = str(config.get("label", "")).strip()
+            if not previous_label or previous_label == current_label:
+                continue
+
+            old_db = Path(self.get_db_path({"label": previous_label}, previous_label))
+            new_db = Path(self.get_db_path({"label": current_label}, current_label))
+            if not same_media_database_path(old_db, new_db):
+                destination = str(new_db.resolve()).casefold()
+                if destination in destinations:
+                    raise ValueError(
+                        f"More than one media configuration targets '{new_db.name}'."
+                    )
+                destinations.add(destination)
+                if new_db.exists():
+                    raise ValueError(
+                        f"The database file '{new_db.name}' already exists. "
+                        "Please choose a unique media name."
+                    )
+            plans.append((config, current_label, old_db, new_db))
+
+        renamed: list[tuple[Path, Path]] = []
+        try:
+            for _config, _label, old_db, new_db in plans:
+                if rename_media_database_file(old_db, new_db):
+                    renamed.append((old_db, new_db))
+        except (OSError, ValueError) as error:
+            rollback_errors: list[str] = []
+            for old_db, new_db in reversed(renamed):
+                try:
+                    if old_db.exists():
+                        raise OSError(f"Cannot restore occupied path '{old_db}'.")
+                    new_db.replace(old_db)
+                except OSError as rollback_error:
+                    rollback_errors.append(str(rollback_error))
+            if rollback_errors:
+                raise OSError(
+                    f"Media database rename failed: {error}. Rollback failed: "
+                    + "; ".join(rollback_errors)
+                ) from error
+            raise
+
+        for config, current_label, _old_db, _new_db in plans:
+            config["_previous_label"] = current_label
 
     def db_enabled(self) -> bool:
         # Check if the setting is 'Yes' (True)

@@ -4,17 +4,24 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QToolButton, QWidget
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class ImageTitleWidget(QWidget):
     play_video_requested = Signal(object)
     video_player_requested = Signal(str)
 
-    def __init__(self, log_util: LogUtil, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        log_util: LogUtil,
+        parent: QWidget | None = None,
+        lang: LangEn | None = None,
+    ) -> None:
         super().__init__(parent)
         self.log_util = log_util
+        self.strings = (lang or LangEn()).ui.image_list
         layout = QHBoxLayout(self)
         layout.setContentsMargins(30, 0, 15, 0)
         layout.setSpacing(6)
@@ -31,18 +38,13 @@ class ImageTitleWidget(QWidget):
         self.help_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.help_icon.setStyleSheet(APP_THEME.help_icon_label_qss())
 
-        self.help_icon.setToolTip(
-            "Image Preview Usage:\n"
-            "- Use Mouse Wheel to scroll through folders\n"
-            "- Double click on image to play media\n"
-            "- Right click to scroll through images in current folder"
-        )
+        self.help_icon.setToolTip(self.strings.tooltip)
         self.help_icon.installEventFilter(self)
 
         self.play_video_button = QPushButton("▶", parent=self)
         self.play_video_button.setObjectName("image_title_play_video_button")
         self.play_video_button.setFixedSize(48, 28)
-        self.play_video_button.setToolTip("Play Video")
+        self.play_video_button.setToolTip(self.strings.play_video)
         self.play_video_button.clicked.connect(
             lambda: self.play_video_requested.emit(
                 SignalPayload(
@@ -102,8 +104,9 @@ class ImageTitleWidget(QWidget):
             button.setIcon(
                 APP_THEME.icon(icon_names[player_id], color=APP_THEME.text_color)
             )
-            button.setToolTip(f"Play with {player['label']}")
-            button.setAccessibleName(f"Play with {player['label']}")
+            player_label = self.strings.play_with.format(label=player["label"])
+            button.setToolTip(player_label)
+            button.setAccessibleName(player_label)
             self._style_player_button(button)
             button.clicked.connect(
                 lambda checked=False, selected_player=player_id: (

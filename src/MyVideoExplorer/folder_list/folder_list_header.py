@@ -19,7 +19,7 @@ class FolderListHeader(QWidget, ThemableMixin):
     random_clicked = Signal()
     sort_changed = Signal(str)
 
-    def __init__(self, lang: LangEn, parent=None):
+    def __init__(self, lang: LangEn, parent: QWidget | None = None):
         super().__init__(parent)
         self.lang = lang
         self.title_label = QLabel(self.lang.ui.folder_list.title, parent=self)
@@ -33,7 +33,7 @@ class FolderListHeader(QWidget, ThemableMixin):
         self.random_folder_button = self._create_nav_folder_button("random")
         self._build()
 
-    def _build(self):
+    def _build(self) -> None:
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(4)
@@ -129,7 +129,7 @@ class FolderListHeader(QWidget, ThemableMixin):
             model.appendRow(self._sort_item(label, value))
 
         combo.setToolTip(self.lang.ui.folder_list.sort_folders)
-        combo.setFixedWidth(220)
+        # combo.setFixedWidth(230)
         combo.currentIndexChanged.connect(self._on_sort_changed)
         return combo
 
@@ -153,6 +153,11 @@ class FolderListHeader(QWidget, ThemableMixin):
                 self.lang.ui.folder_list.sort_filter_with_label.format(label=label)
             )
 
-    def apply_theme(self):
+    def select_filter_sort_mode(self) -> None:
+        index = self.sort_combo.findData("filter_sort", Qt.ItemDataRole.UserRole)
+        if index >= 0 and self.sort_combo.currentIndex() != index:
+            self.sort_combo.setCurrentIndex(index)
+
+    def apply_theme(self) -> None:
         self.title_label.setStyleSheet(APP_THEME.label_qss())
         self.help_icon.setStyleSheet(APP_THEME.help_icon_label_qss())

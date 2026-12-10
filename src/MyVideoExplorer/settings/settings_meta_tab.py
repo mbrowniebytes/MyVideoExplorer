@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import logging
 import os
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
@@ -25,12 +25,17 @@ from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
+from MyVideoExplorer.settings.settings_meta_stats_worker import (
+    SettingsMetaStatsWorker,
+)
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    retain_background_worker,
+)
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.ffprobe_util import FfprobeUtil
-from MyVideoExplorer.utils.ffprobe_worker import FfprobeWorker
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.ffprobe_worker import FfprobeWorker
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
@@ -40,6 +45,7 @@ logger = logging.getLogger(__name__)
 class SettingsMetaTab(SettingsBaseTab):
     """Settings sub-tab for ffmpeg-based media metadata scanning configuration."""
 
+    scan_activity_changed = Signal(bool)
     scan_requested = Signal(object)
 
     def __init__(
@@ -59,7 +65,14 @@ class SettingsMetaTab(SettingsBaseTab):
         self._scan_configs: list[dict[str, str]] = []
         self._scan_new_only = False
         self._ffmpeg_folder = ""
+        self._scan_errors: list[str] = []
         self._meta_stats_by_label: dict[str, FfprobeStats | None] = {}
+        self._meta_stats_errors: dict[str, str] = {}
+        self._meta_stats_workers: set[SettingsMetaStatsWorker] = set()
+        self._stats_request_generation = 0
+        self._closing = False
+        self._scan_active = False
+        self._stop_requested = False
 
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -234,6 +247,8 @@ class SettingsMetaTab(SettingsBaseTab):
         self._on_setting_changed()
 
     def _on_scan_clicked(self) -> None:
+        if self._closing or self._scan_active:
+            return
         target = self.scan_target_combo.currentText()
         scan_new_only = self.scan_new_checkbox.isChecked()
         ffmpeg_folder = self.ffmpeg_path_edit.text().strip()
@@ -278,9 +293,13 @@ class SettingsMetaTab(SettingsBaseTab):
 
         # Start scanning sequentially
         self._scan_index = 0
-        self._scan_configs = configs
+        self._scan_configs = deepcopy(configs)
         self._scan_new_only = scan_new_only
         self._ffmpeg_folder = ffmpeg_folder
+        self._scan_errors = []
+        self._scan_active = True
+        self._stop_requested = False
+        self.scan_activity_changed.emit(True)
         self._start_next_scan()
 
     def _start_next_scan(self) -> None:
@@ -305,14 +324,16 @@ class SettingsMetaTab(SettingsBaseTab):
                 media_config=config,
                 scan_new_only=self._scan_new_only,
                 file_util=self.file_util,
-                parent=self,
+                parent=None,
             )
             self._current_worker = worker
+            retain_background_worker(worker)
 
             worker.progress_init.connect(self._on_worker_progress_init)
             worker.progress_updated.connect(self._on_worker_progress_updated)
             worker.progress_stage.connect(self._on_worker_stage)
             worker.stats_updated.connect(self._on_worker_stats_updated)
+            worker.scan_summary.connect(self._on_worker_scan_summary)
             worker.error.connect(self._on_worker_error)
             worker.finished.connect(self._on_worker_finished)
 
@@ -345,11 +366,24 @@ class SettingsMetaTab(SettingsBaseTab):
         except Exception as exc:
             logger.error("Error in stage handler: %s", exc)
 
-    def _on_worker_error(self, message: str) -> None:
+    def _on_worker_scan_summary(
+        self, successful: int, skipped: int, failed: int
+    ) -> None:
         try:
             self.stage_label.setText(
-                self.lang.ui.settings.meta.error.format(message=message)
+                self.lang.ui.settings.meta.scan_summary.format(
+                    successful=successful, skipped=skipped, failed=failed
+                )
             )
+        except Exception as exc:
+            logger.error("Error in scan summary handler: %s", exc)
+
+    def _on_worker_error(self, message: str) -> None:
+        try:
+            error = self.lang.ui.settings.meta.error.format(message=message)
+            self._scan_errors.append(error)
+            self.stage_label.setText(error)
+            self.stage_label.show()
         except Exception as exc:
             logger.error("Error in error handler: %s", exc)
 
@@ -359,6 +393,13 @@ class SettingsMetaTab(SettingsBaseTab):
             if self._current_worker is not None:
                 self._current_worker.deleteLater()
                 self._current_worker = None
+
+            if self._closing:
+                return
+            if self._stop_requested:
+                self._stop_requested = False
+                self._on_scan_finished()
+                return
 
             self._refresh_scan_stats()
             self._scan_index += 1
@@ -374,31 +415,42 @@ class SettingsMetaTab(SettingsBaseTab):
         self._on_scan_finished()
 
     def _on_scan_finished(self) -> None:
+        self._scan_active = False
+        self.scan_activity_changed.emit(False)
         self.progress_bar.hide()
         self.folder_progress_label.hide()
-        self.stage_label.hide()
         self.stop_button.hide()
         self.scan_button.show()
         self.scan_button.setEnabled(self._is_ffmpeg_valid())
+        if self._scan_errors:
+            self.stage_label.setText("\n".join(self._scan_errors))
+            self.stage_label.show()
 
     def _on_stop_clicked(self) -> None:
         if hasattr(self, "_current_worker") and self._current_worker is not None:
             logger.info("Stop button clicked — requesting interruption")
+            self._stop_requested = True
             self._current_worker.requestInterruption()
             self.stage_label.setText(self.lang.ui.settings.meta.cancelling)
 
+    def closeEvent(self, event) -> None:
+        self._closing = True
+        if self._current_worker is not None and self._current_worker.isRunning():
+            self._current_worker.requestInterruption()
+        super().closeEvent(event)
+
     # ---- Validation ----
 
-    def _find_ffmpeg_binary(self, folder_path: str) -> Path | None:
-        """Check for the ffmpeg binary in the given folder.
+    def _find_ffprobe_binary(self, folder_path: str) -> Path | None:
+        """Check for the ffprobe binary used by the metadata worker.
 
-        On Windows, looks for `ffmpeg.exe`. On macOS/Linux, looks for `ffmpeg`.
+        On Windows, looks for `ffprobe.exe`; otherwise, looks for `ffprobe`.
         """
         folder = Path(folder_path)
         if not folder.is_dir():
             return None
 
-        binary_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        binary_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
         binary_path = folder / binary_name
         return binary_path if binary_path.is_file() else None
 
@@ -411,14 +463,14 @@ class SettingsMetaTab(SettingsBaseTab):
             self.scan_button.setEnabled(False)
             return False
 
-        binary = self._find_ffmpeg_binary(path_text)
+        binary = self._find_ffprobe_binary(path_text)
         if binary is not None:
-            self.ffmpeg_status_label.setText(self.lang.ui.settings.meta.ffmpeg_found)
+            self.ffmpeg_status_label.setText(self.lang.ui.settings.meta.ffprobe_found)
             self.ffmpeg_status_label.setStyleSheet("color: #3FB950;")
             self.ffmpeg_status_label.show()
             self.scan_button.setEnabled(True)
             return True
-        self.ffmpeg_status_label.setText(self.lang.ui.settings.meta.ffmpeg_not_found)
+        self.ffmpeg_status_label.setText(self.lang.ui.settings.meta.ffprobe_not_found)
         self.ffmpeg_status_label.setStyleSheet("color: #F85149;")
         self.ffmpeg_status_label.show()
         self.scan_button.setEnabled(False)
@@ -428,7 +480,7 @@ class SettingsMetaTab(SettingsBaseTab):
         path_text = self.ffmpeg_path_edit.text().strip()
         if not path_text:
             return False
-        return self._find_ffmpeg_binary(path_text) is not None
+        return self._find_ffprobe_binary(path_text) is not None
 
     # ---- Data binding ----
 
@@ -447,12 +499,6 @@ class SettingsMetaTab(SettingsBaseTab):
             return value.strftime("%Y-%m-%d %I:%M%p").lower()
         except AttributeError:
             return self.lang.ui.settings.meta.na
-
-    def _get_stats(self, config: dict[str, Any]) -> FfprobeStats | None:
-        db_path = self.state.get_db_path(config)
-        if not Path(db_path).is_file():
-            return None
-        return FfprobeUtil(self.ffmpeg_path_edit.text().strip(), db_path).get_stats()
 
     def _clear_stats_layout(self) -> None:
         """Remove all widgets from the stats layout."""
@@ -481,12 +527,18 @@ class SettingsMetaTab(SettingsBaseTab):
                     nested.deleteLater()
 
     def _refresh_scan_stats(self, _target: str | None = None) -> None:
+        self._stats_request_generation += 1
+        generation = self._stats_request_generation
+        for worker in self._meta_stats_workers:
+            if worker.isRunning():
+                worker.requestInterruption()
+
         target = self.scan_target_combo.currentText()
         if target == self.lang.ui.settings.meta.scan_all:
-            configs = list(self.state.media_configs)
+            configs = deepcopy(self.state.media_configs)
         else:
             configs = [
-                config
+                deepcopy(config)
                 for config in self.state.media_configs
                 if config.get("label") == target
             ]
@@ -496,22 +548,54 @@ class SettingsMetaTab(SettingsBaseTab):
             self.scan_stats_layout.addStretch()
             return
 
-        try:
-            for config in configs:
-                label = str(config.get("label", ""))
-                self._meta_stats_by_label[label] = self._get_stats(config)
-        except Exception as exc:
-            logger.exception("Failed to load Meta scan statistics")
-            self._clear_stats_layout()
-            err_label = QLabel(
-                self.lang.ui.settings.meta.unable_to_load_stats.format(error=exc),
-                parent=self,
+        self._meta_stats_by_label = {}
+        self._meta_stats_errors = {}
+        ffmpeg_folder = self.ffmpeg_path_edit.text().strip()
+        for config in configs:
+            label = str(config.get("label", ""))
+            self._meta_stats_by_label[label] = None
+            db_path = Path(self.state.get_db_path(config))
+            if not db_path.is_file():
+                continue
+            worker = SettingsMetaStatsWorker(
+                ffmpeg_folder, str(db_path), generation, label
             )
-            err_label.setStyleSheet(APP_THEME.label_qss("secondary"))
-            self.scan_stats_layout.addWidget(err_label)
-            return
-
+            self._meta_stats_workers.add(worker)
+            retain_background_worker(worker)
+            worker.completed.connect(self._on_meta_stats_loaded)
+            worker.failed.connect(self._on_meta_stats_failed)
+            worker.cancelled.connect(self._on_meta_stats_cancelled)
+            worker.finished.connect(self._on_meta_stats_worker_finished)
+            worker.finished.connect(worker.deleteLater)
+            worker.start()
         self._display_scan_stats(configs)
+
+    def _on_meta_stats_loaded(
+        self, generation: int, label: str, stats: FfprobeStats | None
+    ) -> None:
+        if generation != self._stats_request_generation:
+            return
+        self._meta_stats_by_label[label] = stats
+        self._meta_stats_errors.pop(label, None)
+        self._display_scan_stats(self._get_display_configs())
+
+    def _on_meta_stats_failed(self, generation: int, label: str, error: str) -> None:
+        if generation != self._stats_request_generation:
+            return
+        self._meta_stats_by_label[label] = None
+        self._meta_stats_errors[label] = error
+        self._display_scan_stats(self._get_display_configs())
+
+    def _on_meta_stats_cancelled(self, generation: int, label: str) -> None:
+        if generation != self._stats_request_generation:
+            return
+        self._meta_stats_by_label[label] = None
+        self._display_scan_stats(self._get_display_configs())
+
+    def _on_meta_stats_worker_finished(self) -> None:
+        worker = self.sender()
+        if isinstance(worker, SettingsMetaStatsWorker):
+            self._meta_stats_workers.discard(worker)
 
     def _on_worker_stats_updated(self, label: str, stats: FfprobeStats) -> None:
         self._meta_stats_by_label[label] = stats
@@ -530,6 +614,14 @@ class SettingsMetaTab(SettingsBaseTab):
     def _display_scan_stats(self, configs: list[dict[str, str]]) -> None:
         self._clear_stats_layout()
 
+        errors = [
+            (
+                str(config.get("label", "")),
+                self._meta_stats_errors[str(config.get("label", ""))],
+            )
+            for config in configs
+            if str(config.get("label", "")) in self._meta_stats_errors
+        ]
         available = [
             self._meta_stats_by_label.get(str(config.get("label", "")))
             for config in configs
@@ -537,6 +629,7 @@ class SettingsMetaTab(SettingsBaseTab):
         available = [item for item in available if item is not None]
 
         if not available:
+            self._display_meta_stats_errors(errors)
             self.scan_stats_layout.addStretch()
             return
 
@@ -606,7 +699,21 @@ class SettingsMetaTab(SettingsBaseTab):
             partial_label.setStyleSheet(APP_THEME.label_qss("secondary"))
             self.scan_stats_layout.addWidget(partial_label)
 
+        self._display_meta_stats_errors(errors)
+
         self.scan_stats_layout.addStretch()
+
+    def _display_meta_stats_errors(self, errors: list[tuple[str, str]]) -> None:
+        for label, error in errors:
+            error_label = QLabel(
+                self.lang.ui.settings.meta.unable_to_load_stats.format(
+                    error=f"{label}: {error}"
+                ),
+                parent=self,
+            )
+            error_label.setWordWrap(True)
+            error_label.setStyleSheet(APP_THEME.label_qss("secondary"))
+            self.scan_stats_layout.addWidget(error_label)
 
     def _load_from_state(self) -> None:
         # Block signals while loading to avoid marking the tab as dirty
@@ -621,9 +728,10 @@ class SettingsMetaTab(SettingsBaseTab):
 
     # ---- Persistence ----
 
-    def _save_meta_settings(self) -> None:
+    def _save_meta_settings(self) -> bool:
         self.state.ffmpeg_path = self.ffmpeg_path_edit.text().strip()
-        self.state.save_media()
+        if not self._save_with_feedback(self.state.save_media):
+            return False
         self.reset_save_button()
         self.saved.emit(
             SignalPayload(
@@ -634,6 +742,7 @@ class SettingsMetaTab(SettingsBaseTab):
                 flow=SignalFlow.USER_INPUT,
             )
         )
+        return True
 
     def reset_settings(self) -> None:
         """Reset Meta settings to defaults."""

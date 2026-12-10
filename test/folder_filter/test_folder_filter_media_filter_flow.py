@@ -1,13 +1,15 @@
+from __future__ import annotations
+
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 
 @pytest.fixture
@@ -37,7 +39,7 @@ def test_media_filter_selection_should_emit_filters_requested(
 
             file_util = MagicMock(spec=FileUtil)
             nfo_util = MagicMock()
-            engine = FolderFilterFilter(nfo_util, state)
+            engine = FolderFilterEngine(nfo_util, state)
             widget = FolderFilters(engine, file_util, settings, mock_log_util, LangEn())
             widget.build()
             qtbot.addWidget(widget)
@@ -45,10 +47,6 @@ def test_media_filter_selection_should_emit_filters_requested(
             # Initially no filters
             filters = widget.collect_media_filters()
             assert filters == []
-
-            # Check the "Movies" action
-            action = widget.media_filter_combo._actions.get("Movies")
-            assert action is not None
 
             filter_requested_count = 0
 
@@ -58,10 +56,11 @@ def test_media_filter_selection_should_emit_filters_requested(
 
             widget.filters_requested.connect(count_filters)
 
-            # Toggle the Movies checkbox via the action
+            # Update the selection using the public notification contract.
             with qtbot.waitSignal(widget.media_filter_combo.selection_changed):
-                action.setChecked(True)
-                widget.media_filter_combo._on_triggered(action)
+                widget.media_filter_combo.set_selected_items(
+                    ["Movies"], emit_signal=True
+                )
 
             # Should have collected the Movies filter
             filters = widget.collect_media_filters()
@@ -92,23 +91,17 @@ def test_media_filter_select_none_should_show_all(qtbot, filter_db_path: Path):
 
             file_util = MagicMock(spec=FileUtil)
             nfo_util = MagicMock()
-            engine = FolderFilterFilter(nfo_util, state)
+            engine = FolderFilterEngine(nfo_util, state)
             widget = FolderFilters(engine, file_util, settings, mock_log_util, LangEn())
             widget.build()
             qtbot.addWidget(widget)
 
-            # Check Movies
-            movies_action = widget.media_filter_combo._actions.get("Movies")
-            assert movies_action is not None
-            movies_action.setChecked(True)
-            widget.media_filter_combo._on_triggered(movies_action)
+            widget.media_filter_combo.set_selected_items(["Movies"], emit_signal=True)
 
             filters = widget.collect_media_filters()
             assert len(filters) == 1
 
-            # Uncheck Movies
-            movies_action.setChecked(False)
-            widget.media_filter_combo._on_triggered(movies_action)
+            widget.media_filter_combo.set_selected_items([], emit_signal=True)
 
             filters = widget.collect_media_filters()
             assert filters == []
@@ -133,7 +126,7 @@ def test_media_filter_select_all_should_show_all(qtbot, filter_db_path: Path):
 
             file_util = MagicMock(spec=FileUtil)
             nfo_util = MagicMock()
-            engine = FolderFilterFilter(nfo_util, state)
+            engine = FolderFilterEngine(nfo_util, state)
             widget = FolderFilters(engine, file_util, settings, mock_log_util, LangEn())
             widget.build()
             qtbot.addWidget(widget)

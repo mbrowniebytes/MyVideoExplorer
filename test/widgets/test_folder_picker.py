@@ -1,8 +1,10 @@
+from __future__ import annotations
+
 from unittest.mock import patch
 
 import pytest
 
-from MyVideoExplorer.widgets.folder_picker_widget import (
+from MyVideoExplorer.widgets.pickers.folder_picker_widget import (
     FolderPickerWidget as FolderPicker,
 )
 

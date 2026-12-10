@@ -16,12 +16,14 @@ from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.image_list.image_preview_widget import ImagePreviewWidget
 from MyVideoExplorer.image_list.image_title_widget import ImageTitleWidget
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideView
+from MyVideoExplorer.theme.manager import get_active_theme_manager
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.str_util import StrUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class ImageListView(QWidget, ThemableMixin):
@@ -40,24 +42,30 @@ class ImageListView(QWidget, ThemableMixin):
         media_info_side_view: MediaInfoSideView,
         file_list: FileList,
         log_util: LogUtil,
+        lang: LangEn | None = None,
     ) -> None:
         super().__init__()
         self.log_util = log_util
         self.str_util = str_util
         self.media_info_side_view = media_info_side_view
         self.file_list = file_list
+        self.lang = lang or LangEn()
         self._ui_utils = UIUtils()
 
-        self.title_widget = ImageTitleWidget(log_util, parent=self)
-        self.preview_widget = ImagePreviewWidget(log_util, parent=self)
+        self.title_widget = ImageTitleWidget(log_util, parent=self, lang=self.lang)
+        self.preview_widget = ImagePreviewWidget(log_util, parent=self, lang=self.lang)
         self.plot_text = self.media_info_side_view.get_plot_section().get_plot_text()
-        self._loading_state_text = "Loading..."
+        self._is_built = False
 
     def build(self) -> ImageListView:
         """
         Builds the UI components of the view.
         """
+        if self._is_built:
+            return self
+
         self._build_ui()
+        self._is_built = True
         return self
 
     def _handle_wheel_step(self, payload: SignalPayload) -> None:
@@ -133,8 +141,7 @@ class ImageListView(QWidget, ThemableMixin):
         self.setMinimumSize(300, 200)
 
     def build_nfo(self, nfo: dict | None) -> None:
-        if nfo is not None:
-            self.media_info_side_view.build_nfo(nfo)
+        self.media_info_side_view.build_nfo(nfo)
         self.preview_widget.resize_pixmap()
 
     def clear_nfo(self) -> None:
@@ -149,8 +156,10 @@ class ImageListView(QWidget, ThemableMixin):
             self.preview_widget.show_loading_state(message)
 
     def show_empty_state(self, message: str = "") -> None:
+        self.title_widget.update_title("")
         if self.preview_widget:
             self.preview_widget.show_empty_state(message)
+        self.clear_nfo()
 
     def load_pixmap(self, image_path: str | None) -> None:
         if self.preview_widget is None:
@@ -159,6 +168,7 @@ class ImageListView(QWidget, ThemableMixin):
         if image_path is None:
             self.title_widget.update_title("")
             self.preview_widget.load_pixmap(None)
+            self.clear_nfo()
             return
 
         media_folder = pathlib.Path(image_path).parent.name
@@ -166,17 +176,8 @@ class ImageListView(QWidget, ThemableMixin):
         self.preview_widget.load_pixmap(image_path)
 
     def apply_theme(self) -> None:
-        if not APP_THEME.is_refreshing:
-            super().apply_theme()
-            return
-
-        font = QFont(APP_THEME.font_family, APP_THEME.font_size)
-        font.setPixelSize(APP_THEME.font_size)
+        manager = get_active_theme_manager()
+        config = manager.config if manager is not None else APP_THEME.config
+        font = QFont(config.font_family_default, config.font_size_base)
+        font.setPixelSize(config.font_size_base)
         self.setFont(font)
-
-        self.title_widget.apply_theme()
-        self.preview_widget.apply_theme()
-
-        self.file_list.apply_theme()
-
-        self.media_info_side_view.apply_theme()

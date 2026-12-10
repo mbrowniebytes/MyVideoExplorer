@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QColorDialog,
     QHBoxLayout,
@@ -16,13 +17,14 @@ from PySide6.QtWidgets import (
 )
 
 if TYPE_CHECKING:
-    from MyVideoExplorer.widgets.flow_layout import FlowLayout
+    from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.tag_item import TagStateProtocol
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
     TagCloudWidget,
+    connect_tag_cloud_sort_mode_changed,
     get_tag_cloud_sort_mode,
     set_tag_cloud_sort_mode,
 )
@@ -55,6 +57,12 @@ class TagCloudMedia(QWidget):
         self._tags: list[str] = []
         self._popup: TagPickerDialog | None = None
         self._tag_colors: dict[str, str] = {}
+        self._catalog_tags: list[dict[str, Any]] = []
+        self._tag_counts: dict[str, int] = {}
+        self._suspend_catalog_refresh = 0
+        self._count_refresh_timer = QTimer(self)
+        self._count_refresh_timer.setSingleShot(True)
+        self._count_refresh_timer.timeout.connect(self._flush_count_refresh)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -70,6 +78,7 @@ class TagCloudMedia(QWidget):
         )
         self.sort_combo.setToolTip("Sort tags by name or size")
         self.sort_combo.currentIndexChanged.connect(self._on_media_sort_changed)
+        connect_tag_cloud_sort_mode_changed(self._on_global_sort_mode_changed)
         self.add_button = ActionButton(self, icon_name="fa6s.tag", tooltip="Add a tag")
         self.add_button.setObjectName("add_media_tag")
         self.add_button.setAccessibleName("Add a tag")
@@ -87,14 +96,14 @@ class TagCloudMedia(QWidget):
         self.header_layout.addWidget(self.add_button)
         layout.addLayout(self.header_layout)
         layout.addWidget(self.tags_container)
+        self._reload_catalog_snapshot()
         self._render_assigned_tags(
             self.tags_layout, self.tags_container, vertical_rows=True
         )
 
         if self.state is not None:
             self.state.tags_changed.connect(self._on_catalog_changed)
-            self.state.tag_counts_changed.connect(self._refresh_cloud)
-        self._refresh_cloud()
+            self.state.tag_counts_changed.connect(self._refresh_counts)
         self.set_enabled(False)
 
     @property
@@ -118,16 +127,15 @@ class TagCloudMedia(QWidget):
         return list(self._tags)
 
     def set_tags(self, tags: list[str] | None) -> None:
+        self._count_refresh_timer.stop()
         self._tags = list(tags or [])
-        catalog_tags = (
-            self.tag_store.list_tags()
-            if self.tag_store
-            else (self.state.tags if self.state else [])
-        )
         self._tag_colors = {
             item["tag"].casefold(): item.get("color", "#808080")
-            for item in catalog_tags
+            for item in self._catalog_tags
         }
+        self._render_presentations()
+
+    def _render_presentations(self) -> None:
         self._clear_layout(self.tags_layout)
         self._render_assigned_tags(
             self.tags_layout, self.tags_container, vertical_rows=True
@@ -136,6 +144,8 @@ class TagCloudMedia(QWidget):
 
     def set_enabled(self, enabled: bool) -> None:
         self.add_button.setEnabled(enabled)
+        if not enabled and self._popup is not None:
+            self._popup.hide()
 
     def apply_theme(self) -> None:
         self.setStyleSheet(APP_THEME.container_qss())
@@ -143,7 +153,7 @@ class TagCloudMedia(QWidget):
             self._popup.setStyleSheet(APP_THEME.container_qss())
 
     def _show_tag_cloud(self) -> None:
-        if self.state is None and self.tag_store is None:
+        if self.tag_store is None:
             return
         if self._popup is None:
             self._build_popup()
@@ -176,7 +186,12 @@ class TagCloudMedia(QWidget):
 
     def _build_popup(self) -> None:
         owner = self.window()
-        self._popup = TagPickerDialog(owner)
+        self._popup = TagPickerDialog(
+            owner,
+            allow_create=self.tag_store is not None,
+            allow_delete=self.tag_store is not None,
+            allow_catalog_edit=self.tag_store is not None,
+        )
         self._popup.tag_selected.connect(self._on_tag_selected)
         self._popup.tag_created.connect(self._create_and_add_tag)
         self._popup.tag_removed.connect(self._remove_tag)
@@ -186,16 +201,42 @@ class TagCloudMedia(QWidget):
     def _sync_popup_data(self) -> None:
         if self._popup is None:
             return
-        catalog_tags = (
-            self.tag_store.list_tags()
-            if self.tag_store
-            else (self.state.tags if self.state else [])
+        self._popup.set_data(
+            self._tags, self._tag_colors, self._catalog_tags, self._tag_counts
         )
-        counts = self.tag_store.get_tag_counts() if self.tag_store else {}
-        self._popup.set_data(self._tags, self._tag_colors, catalog_tags, counts)
+
+    def _reload_catalog_snapshot(self) -> None:
+        if self.tag_store is not None:
+            self._catalog_tags = [dict(tag) for tag in self.tag_store.list_tags()]
+            self._tag_counts = dict(self.tag_store.get_tag_counts())
+        elif self.state is not None:
+            self._catalog_tags = [dict(tag) for tag in self.state.tags]
+            self._tag_counts = {}
+        else:
+            self._catalog_tags = []
+            self._tag_counts = {}
+        self._tag_colors = {
+            item["tag"].casefold(): item.get("color", "#808080")
+            for item in self._catalog_tags
+        }
+
+    def _refresh_counts(self) -> None:
+        if self._suspend_catalog_refresh:
+            return
+        if self.tag_store is not None:
+            try:
+                self._tag_counts = dict(self.tag_store.get_tag_counts())
+            except Exception as error:
+                self._report_operation_error(str(error))
+                return
+        self._count_refresh_timer.start(0)
+
+    def _flush_count_refresh(self) -> None:
+        if not self._suspend_catalog_refresh:
+            self._render_presentations()
 
     def _refresh_cloud(self) -> None:
-        self._sync_popup_data()
+        self._refresh_counts()
 
     def _media_container(self) -> QWidget | None:
         current = self.parentWidget()
@@ -217,7 +258,7 @@ class TagCloudMedia(QWidget):
         removable: bool = False,
     ) -> None:
         tags = list(self._tags)
-        counts = self.tag_store.get_tag_counts() if self.tag_store else {}
+        counts = self._tag_counts
         if get_tag_cloud_sort_mode() == TagCloudWidget.SORT_QUANTITY:
             tags.sort(key=lambda tag: (-counts.get(tag.casefold(), 0), tag.casefold()))
         else:
@@ -263,44 +304,73 @@ class TagCloudMedia(QWidget):
         if tag.casefold() not in {current.casefold() for current in self._tags}:
             return
         self.tag_removed.emit(tag)
-        self._sync_popup_data()
+        if tag.casefold() in {current.casefold() for current in self._tags}:
+            self._report_operation_error("The tag assignment could not be saved.")
+        elif self._popup is not None:
+            self._popup.clear_operation_error()
 
     def _change_catalog_tag_color(self, tag: str, color: str) -> None:
-        if self.tag_store is not None and self.tag_store.set_tag_color(tag, color):
-            self._on_catalog_changed()
+        store = self.tag_store
+        if store is None:
+            self._report_operation_error(
+                "Tag colors cannot be saved without a tag database."
+            )
+            return
+        self._persist_catalog_change(lambda: store.set_tag_color(tag, color))
 
     def _update_catalog_tag(self, old_tag: str, new_tag: dict[str, Any]) -> None:
-        if self.tag_store is not None and self.tag_store.update_catalog_tag(
-            old_tag, new_tag["tag"], new_tag["color"]
-        ):
-            self._tags = [
-                new_tag["tag"] if tag.casefold() == old_tag.casefold() else tag
-                for tag in self._tags
-            ]
-            self._on_catalog_changed()
+        store = self.tag_store
+        if store is None:
+            self._report_operation_error(
+                "Tags cannot be edited without a tag database."
+            )
+            return
+        self._persist_catalog_change(
+            lambda: store.update_catalog_tag(old_tag, new_tag["tag"], new_tag["color"]),
+            on_success=lambda: setattr(
+                self,
+                "_tags",
+                [
+                    new_tag["tag"] if tag.casefold() == old_tag.casefold() else tag
+                    for tag in self._tags
+                ],
+            ),
+        )
 
     def _on_catalog_changed(self) -> None:
-        self.set_tags(self._tags)
-        self._sync_popup_data()
+        if self._suspend_catalog_refresh:
+            return
+        try:
+            self._reload_catalog_snapshot()
+        except Exception as error:
+            self._report_operation_error(str(error))
+            return
+        self._render_presentations()
 
     def _on_media_sort_changed(self, index: int) -> None:
-        mode = self.sort_combo.itemData(index)
-        set_tag_cloud_sort_mode(mode)
-        self.set_tags(self._tags)
-        if self._cloud is not None:
-            self._cloud.sort_combo.setCurrentIndex(
-                self._cloud.sort_combo.findData(mode)
-            )
+        set_tag_cloud_sort_mode(self.sort_combo.itemData(index))
+
+    def _on_global_sort_mode_changed(self, mode: str) -> None:
+        if self.sort_combo.currentData() != mode:
+            self.sort_combo.blockSignals(True)
+            self.sort_combo.setCurrentIndex(self.sort_combo.findData(mode))
+            self.sort_combo.blockSignals(False)
+        self._clear_layout(self.tags_layout)
+        self._render_assigned_tags(
+            self.tags_layout, self.tags_container, vertical_rows=True
+        )
 
     def _on_tag_selected(self, tag: str) -> None:
         if tag.casefold() in {item.casefold() for item in self._tags}:
             return
         self.tag_added.emit(tag)
-        self._sync_popup_data()
-        if self._cloud is not None:
-            self._cloud.set_selected_tags([])
-        if self._popup is not None:
-            self._popup.hide()
+        if tag.casefold() in {item.casefold() for item in self._tags}:
+            if self._popup is not None:
+                self._popup.resolve_assignment(saved=True)
+        elif self._popup is not None:
+            self._popup.resolve_assignment(
+                saved=False, error="The tag assignment could not be saved."
+            )
 
     def _create_and_add_tag(self, tag: str) -> None:
         if not tag:
@@ -310,29 +380,69 @@ class TagCloudMedia(QWidget):
             if self._popup is not None and self._popup.new_tag_edit is not None:
                 self._popup.new_tag_edit.setToolTip(error_msg)
             return
-        added = (
-            self.tag_store.add_catalog_tag(tag)
-            if self.tag_store is not None
-            else self.state.add_tag(tag)
-            if self.state is not None
-            else False
+        existing_tag = next(
+            (
+                item["tag"]
+                for item in self._catalog_tags
+                if item["tag"].casefold() == tag.casefold()
+            ),
+            None,
         )
-        if not added:
-            if self.state is not None and any(
-                item["tag"].casefold() == tag.casefold() for item in self.state.tags
+        if existing_tag is None:
+            store = self.tag_store
+            if store is None or not self._persist_catalog_change(
+                lambda: store.add_catalog_tag(tag)
             ):
-                self.tag_added.emit(tag)
-                if self._popup is not None:
-                    self._popup.hide()
-            else:
-                if self._popup is not None and self._popup.new_tag_edit is not None:
-                    self._popup.new_tag_edit.setToolTip(
-                        "A tag with this name already exists."
-                    )
-            return
+                return
         if self._popup is not None and self._popup.new_tag_edit is not None:
             self._popup.new_tag_edit.clear()
+        self._assign_tag(existing_tag or tag)
+
+    def _assign_tag(self, tag: str) -> None:
+        if tag.casefold() in {item.casefold() for item in self._tags}:
+            if self._popup is not None:
+                self._popup.resolve_assignment(saved=True)
+            return
         self.tag_added.emit(tag)
-        self._sync_popup_data()
+        if self._popup is None:
+            return
+        if tag.casefold() in {item.casefold() for item in self._tags}:
+            self._popup.resolve_assignment(saved=True)
+        else:
+            self._popup.resolve_assignment(
+                saved=False, error="The tag assignment could not be saved."
+            )
+
+    def _persist_catalog_change(
+        self,
+        operation: Callable[[], bool],
+        *,
+        on_success: Callable[[], None] | None = None,
+    ) -> bool:
+        self._suspend_catalog_refresh += 1
+        try:
+            saved = operation()
+        except Exception as error:
+            self._report_operation_error(str(error))
+            return False
+        finally:
+            self._suspend_catalog_refresh -= 1
+        if not saved:
+            self._report_operation_error("The tag change could not be saved.")
+            return False
+        if on_success is not None:
+            on_success()
+        try:
+            self._reload_catalog_snapshot()
+        except Exception as error:
+            self._report_operation_error(str(error))
+            return True
+        self._render_presentations()
         if self._popup is not None:
-            self._popup.hide()
+            self._popup.clear_operation_error()
+            self._popup.cloud.changed.emit()
+        return True
+
+    def _report_operation_error(self, message: str) -> None:
+        if self._popup is not None:
+            self._popup.report_operation_error(message)

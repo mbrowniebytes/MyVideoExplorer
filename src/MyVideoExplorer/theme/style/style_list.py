@@ -1,13 +1,11 @@
+from __future__ import annotations
+
 from MyVideoExplorer.theme.models import ThemeConfig
 
 
 class StyleList:
     @staticmethod
     def get_list_qss(c: ThemeConfig) -> str:
-        font_qss = f"""
-            font-family: {c.font_family_default};
-            font-size: {c.font_size_base}px;
-        """
         return f"""
             QListWidget {{
                 background: {c.color_background_main};
@@ -15,7 +13,6 @@ class StyleList:
                 border: 1px solid {c.color_border_default};
                 border-radius: {c.size_border_radius_standard}px;
                 outline: 0;
-                {font_qss}
             }}
             QListWidget::item {{
                 padding: {c.padding_list_item_vertical}px {c.padding_list_item_horizontal}px;
@@ -30,17 +27,21 @@ class StyleList:
                 color: {c.color_interaction_selected_text};
             }}
             QListWidget::item:hover {{
+                background: {c.color_interaction_hover};
+            }}
+            QListWidget::item:selected:hover {{
                 background: {c.color_interaction_selected};
             }}
             QListWidget QScrollBar:horizontal {{
                 border: none;
                 background: {c.color_scrollbar_background};
                 margin: 1px;
+                height: 14px;
             }}
             QListWidget QScrollBar::handle:horizontal {{
                 background: {c.color_scrollbar_handle};
                 border-radius: 7px;
-                min-height: 30px;
+                min-width: 30px;
                 border: 2px solid {c.color_border_default};
                 margin: 2px;
             }}

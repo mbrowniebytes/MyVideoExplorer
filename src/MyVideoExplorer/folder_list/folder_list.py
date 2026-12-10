@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
@@ -20,15 +20,21 @@ from MyVideoExplorer.folder_list.folder_list_view import FolderListView
 from MyVideoExplorer.folder_list.folder_navigation_controller import (
     FolderNavigationController,
 )
-from MyVideoExplorer.folder_list.media_nav_search_widget import MediaNavSearchWidget
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.media_nav_search.media_nav_search_widget import (
+    MediaNavSearchWidget,
+)
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_worker import (
+    FileScanFailure,
+    FileScanHandle,
+)
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 _EMPTY_STATE_NO_MEDIA_FOLDERS = ""
 
@@ -68,6 +74,8 @@ class FolderList(QWidget, ThemableMixin):
         self._quick_search_active = False
         self._signals_connected = False
         self._filtered_items: list[FileUtilModel] = []
+        self._folder_refresh_generation = 0
+        self._active_folder_scan: FileScanHandle | None = None
         self._container = QWidget(self)
         self.header = FolderListHeader(self.lang, parent=self)
         self.navigation_controller = FolderNavigationController()
@@ -99,6 +107,24 @@ class FolderList(QWidget, ThemableMixin):
     @property
     def media_nav_search_box(self) -> QLineEdit:
         return self.media_nav_search.media_nav_search_box
+
+    def search_for_tag(
+        self,
+        tag: str,
+        *,
+        replace_selected_tags: bool = False,
+        clear_query: bool = False,
+    ) -> None:
+        """Search for a tag while keeping the criteria policy inside the search feature."""
+        self.media_nav_search.search_for_tag(
+            tag,
+            replace_selected_tags=replace_selected_tags,
+            clear_query=clear_query,
+        )
+
+    def select_filter_sort_mode(self) -> None:
+        """Select the header's sort mode that follows the active saved filter."""
+        self.header.select_filter_sort_mode()
 
     def build(self) -> QWidget:
         self._container = self._build_container()
@@ -167,43 +193,45 @@ class FolderList(QWidget, ThemableMixin):
         return container
 
     def refresh(self, folder_path: str, force: bool = False) -> None:
-        # if not folder_path:
-        #     self.folder_view.show_empty_state()
-        #     return
-
+        self._cancel_folder_scan()
         # If there are no configured media folders or none are valid,
         # show a helpful instruction to add media folders in Settings.
         if not self._has_valid_media_folders():
+            self._folder_refresh_generation += 1
             self.folder_list_view.show_empty_state(
                 message=self.lang.ui.folder_list.empty_state_no_media
             )
+            self.stack.setCurrentWidget(self.folder_list_view)
+            self._update_button_states()
+            return
+
+        if not folder_path:
+            self._folder_refresh_generation += 1
+            self.folder_list_view.show_empty_state()
+            self.stack.setCurrentWidget(self.folder_list_view)
             self._update_button_states()
             return
 
         if not force and self.folder_list_view.count() > 0:
             # If we already have items, just try to select the folder
             # This avoids full refresh if the folder is already in the list
-            found = False
-            for row in range(self.folder_list_view.count()):
-                item = self.folder_list_view.item(row)
-                if item and item.data(Qt.ItemDataRole.UserRole) == folder_path:
-                    self.folder_list_view.setCurrentRow(row)
-                    self.folder_list_view.scrollToItem(item)
-                    found = True
-                    break
-            if found:
+            before_row = self.folder_list_view.currentRow()
+            self.folder_list_view.set_selected_folder(folder_path)
+            if self.folder_list_view.currentRow() >= 0:
+                self._folder_refresh_generation += 1
+                if self.folder_list_view.currentRow() != before_row:
+                    item = self.folder_list_view.currentItem()
+                    if item is not None:
+                        self.folder_list_view.scrollToItem(item)
                 return
 
-        self.folder_list_view.show_loading_state()
-
-        # folder_Filter.apply_filters_requested also loading
-        # QTimer.singleShot(250, lambda: self.update_folder_list_by_path(folder_path))
+        self.update_folder_list_by_path(folder_path)
 
     def _handle_folder_selected_intent(self, payload: SignalPayload) -> None:
         self.folder_selected_intent.emit(payload)
         self.log_util.debug(f"folder_selected_intent emitted for: {payload.data}")
 
-    def connect_sigs(self):
+    def connect_sigs(self) -> None:
         if self._signals_connected:
             return
         self.folder_list_view.folder_selected.connect(
@@ -247,21 +275,66 @@ class FolderList(QWidget, ThemableMixin):
         self, path: str, on_complete: Callable[[], None] | None = None
     ) -> None:
         """Loads folders from a path and updates the view."""
-        self.folder_list_view.show_loading_state([path])
-        self.file_util.get_files_from_path_async(
+        self._cancel_folder_scan()
+        self._folder_refresh_generation += 1
+        generation = self._folder_refresh_generation
+        self.show_loading_state([path])
+        scan_handle: FileScanHandle | None = None
+        scan_finished = False
+
+        def finish_scan() -> None:
+            nonlocal scan_finished
+            scan_finished = True
+            if self._active_folder_scan is scan_handle:
+                self._active_folder_scan = None
+
+        def _on_scan_complete(items: list[FileUtilModel]) -> None:
+            finish_scan()
+            if generation != self._folder_refresh_generation:
+                return
+            self.populate_view(
+                items,
+                on_complete=lambda _: on_complete() if on_complete else None,
+            )
+
+        def _on_scan_error(error: FileScanFailure) -> None:
+            finish_scan()
+            if generation == self._folder_refresh_generation:
+                self.show_scan_error(str(error))
+
+        def _on_scan_cancelled() -> None:
+            finish_scan()
+
+        scan_handle = self.file_util.get_files_from_path_async(
             path,
-            on_complete=lambda items: self.populate_view(
-                items, on_complete=lambda _: on_complete() if on_complete else None
-            ),
+            on_complete=_on_scan_complete,
+            on_error=_on_scan_error,
+            on_cancelled=_on_scan_cancelled,
         )
+        if not scan_finished:
+            self._active_folder_scan = scan_handle
+
+    def _cancel_folder_scan(self) -> None:
+        if self._active_folder_scan is not None:
+            self._active_folder_scan.cancel()
+            self._active_folder_scan = None
+
+    def show_scan_error(self, message: str) -> None:
+        """Replace the loading state with an actionable incomplete-scan message."""
+        self._folder_refresh_generation += 1
+        self.folder_list_view.show_empty_state(
+            message=self.lang.ui.folder_list.scan_error.format(message=message)
+        )
+        self.stack.setCurrentWidget(self.folder_list_view)
+        self._update_button_states()
 
     # used by tests
     def update_folder_list_by_items(self, items: list[FileUtilModel]) -> None:
         """Updates the view with a list of items."""
+        self._cancel_folder_scan()
         self.populate_view(items)
 
     def apply_theme(self) -> None:
-        # super().apply_theme()
         self.folder_list_view.apply_theme()
         font = QFont(APP_THEME.font_family, APP_THEME.font_size)
 
@@ -275,15 +348,13 @@ class FolderList(QWidget, ThemableMixin):
             + "; border: 1px solid palette(text); border-radius: 8px;"
         )
 
-        # breaks app theme apply
-        # self.folder_list_view.setStyleSheet(APP_THEME.get_list_qss())
-
     def populate_view(
         self,
         items: list[FileUtilModel],
         on_complete: Callable[[list[FileUtilModel]], None] | None = None,
-    ):
+    ) -> list[str]:
         """Sorts and populates the FolderListView."""
+        self._folder_refresh_generation += 1
         self._filtered_items = items
         if not items and not self._has_valid_media_folders():
             self.folder_list_view.show_empty_state(
@@ -292,8 +363,8 @@ class FolderList(QWidget, ThemableMixin):
             self.stack.setCurrentWidget(self.folder_list_view)
             self._update_button_states()
             if on_complete:
-                on_complete(items)
-            return
+                on_complete([])
+            return []
 
         def _on_populate_complete(items_result):
             self._update_button_states()
@@ -307,22 +378,27 @@ class FolderList(QWidget, ThemableMixin):
             on_complete=_on_populate_complete,
             sort_option=str(self.header.sort_combo.currentData() or "default"),
         )
+        return self.folder_list_view.folder_paths()
 
     def _get_icon_for_path(self, path: str) -> str:
         if not self.settings:
             return "fa6s.folder"
 
-        norm_path = path.lower()
+        matching_roots: list[tuple[int, str]] = []
         for config in self.settings.settings_data_model.media_configs:
             cfg_path = config.get("path", "")
             if not cfg_path:
                 continue
-            cfg_path = FileUtils.normalize_path(cfg_path).lower()
-            # print(f"_get_icon_for_path: cfg_path: {cfg_path}, norm_path: {norm_path}")
-            if norm_path.startswith(cfg_path):
-                return config.get("icon", "fa6s.folder")
+            root_identity = FileUtils.path_identity(cfg_path)
+            if FileUtils.is_same_or_descendant(path, cfg_path):
+                matching_roots.append(
+                    (
+                        len(PurePosixPath(root_identity).parts),
+                        config.get("icon", "fa6s.folder"),
+                    )
+                )
 
-        return "fa6s.folder"
+        return max(matching_roots, default=(0, "fa6s.folder"))[1]
 
     def _emit_folder_navigation_requested(self, folder_path: str) -> None:
         payload = SignalPayload(
@@ -406,5 +482,6 @@ class FolderList(QWidget, ThemableMixin):
         )
 
     def _add_to_history(self, folder_path: str) -> None:
-        self.navigation_controller.add_to_history(folder_path)
+        if folder_path:
+            self.navigation_controller.add_to_history(folder_path)
         self._update_button_states()

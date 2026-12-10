@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -41,3 +43,14 @@ class TestMediaSettingsSignals:
         args = settings_media_tab.state.settings_changed.emit.call_args[0][0]
         assert isinstance(args, SignalPayload)
         assert args.name == "Media Settings Saved"
+
+    def test_label_edit_should_preserve_original_database_identity(
+        self, settings_media_tab
+    ):
+        media_config = {"label": "Original", "path": "D:/media"}
+
+        settings_media_tab._on_config_changed(media_config, "label", "Edited")
+        settings_media_tab._on_config_changed(media_config, "label", "Edited Again")
+
+        assert media_config["label"] == "Edited Again"
+        assert media_config["_previous_label"] == "Original"

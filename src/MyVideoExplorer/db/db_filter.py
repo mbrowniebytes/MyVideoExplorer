@@ -2,19 +2,31 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
-from MyVideoExplorer.folder_list.folder_hierarchy import (
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
+from MyVideoExplorer.utils.filesystem.folder_hierarchy import (
     build_folder_rows,
     merge_folder_rows,
 )
-from MyVideoExplorer.utils.file_util import FileUtils
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.file_util_type import FileUtilType
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    FilterCriterion,
+    decode_custom_filter_value,
+    decode_tag_filter_value,
+    parse_last_played_filter_value,
+    parse_qty_filter_value,
+    tag_filter_requires_all_exact,
+    validate_filter_criteria,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,15 +54,19 @@ class DbFilter:
 
         today = datetime.now(UTC).date()
 
-        if value == "never":
+        criterion = parse_last_played_filter_value(value)
+        if criterion is None:
+            return None
+
+        if criterion.preset == "never":
             return "last_played IS NULL", []
-        if value == "yesterday":
+        if criterion.preset == "yesterday":
             y = today - timedelta(days=1)
             return "last_played = ?", [y]
-        if value == "last_week":
+        if criterion.preset == "last_week":
             start = today - timedelta(days=7)
             return "last_played >= ? AND last_played <= ?", [start, today]
-        if value == "last_month":
+        if criterion.preset == "last_month":
             # Previous calendar month: 1st to last day
             first_of_this = today.replace(day=1)
             last_of_prev = first_of_this - timedelta(days=1)
@@ -59,24 +75,14 @@ class DbFilter:
                 first_of_prev,
                 last_of_prev,
             ]
-        if value == "last_year":
+        if criterion.preset == "last_year":
             # Previous calendar year: Jan 1 to Dec 31
             prev_year = today.year - 1
             start = date(prev_year, 1, 1)
             end = date(prev_year, 12, 31)
             return "last_played >= ? AND last_played <= ?", [start, end]
-        if value.startswith("custom|"):
-            parts = value.split("|")
-            if len(parts) >= 3:
-                op = parts[1]
-                try:
-                    target = date.fromisoformat(parts[2])
-                except ValueError:
-                    return None
-                if op in {"=", "!=", ">", ">=", "<", "<="}:
-                    return f"last_played {op} ?", [target]
-            return None
-
+        if criterion.operator is not None and criterion.value is not None:
+            return f"last_played {criterion.operator} ?", [criterion.value]
         return None
 
     @staticmethod
@@ -91,48 +97,25 @@ class DbFilter:
         if not value:
             return None
 
-        if value.startswith("custom|"):
-            parts = value.split("|")
-            if len(parts) >= 3:
-                op = parts[1]
-                try:
-                    num = int(parts[2])
-                except ValueError:
-                    return None
-                if op in {"=", "!=", ">", ">=", "<", "<="}:
-                    return f"coalesce(qty_played, 0) {op} ?", [num]
+        criterion = parse_qty_filter_value(value)
+        if criterion is None:
             return None
-
-        # Preset values
-        if value.startswith("<"):
-            try:
-                num = int(value[1:])
-                return "coalesce(qty_played, 0) < ?", [num]
-            except ValueError:
-                return None
-        elif value.startswith(">"):
-            try:
-                num = int(value[1:])
-                return "coalesce(qty_played, 0) > ?", [num]
-            except ValueError:
-                return None
-        else:
-            try:
-                num = int(value)
-                return "coalesce(qty_played, 0) = ?", [num]
-            except ValueError:
-                return None
+        return (
+            f"coalesce(qty_played, 0) {criterion.operator} ?",
+            [criterion.value],
+        )
 
     @staticmethod
     def _normalize_path(path: str) -> str:
-        return FileUtils.normalize_path(path).casefold()
+        return FileUtils.path_identity(path)
 
     @staticmethod
     def _is_same_or_descendant(path: str, root: str) -> bool:
         return FileUtils.is_same_or_descendant(path, root)
 
-    def build_query(self, filters: list[dict[str, Any]]) -> tuple[str, list[Any]]:
+    def build_query(self, filters: Sequence[FilterCriterion]) -> tuple[str, list[Any]]:
         """Construct a parameterized DuckDB SQL query from filter table criteria."""
+        validate_filter_criteria(filters)
         grouped: dict[str, list[Any]] = defaultdict(list)
         for f in filters:
             ftype = str(f.get("filter", "")).strip().casefold()
@@ -146,11 +129,14 @@ class DbFilter:
 
         for ftype, values in grouped.items():
             type_conditions: list[str] = []
+            tag_filter_groups: list[str] = []
 
             for val in values:
                 # Handle lists or comma-separated values for tags/genres
                 sub_values: list[str] = []
-                if isinstance(val, (list, tuple, set)):
+                if ftype == "tag":
+                    sub_values = decode_tag_filter_value(val)
+                elif isinstance(val, (list, tuple, set)):
                     sub_values = [str(v).strip() for v in val if str(v).strip()]
                 elif isinstance(val, str) and ("," in val or ";" in val):
                     sub_values = [
@@ -202,14 +188,28 @@ class DbFilter:
                         parameters.append(v.casefold())
 
                 elif ftype == "tag":
+                    tag_conditions: list[str] = []
+                    exact_match = tag_filter_requires_all_exact(val)
                     for v in sub_values:
-                        type_conditions.append(
-                            "EXISTS (SELECT 1 FROM unnest("
-                            "list_concat(coalesce(tags, []), coalesce(user_tags, []))"
-                            ") AS t(val) WHERE lower(t.val) = ? OR contains(lower(t.val), ?))"
-                        )
-                        parameters.append(v.casefold())
-                        parameters.append(v.casefold())
+                        if exact_match:
+                            tag_conditions.append(
+                                "EXISTS (SELECT 1 FROM unnest("
+                                "list_concat(coalesce(tags, []), coalesce(user_tags, []))"
+                                ") AS t(val) WHERE lower(t.val) = ?)"
+                            )
+                            parameters.append(v.casefold())
+                        else:
+                            tag_conditions.append(
+                                "EXISTS (SELECT 1 FROM unnest("
+                                "list_concat(coalesce(tags, []), coalesce(user_tags, []))"
+                                ") AS t(val) WHERE lower(t.val) = ? OR contains(lower(t.val), ?))"
+                            )
+                            parameters.append(v.casefold())
+                            parameters.append(v.casefold())
+                    if exact_match and tag_conditions:
+                        tag_filter_groups.append(f"({' AND '.join(tag_conditions)})")
+                    else:
+                        tag_filter_groups.extend(tag_conditions)
 
                 elif ftype == "actor":
                     for v in sub_values:
@@ -231,13 +231,14 @@ class DbFilter:
                     for v in sub_values or ([val] if val is not None else []):
                         try:
                             text = str(v).strip()
-                            if text.startswith("custom|"):
-                                _, op, raw_year = text.split("|", 2)
-                                year_int = int(raw_year)
-                                if op not in {"=", "!=", ">", ">=", "<", "<="}:
-                                    continue
-                            else:
+                            custom = decode_custom_filter_value(text)
+                            if custom is not None:
+                                op = custom.operator
+                                year_int = int(custom.value)
+                            elif "," not in text:
                                 op, year_int = "=", int(text)
+                            else:
+                                continue
                             type_conditions.append(f"year {op} ?")
                             parameters.append(year_int)
                         except ValueError:
@@ -273,7 +274,10 @@ class DbFilter:
                             type_conditions.append(cond_sql)
                             parameters.extend(cond_params)
 
-            if type_conditions:
+            if ftype == "tag" and tag_filter_groups:
+                # Each filter row is an alternative; exact tags are ANDed within its row.
+                where_groups.append(f"({' OR '.join(tag_filter_groups)})")
+            elif type_conditions:
                 # Disjunction within the same filter category (OR)
                 where_groups.append(f"({' OR '.join(type_conditions)})")
 
@@ -286,9 +290,10 @@ class DbFilter:
         return sql, parameters
 
     def count_filtered_media_folders(
-        self, filters: list[dict[str, Any]]
+        self, filters: Sequence[FilterCriterion]
     ) -> dict[str, int]:
         """Count filtered folder rows independently in each configured media DB."""
+        validate_filter_criteria(filters)
         media_filters: set[str] = set()
         criteria = []
         for filter_item in filters:
@@ -298,9 +303,7 @@ class DbFilter:
             value = filter_item.get("value")
             values = value if isinstance(value, (list, tuple, set)) else [value]
             media_filters.update(
-                self._normalize_path(str(path))
-                for path in values
-                if path and str(path).strip()
+                self._normalize_path(str(path)) for path in values if path
             )
 
         match_sql, match_params = self.build_query(criteria)
@@ -309,7 +312,7 @@ class DbFilter:
         for config in getattr(self.settings_state, "media_configs", []) or []:
             configured_root = str(config.get("path", ""))
             media_folder = self.path_utils.normalize_path(configured_root)
-            root = media_folder.casefold()
+            root = self.path_utils.path_identity(media_folder)
             if not media_folder:
                 continue
             counts[root] = 0
@@ -352,7 +355,7 @@ class DbFilter:
                 ):
                     continue
                 matched_folders.update(
-                    folder.full_path.casefold()
+                    self.path_utils.path_identity(folder.full_path)
                     for folder in build_folder_rows(
                         normalized_file_path, configured_root
                     )
@@ -361,12 +364,56 @@ class DbFilter:
 
         return counts
 
+    def validate_media_databases(
+        self,
+        filters: Sequence[FilterCriterion],
+        selected_folders: list[str] | None = None,
+    ) -> None:
+        """Reject refreshes that would omit a configured, in-scope library."""
+        media_filters: set[str] = set()
+        for filter_item in filters:
+            if str(filter_item.get("filter", "")).strip().casefold() != "media":
+                continue
+            value = filter_item.get("value")
+            values = value if isinstance(value, (list, tuple, set)) else [value]
+            media_filters.update(
+                self._normalize_path(str(path)) for path in values if path
+            )
+
+        selected_roots = {
+            self._normalize_path(path) for path in selected_folders or [] if path
+        }
+        for config in getattr(self.settings_state, "media_configs", []) or []:
+            configured_root = str(config.get("path", ""))
+            root = self._normalize_path(configured_root)
+            if not root:
+                raise RuntimeError("A configured media database has no media root.")
+            if selected_roots and root not in selected_roots:
+                continue
+            if media_filters and not any(
+                self._is_same_or_descendant(root, media_root)
+                or self._is_same_or_descendant(media_root, root)
+                for media_root in media_filters
+            ):
+                continue
+
+            db_path = self.settings_state.get_db_path(config)
+            normalized_db_path = self.path_utils.normalize_path(db_path)
+            if not Path(normalized_db_path).is_file():
+                raise FileNotFoundError(
+                    f"Media database does not exist: {normalized_db_path}"
+                )
+
     def filter(
         self,
-        filters: list[dict[str, Any]],
+        filters: Sequence[FilterCriterion],
         selected_folders: list[str] | None = None,
+        cancellation: QueryCancellation | None = None,
     ) -> list[FileUtilModel]:
         """Execute filter query against configured media databases and return matching directory models."""
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
+        self.validate_media_databases(filters, selected_folders)
         # Extract any active media filters
         media_filters: set[str] = set()
         for f in filters:
@@ -385,7 +432,7 @@ class DbFilter:
         normalized_selected: set[str] = set()
         if selected_folders:
             normalized_selected = {
-                self._normalize_path(str(p)) for p in selected_folders if str(p).strip()
+                self._normalize_path(str(p)) for p in selected_folders if p
             }
 
         sql, parameters = self.build_query(filters)
@@ -395,6 +442,8 @@ class DbFilter:
 
         media_configs = getattr(self.settings_state, "media_configs", []) or []
         for config in media_configs:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             configured_root = str(config.get("path", ""))
             cfg_path = self._normalize_path(configured_root)
 
@@ -421,7 +470,9 @@ class DbFilter:
                 continue
 
             db_path_posix = self.path_utils.normalize_path(db_path)
-            resolved_db = self.path_utils.resolve_path(db_path).casefold()
+            resolved_db = self.path_utils.path_identity(
+                self.path_utils.resolve_path(db_path)
+            )
             db_root_key = (resolved_db, cfg_path)
             if db_root_key in visited_dbs:
                 continue
@@ -429,15 +480,26 @@ class DbFilter:
 
             connection = duckdb.connect(db_path_posix)
             try:
-                rows = connection.execute(sql, parameters).fetchall()
+                connection_scope = (
+                    cancellation.register_connection(connection)
+                    if cancellation is not None
+                    else nullcontext()
+                )
+                with connection_scope:
+                    rows = connection.execute(sql, parameters).fetchall()
+                    if cancellation is not None:
+                        cancellation.raise_if_cancelled()
             except Exception:
-                logger.exception("DbFilter query failed on %s", db_path_posix)
+                if cancellation is None or not cancellation.cancelled:
+                    logger.exception("DbFilter query failed on %s", db_path_posix)
                 raise
             finally:
                 connection.close()
 
             folders_by_path = folders_by_root.setdefault(cfg_path, {})
             for (file_path,) in rows:
+                if cancellation is not None:
+                    cancellation.raise_if_cancelled()
                 if not file_path:
                     continue
                 normalized_file_path = self.path_utils.normalize_path(file_path)
@@ -457,16 +519,25 @@ class DbFilter:
                     build_folder_rows(normalized_file_path, configured_root),
                 )
 
-        return sorted(folder_items, key=lambda item: item.full_path.casefold())
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
+        return sorted(
+            folder_items,
+            key=lambda item: (item.full_path.casefold(), item.full_path),
+        )
 
     def matching_videos(
         self,
-        filters: list[dict[str, Any]],
+        filters: Sequence[FilterCriterion],
         sort_option: str = "default",
+        cancellation: QueryCancellation | None = None,
     ) -> list[dict[str, Any]]:
         """Return matching video records with stable per-library identity."""
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
+        self.validate_media_databases(filters)
         media_filters: set[str] = set()
-        criteria: list[dict[str, Any]] = []
+        criteria: list[FilterCriterion] = []
         for filter_item in filters:
             if str(filter_item.get("filter", "")).strip().casefold() != "media":
                 criteria.append(filter_item)
@@ -474,9 +545,7 @@ class DbFilter:
             value = filter_item.get("value")
             values = value if isinstance(value, (list, tuple, set)) else [value]
             media_filters.update(
-                self._normalize_path(str(path))
-                for path in values
-                if path and str(path).strip()
+                self._normalize_path(str(path)) for path in values if path
             )
 
         match_sql, match_params = self.build_query(criteria)
@@ -484,9 +553,11 @@ class DbFilter:
         seen_databases: set[tuple[str, str]] = set()
 
         for config in getattr(self.settings_state, "media_configs", []) or []:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             configured_root = str(config.get("path", ""))
             media_folder = self.path_utils.normalize_path(configured_root)
-            root = media_folder.casefold()
+            root = self.path_utils.path_identity(media_folder)
             if not media_folder:
                 continue
             if media_filters and not any(
@@ -500,7 +571,9 @@ class DbFilter:
             normalized_db_path = self.path_utils.normalize_path(db_path)
             if not Path(normalized_db_path).is_file():
                 continue
-            resolved_db = self.path_utils.resolve_path(db_path).casefold()
+            resolved_db = self.path_utils.path_identity(
+                self.path_utils.resolve_path(db_path)
+            )
             db_key = (resolved_db, root)
             if db_key in seen_databases:
                 continue
@@ -508,43 +581,57 @@ class DbFilter:
 
             connection = duckdb.connect(normalized_db_path, read_only=True)
             try:
-                matched_paths = [
-                    self.path_utils.normalize_path(row[0])
-                    for row in connection.execute(match_sql, match_params).fetchall()
-                    if row[0]
-                    and self._is_same_or_descendant(
-                        self._normalize_path(str(row[0])), root
-                    )
-                    and (
-                        not media_filters
-                        or any(
-                            self._is_same_or_descendant(
-                                self._normalize_path(str(row[0])), media_root
-                            )
-                            for media_root in media_filters
-                        )
-                    )
-                ]
-                if not matched_paths:
-                    continue
-                records = connection.execute(
-                    """
-                    SELECT id, file_path, title, last_played, qty_played
-                    FROM media_file
-                    WHERE file_path IN (SELECT unnest(?::VARCHAR[]))
-                    """,
-                    (matched_paths,),
-                ).fetchall()
-            except Exception:
-                logger.exception(
-                    "DbFilter matching-video query failed on %s", normalized_db_path
+                connection_scope = (
+                    cancellation.register_connection(connection)
+                    if cancellation is not None
+                    else nullcontext()
                 )
+                with connection_scope:
+                    matched_paths = [
+                        self.path_utils.normalize_path(row[0])
+                        for row in connection.execute(
+                            match_sql, match_params
+                        ).fetchall()
+                        if row[0]
+                        and self._is_same_or_descendant(
+                            self._normalize_path(str(row[0])), root
+                        )
+                        and (
+                            not media_filters
+                            or any(
+                                self._is_same_or_descendant(
+                                    self._normalize_path(str(row[0])), media_root
+                                )
+                                for media_root in media_filters
+                            )
+                        )
+                    ]
+                    if not matched_paths:
+                        continue
+                    if cancellation is not None:
+                        cancellation.raise_if_cancelled()
+                    records = connection.execute(
+                        """
+                        SELECT id, file_path, title, last_played, qty_played
+                        FROM media_file
+                        WHERE file_path IN (SELECT unnest(?::VARCHAR[]))
+                        """,
+                        (matched_paths,),
+                    ).fetchall()
+            except Exception:
+                if cancellation is None or not cancellation.cancelled:
+                    logger.exception(
+                        "DbFilter matching-video query failed on %s",
+                        normalized_db_path,
+                    )
                 raise
             finally:
                 connection.close()
 
             configured_root_path = Path(self.path_utils.normalize_path(configured_root))
             for media_id, file_path, title, last_played, qty_played in records:
+                if cancellation is not None:
+                    cancellation.raise_if_cancelled()
                 normalized_file_path = self.path_utils.normalize_path(file_path)
                 if (
                     media_id is None
@@ -571,6 +658,8 @@ class DbFilter:
                     }
                 )
 
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         if sort_option == "a_z":
             matches.sort(
                 key=lambda row: (

@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import datetime as dt
 from dataclasses import dataclass, field
 from enum import Enum
@@ -22,7 +24,9 @@ class SignalPayload:
     name: str = ""
     description: str = ""
     flow: SignalFlow = SignalFlow.CONTROLLER_OUTPUT
-    timestamp: dt.datetime = field(default_factory=dt.datetime.now(dt.UTC).astimezone)
+    timestamp: dt.datetime = field(
+        default_factory=lambda: dt.datetime.now(dt.UTC).astimezone()
+    )
 
     def to_debug_dict(self) -> dict[str, Any]:
         return {

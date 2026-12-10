@@ -1,4 +1,8 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
+
+from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 
 
 @dataclass
@@ -7,7 +11,7 @@ class AppState:
     current_folder: str = ""
     current_file: str = ""
     current_image: str = ""
-    current_tab: int = 0
+    current_tab: MediaInfoTab = MediaInfoTab.MEDIA
     root_folder: str = ""
     root_folders: list[str] = field(default_factory=list)
 

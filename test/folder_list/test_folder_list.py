@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,8 +8,12 @@ from PySide6.QtCore import Qt
 from MyVideoExplorer.folder_list.folder_list import FolderList
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_worker import (
+    FileScanFailure,
+    FileScanIssue,
+)
 
 
 class TestFolderList:
@@ -102,7 +108,7 @@ class TestFolderList:
     def test_update_folder_list_by_path(self, folder_list, mock_folder_items):
         """Verify list population from path (mocked FileUtil)."""
 
-        def side_effect(path, depth=0, on_complete=None):
+        def side_effect(path, depth=0, on_complete=None, **_callbacks):
             if on_complete:
                 on_complete(mock_folder_items)
 
@@ -122,6 +128,25 @@ class TestFolderList:
             folder_list.folder_list_view.item(0).data(Qt.ItemDataRole.UserRole)
             == "/path/to/Folder A"
         )
+
+    def test_scan_failure_should_replace_loading_state_with_error(self, folder_list):
+        failure = FileScanFailure([], [FileScanIssue("/media", "access denied")])
+
+        def fail_scan(path, depth=0, on_complete=None, on_error=None, **_callbacks):
+            assert on_error is not None
+            on_error(failure)
+
+        folder_list.file_util.get_files_from_path_async.side_effect = fail_scan
+
+        with patch(
+            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
+            return_value=True,
+        ):
+            folder_list.update_folder_list_by_path("/media")
+
+        assert folder_list.folder_list_view.count() == 1
+        assert "Folder scan incomplete" in folder_list.folder_list_view.item(0).text()
+        assert "access denied" in folder_list.folder_list_view.item(0).text()
 
     def test_update_folder_list_by_items(self, folder_list, mock_folder_items):
         """Verify list population from provided items."""
@@ -149,6 +174,33 @@ class TestFolderList:
             folder_list.folder_list_view.currentItem().data(Qt.ItemDataRole.UserRole)
             == target_path
         )
+
+    def test_selected_folder_should_match_normalized_windows_path_identity(
+        self, folder_list
+    ):
+        folder_list.update_folder_list_by_items(
+            [FileUtilModel(type="dir", name="Film", full_path="C:/Media/Film")]
+        )
+
+        folder_list.set_selected_folder("c:\\media\\film")
+
+        assert folder_list.folder_list_view.currentRow() == 0
+
+    def test_set_empty_selection_preserves_folder_history(
+        self, folder_list, mock_folder_items
+    ):
+        with patch(
+            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
+            return_value=True,
+        ):
+            folder_list.update_folder_list_by_items(mock_folder_items)
+        selected_folder = "/path/to/Folder A"
+        folder_list.set_selected_folder(selected_folder)
+
+        folder_list.set_selected_folder("")
+
+        assert folder_list.folder_list_view.currentRow() == -1
+        assert folder_list.navigation_controller._folder_history == [selected_folder]
 
     def test_select_next_folder(self, folder_list, mock_folder_items, qtbot):
         """Verify navigation to the next folder."""
@@ -240,8 +292,33 @@ class TestFolderList:
             == "fa6s.folder-open"
         )
 
+    def test_icon_lookup_should_choose_most_specific_component_root(self, folder_list):
+        folder_list.settings.settings_data_model.media_configs = [
+            {"path": "/media", "icon": "fa6s.film"},
+            {"path": "/media/movies", "icon": "fa6s.star"},
+        ]
+
+        assert folder_list._get_icon_for_path("/media/movies/Film") == "fa6s.star"
+        assert folder_list._get_icon_for_path("/media/movies-old/Film") == "fa6s.film"
+
+    def test_refresh_without_valid_media_should_show_active_empty_state(
+        self, folder_list
+    ):
+        with patch(
+            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
+            return_value=False,
+        ):
+            folder_list.refresh("/root", force=True)
+
+        assert folder_list.stack.currentWidget() is folder_list.folder_list_view
+        assert (
+            folder_list.folder_list_view.item(0).text()
+            == folder_list.lang.ui.folder_list.empty_state_no_media
+        )
+        folder_list.file_util.get_files_from_path_async.assert_not_called()
+
     def test_refresh_asynchronous(self, folder_list, qtbot):
-        """Verify refresh method triggers update via timer."""
+        """Verify refresh owns both the loading and async population transitions."""
         test_path = "/refresh/path"
         mock_items = [
             FileUtilModel(
@@ -251,10 +328,10 @@ class TestFolderList:
                 depth=0,
             )
         ]
+        pending_completions = []
 
-        def side_effect(path, depth=0, on_complete=None):
-            if on_complete:
-                on_complete(mock_items)
+        def side_effect(path, depth=0, on_complete=None, **_callbacks):
+            pending_completions.append(on_complete)
 
         folder_list.file_util.get_files_from_path_async.side_effect = side_effect
 
@@ -264,18 +341,41 @@ class TestFolderList:
         ):
             folder_list.refresh(test_path, force=True)
 
-        # Should show loading first
+        folder_list.file_util.get_files_from_path_async.assert_called_once()
         assert folder_list.folder_list_view.item(0).text().find("Loading...") != -1
 
-        # Manually trigger the update to bypass timer issues in test
+        pending_completions[0](mock_items)
+
+        assert "Refreshed" in folder_list.folder_list_view.item(0).text()
+        assert folder_list.folder_list_view.count() == 1
+
+    def test_refresh_new_root_should_discard_older_scan_completion(self, folder_list):
+        pending_completions = []
+        folder_list.file_util.get_files_from_path_async.side_effect = (
+            lambda path, depth=0, on_complete=None, **_callbacks: (
+                pending_completions.append((path, on_complete))
+            )
+        )
+        old_folder = FileUtilModel(
+            type="dir", name="Old", full_path="/old/Old", depth=0
+        )
+        new_folder = FileUtilModel(
+            type="dir", name="New", full_path="/new/New", depth=0
+        )
+
         with patch(
             "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
             return_value=True,
         ):
-            folder_list.update_folder_list_by_path(test_path)
+            folder_list.refresh("/old", force=True)
+            folder_list.refresh("/new", force=True)
 
-        assert "Refreshed" in folder_list.folder_list_view.item(0).text()
-        assert folder_list.folder_list_view.count() == 1
+        pending_completions[0][1]([old_folder])
+        assert folder_list.folder_list_view.item(0).text().find("Loading...") != -1
+
+        pending_completions[1][1]([new_folder])
+
+        assert folder_list.folder_list_view.folder_paths() == ["/new/New"]
 
     def test_sorting_folders_by_name(self, folder_list):
         """Verify that folders are sorted by name within the same depth."""

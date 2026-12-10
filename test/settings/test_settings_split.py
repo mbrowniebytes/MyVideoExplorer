@@ -1,12 +1,18 @@
+from __future__ import annotations
+
 import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QCheckBox, QLineEdit, QRadioButton
 
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.settings.settings_app_tab import SettingsAppTab
 from MyVideoExplorer.settings.settings_player_tab import SettingsPlayerTab
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_ui_tab import SettingsUITab
+from MyVideoExplorer.theme.theme import APP_THEME
 
 
 class TestSettingsSplit:
@@ -22,6 +28,17 @@ class TestSettingsSplit:
 
         # Patch CFG_DIR and file paths in SettingsState
         monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
+        monkeypatch.setattr(
+            "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR", cfg_dir
+        )
+        monkeypatch.setattr(
+            "MyVideoExplorer.settings.settings_state.SETTINGS_STATE_FILE",
+            cfg_dir / "settings_state.json",
+        )
+        monkeypatch.setattr(
+            "MyVideoExplorer.settings.settings_state.DEFAULTS_STATE_FILE",
+            cfg_dir / "defaults_state.json",
+        )
         monkeypatch.setattr(
             "MyVideoExplorer.settings.settings_state.SETTINGS_APP_FILE",
             cfg_dir / "settings_app.json",
@@ -90,6 +107,120 @@ class TestSettingsSplit:
             app_data = json.load(f)
             assert "log_level" in app_data
 
+        with (cfg_dir / "defaults_app.json").open(encoding="utf-8") as f:
+            app_defaults = json.load(f)
+            assert app_defaults["launch_app_size"] == "app_size_1200x800"
+            assert app_defaults["nfo_collapsed_by_default"] is False
+            assert app_defaults["meta_collapsed_by_default"] is False
+
+        with (cfg_dir / "defaults_media.json").open(encoding="utf-8") as f:
+            media_defaults = json.load(f)
+            assert media_defaults["db_enabled"] is False
+            assert media_defaults["ffmpeg_path"] == ""
+
+    def test_app_reset_should_restore_visible_default_without_dirty_signal(
+        self, setup_cfg, mock_log_util, qtbot
+    ):
+        state = SettingsState(mock_log_util)
+        tab = SettingsAppTab(state, mock_log_util, LangEn())
+        qtbot.addWidget(tab)
+        changed_spy = QSignalSpy(tab.changed)
+        alternate_index = tab.launch_app_size_combo.findData("app_size_1920x1080")
+        tab.launch_app_size_combo.setCurrentIndex(alternate_index)
+        changes_before_reset = changed_spy.count()
+
+        tab.reset_settings()
+
+        assert tab.launch_app_size_combo.currentData() == "app_size_1200x800"
+        assert changed_spy.count() == changes_before_reset
+        assert tab.is_dirty is False
+
+    def test_ui_reset_should_notify_folder_consumers_when_indent_changes(
+        self, setup_cfg, mock_log_util, qtbot, monkeypatch
+    ):
+        state = SettingsState(mock_log_util)
+        monkeypatch.setattr(APP_THEME, "indent_indicator", "•")
+        state.load_ui = MagicMock(
+            side_effect=lambda: setattr(APP_THEME, "indent_indicator", "-")
+        )
+        monkeypatch.setattr(APP_THEME, "refresh_theme", MagicMock())
+        file_util = MagicMock()
+        file_util.get_resource_path.return_value = "asset/fonts"
+        tab = SettingsUITab(state, mock_log_util, file_util, LangEn())
+        qtbot.addWidget(tab)
+        changed_spy = QSignalSpy(state.settings_changed)
+
+        tab.reset_settings()
+
+        assert tab.indent_indicator_combo.currentData() == "-"
+        assert changed_spy.count() == 1
+        assert changed_spy.at(0)[0].data == "-"
+
+    @pytest.mark.parametrize(
+        ("default_value", "saved_value", "expected"),
+        [
+            (None, None, True),
+            (True, None, True),
+            (False, None, False),
+            (True, False, False),
+        ],
+    )
+    def test_prepare_startup_without_filter_store_should_preserve_app_setting(
+        self, setup_cfg, mock_log_util, default_value, saved_value, expected
+    ):
+        defaults_file = setup_cfg / "defaults_app.json"
+        if default_value is not None:
+            defaults_file.write_text(
+                json.dumps({"show_loading_screen": default_value}), encoding="utf-8"
+            )
+        if saved_value is not None:
+            (setup_cfg / "settings_app.json").write_text(
+                json.dumps({"show_loading_screen": saved_value}), encoding="utf-8"
+            )
+
+        assert SettingsState.prepare_startup(mock_log_util) is expected
+        assert not (setup_cfg / "filter_catalog.db").exists()
+
+    def test_prepare_startup_should_apply_saved_ui_theme_before_splash(
+        self, setup_cfg, mock_log_util, monkeypatch
+    ):
+        monkeypatch.setattr(APP_THEME, "font_size", 14)
+        monkeypatch.setattr(APP_THEME, "font_family", "Initial Font")
+        monkeypatch.setattr(APP_THEME, "indent_indicator", "-")
+        (setup_cfg / "defaults_app.json").write_text(
+            json.dumps({"show_loading_screen": True}), encoding="utf-8"
+        )
+        (setup_cfg / "defaults_ui.json").write_text(
+            json.dumps(
+                {
+                    "font_size": 18,
+                    "app_font": "Default Font",
+                    "indent_indicator": ">",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (setup_cfg / "settings_ui.json").write_text(
+            json.dumps({"font_size": 22}), encoding="utf-8"
+        )
+
+        assert SettingsState.prepare_startup(mock_log_util) is True
+        assert APP_THEME.font_size == 22
+        assert APP_THEME.font_family == "Default Font"
+        assert APP_THEME.indent_indicator == ">"
+        assert not (setup_cfg / "filter_catalog.db").exists()
+
+    def test_prepare_startup_with_malformed_settings_should_use_default(
+        self, setup_cfg, mock_log_util
+    ):
+        (setup_cfg / "defaults_app.json").write_text(
+            json.dumps({"show_loading_screen": True}), encoding="utf-8"
+        )
+        (setup_cfg / "settings_app.json").write_text("{invalid", encoding="utf-8")
+
+        assert SettingsState.prepare_startup(mock_log_util) is True
+        assert not (setup_cfg / "filter_catalog.db").exists()
+
     def test_save_settings_creates_split_files(self, setup_cfg, mock_log_util):
         cfg_dir = setup_cfg
         state = SettingsState(mock_log_util)
@@ -144,7 +275,7 @@ class TestSettingsSplit:
         # To test it creates backups for each, we just check if they are called.
 
         with patch(
-            "MyVideoExplorer.utils.json_util.JsonUtil.backup_file"
+            "MyVideoExplorer.utils.serialization.json_util.JsonUtil.backup_file"
         ) as mock_backup:
             state.save_settings()
             # Filters are persisted in the filter catalog database.
@@ -320,6 +451,39 @@ class TestSettingsSplit:
             player for player in state.video_player_configs if player["id"] == "vlc"
         )["is_default"]
 
+    def test_video_player_edits_after_reset_should_update_reloaded_configs(
+        self, setup_cfg, mock_log_util, qtbot
+    ):
+        state = SettingsState(mock_log_util)
+        tab = SettingsPlayerTab(state, mock_log_util, LangEn())
+        qtbot.addWidget(tab)
+
+        tab._rows["vlc"][0].setText("C:/BeforeReset/vlc.exe")
+        tab._argument_edits["vlc"].setText("--before-reset")
+        tab.reset_settings()
+
+        tab._rows["vlc"][0].setText("C:/AfterReset/vlc.exe")
+        tab._argument_edits["vlc"].setText("--after-reset")
+        tab._rows["vlc"][1].setChecked(True)
+        tab._rows["custom"][2].click()
+        tab._save_player_settings()
+
+        reloaded = SettingsState(mock_log_util)
+        vlc = next(
+            player for player in reloaded.video_player_configs if player["id"] == "vlc"
+        )
+        assert vlc["executable"] == "C:/AfterReset/vlc.exe"
+        assert vlc["arguments"] == "--after-reset"
+        assert vlc["show_icon"] is True
+        assert (
+            sum(player["is_default"] for player in reloaded.video_player_configs) == 1
+        )
+        assert next(
+            player
+            for player in reloaded.video_player_configs
+            if player["id"] == "custom"
+        )["is_default"]
+
     def test_video_player_defaults_include_common_windows_paths(
         self, setup_cfg, mock_log_util
     ):
@@ -351,3 +515,19 @@ class TestSettingsSplit:
         assert vlc["executable"] == "C:/Legacy/vlc.exe"
         assert vlc["show_icon"] is True
         assert vlc["is_default"] is True
+
+    @pytest.mark.parametrize("font_size", ["large", None, True, 14, 26])
+    def test_load_ui_should_fallback_for_invalid_font_size(
+        self, setup_cfg, mock_log_util, font_size
+    ):
+        old_font_size = APP_THEME.font_size
+        try:
+            (setup_cfg / "settings_ui.json").write_text(
+                json.dumps({"font_size": font_size}), encoding="utf-8"
+            )
+            state = SettingsState(mock_log_util)
+            state.load_ui()
+
+            assert APP_THEME.font_size == 18
+        finally:
+            APP_THEME.font_size = old_font_size

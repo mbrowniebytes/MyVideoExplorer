@@ -11,8 +11,8 @@ from MyVideoExplorer.file_list.file_list_view import FileListView
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
 
@@ -26,7 +26,7 @@ class FileList(QWidget, ThemableMixin):
         self.lang = lang
         self._signals_connected = False
         self._container = QWidget(self)
-        self.file_list_view = FileListView()
+        self.file_list_view = FileListView(self.lang)
 
         self.title_label = QLabel(self.lang.ui.file_list.title, parent=self)
         self.help_icon = QLabel("?", parent=self)
@@ -56,7 +56,6 @@ class FileList(QWidget, ThemableMixin):
     def _build_container(self) -> QWidget:
         container = QWidget(self)
         container.setObjectName("fileListContainer")
-        # container.setStyleSheet(APP_THEME.container_qss())
         container.setMaximumHeight(120)
         return container
 
@@ -82,17 +81,28 @@ class FileList(QWidget, ThemableMixin):
         self.file_selected_intent.emit(payload)
         self.log_util.debug(f"file_selected_intent emitted for: {payload.data}")
 
-    def connect_sigs(self):
+    def connect_sigs(self) -> None:
         if self._signals_connected:
             return
         self.file_list_view.file_selected.connect(self._handle_file_selected_intent)
         self.file_list_view.connect_sigs()
         self._signals_connected = True
 
-    def refresh(self, folder_path: str) -> None:
-        if self.file_list_view.property("current_folder") == folder_path:
+    def refresh(self, folder_path: str, force: bool = False) -> None:
+        """Reload folder contents when the path changes or data is invalidated."""
+        current_folder = self.file_list_view.property("current_folder")
+        if current_folder == folder_path and not force:
             return
+
+        selected_path = None
+        if current_folder == folder_path:
+            current_item = self.file_list_view.currentItem()
+            if current_item:
+                selected_path = current_item.data(Qt.ItemDataRole.UserRole)
+
         self.update_file_list(folder_path)
+        if selected_path:
+            self.set_selected_file(selected_path)
 
     def set_selected_file(self, file_path: str) -> None:
         self.file_list_view.set_selected_file(file_path)
@@ -103,6 +113,7 @@ class FileList(QWidget, ThemableMixin):
 
         if not folder_path:
             self.title_label.setText(self.lang.ui.file_list.title)
+            self.help_icon.setToolTip(self.lang.ui.file_list.tooltip)
             self.explorer_button.setVisible(False)
             return
 

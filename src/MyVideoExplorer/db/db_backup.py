@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import shutil
+import uuid
 from pathlib import Path
+
+import duckdb
 
 
 def backup_database(db_path: str) -> None:
@@ -24,11 +26,37 @@ def backup_database(db_path: str) -> None:
     backup_path = backup_dir / backup_name
 
     # Only create one backup per day
-    if not backup_path.exists():
+    has_valid_backup = False
+    if backup_path.exists():
         try:
-            shutil.copy2(db_path, backup_path)
-        except OSError:
-            return
+            _validate_backup(backup_path)
+            has_valid_backup = True
+        except Exception:
+            pass
+
+    if not has_valid_backup:
+        temporary_path = backup_dir / f".{backup_name}.{uuid.uuid4().hex}.tmp"
+        try:
+            target_path = temporary_path.resolve().as_posix().replace("'", "''")
+            with duckdb.connect(str(db_path_obj)) as con:
+                source_database_row = con.execute(
+                    "SELECT current_database()"
+                ).fetchone()
+                if source_database_row is None:
+                    raise RuntimeError("DuckDB did not report the source database.")
+                source_database = source_database_row[0]
+                source_database = source_database.replace('"', '""')
+                con.execute(f"ATTACH '{target_path}' AS backup_target")
+                con.execute(f'COPY FROM DATABASE "{source_database}" TO backup_target')
+                con.execute("DETACH backup_target")
+
+            with duckdb.connect(str(temporary_path), read_only=True) as con:
+                con.execute("SELECT COUNT(*) FROM information_schema.tables").fetchone()
+            temporary_path.replace(backup_path)
+        except Exception:
+            temporary_path.unlink(missing_ok=True)
+            Path(f"{temporary_path}.wal").unlink(missing_ok=True)
+            raise
 
     # Keep 5 most recent backups
     backup_pattern = f"{db_path_obj.stem}_*{db_path_obj.suffix}"
@@ -44,3 +72,8 @@ def backup_database(db_path: str) -> None:
             old_backup.unlink()
         except OSError:
             pass
+
+
+def _validate_backup(backup_path: Path) -> None:
+    with duckdb.connect(str(backup_path), read_only=True) as con:
+        con.execute("SELECT COUNT(*) FROM information_schema.tables").fetchone()

@@ -1,11 +1,17 @@
+from __future__ import annotations
+
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event, Lock
 from types import SimpleNamespace
+from typing import cast
 
 import duckdb
+import pytest
 
 from MyVideoExplorer.db.db_filters import DbFilters
-from MyVideoExplorer.db.db_migrations import DbMigrations
+from MyVideoExplorer.db.db_migrations import DbMigrations, DbType
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -38,6 +44,11 @@ def test_run_migrations_on_fresh_install(tmp_path):
         ("20260930_add_user_tags.sql",),
         ("20261027_normalize_posix_paths.sql",),
         ("20261101_snowflake_ids.sql",),
+        ("20261110_add_file_size.sql",),
+        ("20261110_ffprobe_meta_tables.sql",),
+        ("20261113_remove_ffprobe_foreign_keys.sql",),
+        ("20261123_add_file_mtime_ns.sql",),
+        ("20261207_ffprobe_scan_complete.sql",),
     ]
     columns = {
         row[0]
@@ -46,13 +57,557 @@ def test_run_migrations_on_fresh_install(tmp_path):
             "WHERE table_name = 'media_file'"
         ).fetchall()
     }
-    assert {"qty_played", "last_played", "user_tags"}.issubset(columns)
+    assert {"qty_played", "last_played", "user_tags", "file_mtime_ns"}.issubset(columns)
     con.close()
+    assert not (tmp_path / "backups").exists()
+
+
+def test_existing_database_with_pending_migration_should_be_backed_up_first(
+    tmp_path,
+):
+    db_path = tmp_path / "existing.db"
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute("CREATE TABLE records (value INTEGER)")
+        con.execute("INSERT INTO records VALUES (42)")
+
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990102_add_status.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Add a status column\n"
+        "ALTER TABLE records ADD COLUMN status VARCHAR;\n",
+        encoding="utf-8",
+    )
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+
+    migration.run_migrations()
+
+    backup_path = next((tmp_path / "backups").glob("existing_*.db"))
+    with duckdb.connect(backup_path.as_posix(), read_only=True) as con:
+        columns = {
+            row[0]
+            for row in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'records'"
+            ).fetchall()
+        }
+        assert con.execute("SELECT value FROM records").fetchall() == [(42,)]
+    assert columns == {"value"}
+
+    with duckdb.connect(db_path.as_posix(), read_only=True) as con:
+        columns = {
+            row[0]
+            for row in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'records'"
+            ).fetchall()
+        }
+    assert columns == {"value", "status"}
+
+
+def test_migration_pre_step_failure_should_roll_back_and_allow_retry(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "pre_step_failure.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990101_pre_step_failure.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Exercise pre-step rollback\n"
+        "-- python_pre_step: normalize_legacy_paths\n"
+        "INSERT INTO migration_marker VALUES (2);\n",
+        encoding="utf-8",
+    )
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute("CREATE TABLE migration_marker (value INTEGER)")
+
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+
+    def failing_pre_step(con):
+        con.execute("INSERT INTO migration_marker VALUES (1)")
+        raise RuntimeError("injected pre-step failure")
+
+    monkeypatch.setattr(migration, "_normalize_legacy_paths", failing_pre_step)
+    with pytest.raises(RuntimeError, match="injected pre-step failure"):
+        migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == []
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == []
+
+    monkeypatch.setattr(
+        migration,
+        "_normalize_legacy_paths",
+        lambda con: con.execute("INSERT INTO migration_marker VALUES (1)"),
+    )
+    migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute(
+            "SELECT value FROM migration_marker ORDER BY value"
+        ).fetchall() == [(1,), (2,)]
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == [
+            (migration_file,)
+        ]
+
+
+def test_migration_version_record_failure_should_roll_back_sql_and_allow_retry(
+    tmp_path,
+):
+    db_path = tmp_path / "version_failure.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990101_version_failure.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Exercise version-record rollback\n"
+        "INSERT INTO migration_marker VALUES (1);\n",
+        encoding="utf-8",
+    )
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY "
+            f"CHECK (version <> '{migration_file}'), "
+            "applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute("CREATE TABLE migration_marker (value INTEGER)")
+
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+    with pytest.raises(duckdb.ConstraintException):
+        migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == []
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == []
+        con.execute("DROP TABLE schema_migrations")
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+
+    migration.run_migrations()
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == [(1,)]
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == [
+            (migration_file,)
+        ]
+
+
+def test_migration_sql_failure_after_pre_step_should_roll_back_and_allow_retry(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "sql_failure.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990101_sql_failure.sql"
+    migration_path = migrations_dir / migration_file
+    migration_path.write_text(
+        "-- @migration\n-- db: media\n-- purpose: Exercise SQL rollback after pre-step\n"
+        "-- python_pre_step: normalize_legacy_paths\n"
+        "INSERT INTO migration_marker VALUES (2);\n"
+        "INSERT INTO missing_migration_table VALUES (3);\n",
+        encoding="utf-8",
+    )
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute("CREATE TABLE migration_marker (value INTEGER)")
+
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+    monkeypatch.setattr(
+        migration,
+        "_normalize_legacy_paths",
+        lambda con: con.execute("INSERT INTO migration_marker VALUES (1)"),
+    )
+
+    with pytest.raises(duckdb.CatalogException, match="missing_migration_table"):
+        migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == []
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == []
+
+    migration_path.write_text(
+        "-- @migration\n-- db: media\n-- purpose: Exercise SQL rollback after pre-step\n"
+        "-- python_pre_step: normalize_legacy_paths\n"
+        "INSERT INTO migration_marker VALUES (2);\n",
+        encoding="utf-8",
+    )
+    migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute(
+            "SELECT value FROM migration_marker ORDER BY value"
+        ).fetchall() == [(1,), (2,)]
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == [
+            (migration_file,)
+        ]
+
+
+def test_populated_ffprobe_migration_failure_should_preserve_data_and_allow_retry(
+    tmp_path,
+):
+    db_path = tmp_path / "populated_ffprobe.db"
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = MIGRATIONS_DIR
+    migration.run_migrations()
+    migration_file = "20261113_remove_ffprobe_foreign_keys.sql"
+    original_sql = (MIGRATIONS_DIR / migration_file).read_text(encoding="utf-8")
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "INSERT INTO media_file_video "
+            "(id, media_file_id, stream_index, width, height, codec_name, bitrate) "
+            "VALUES (101, 1, 0, 1920, 1080, 'h264', 5000000)"
+        )
+        con.execute(
+            "INSERT INTO media_file_audio "
+            "(id, media_file_id, stream_index, codec_name, channels, bitrate) "
+            "VALUES (201, 1, 1, 'aac', 2, 192000)"
+        )
+        con.execute(
+            "INSERT INTO media_file_subtitle "
+            "(id, media_file_id, stream_index, format, lang, title) "
+            "VALUES (301, 1, 2, 'subrip', 'en', 'English')"
+        )
+        con.execute(
+            "DELETE FROM schema_migrations WHERE version = ?", (migration_file,)
+        )
+
+    migrations_dir = tmp_path / "retry_migrations"
+    migrations_dir.mkdir()
+    migration_path = migrations_dir / migration_file
+    migration_path.write_text(
+        original_sql + "\nINSERT INTO migration_failure_marker VALUES (1);\n",
+        encoding="utf-8",
+    )
+    migration.migrations_dir = migrations_dir
+
+    with pytest.raises(duckdb.CatalogException, match="migration_failure_marker"):
+        migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute(
+            "SELECT id, media_file_id, stream_index, width, height, codec_name, bitrate "
+            "FROM media_file_video"
+        ).fetchall() == [(101, 1, 0, 1920, 1080, "h264", 5000000)]
+        assert con.execute(
+            "SELECT id, media_file_id, stream_index, codec_name, channels, bitrate "
+            "FROM media_file_audio"
+        ).fetchall() == [(201, 1, 1, "aac", 2, 192000)]
+        assert con.execute(
+            "SELECT id, media_file_id, stream_index, format, lang, title "
+            "FROM media_file_subtitle"
+        ).fetchall() == [(301, 1, 2, "subrip", "en", "English")]
+        assert (
+            con.execute(
+                "SELECT version FROM schema_migrations WHERE version = ?",
+                (migration_file,),
+            ).fetchall()
+            == []
+        )
+        assert (
+            con.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_name LIKE '%_new'"
+            ).fetchall()
+            == []
+        )
+
+    migration_path.write_text(original_sql, encoding="utf-8")
+    migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute(
+            "SELECT id, media_file_id, stream_index, width, height, codec_name, bitrate "
+            "FROM media_file_video"
+        ).fetchall() == [(101, 1, 0, 1920, 1080, "h264", 5000000)]
+        assert con.execute(
+            "SELECT id, media_file_id, stream_index, codec_name, channels, bitrate "
+            "FROM media_file_audio"
+        ).fetchall() == [(201, 1, 1, "aac", 2, 192000)]
+        assert con.execute(
+            "SELECT id, media_file_id, stream_index, format, lang, title "
+            "FROM media_file_subtitle"
+        ).fetchall() == [(301, 1, 2, "subrip", "en", "English")]
+        assert con.execute(
+            "SELECT version FROM schema_migrations WHERE version = ?", (migration_file,)
+        ).fetchall() == [(migration_file,)]
+        assert (
+            con.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_name LIKE '%_new'"
+            ).fetchall()
+            == []
+        )
+
+
+def test_concurrent_first_migrations_should_run_once_per_database(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "concurrent_first_use.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990101_concurrent.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Exercise serialized first use\n"
+        "-- python_pre_step: normalize_legacy_paths\n"
+        "INSERT INTO migration_marker VALUES (1);\n",
+        encoding="utf-8",
+    )
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute("CREATE TABLE migration_marker (value INTEGER)")
+
+    first = DbMigrations(db_path.as_posix())
+    second = DbMigrations(db_path.as_posix())
+    first.migrations_dir = migrations_dir
+    second.migrations_dir = migrations_dir
+    first_in_pre_step = Event()
+    second_started = Event()
+    release_pre_step = Event()
+    active_lock = Lock()
+    active_pre_steps = 0
+    overlapping_pre_steps = Event()
+
+    def tracked_pre_step(con):
+        nonlocal active_pre_steps
+        with active_lock:
+            active_pre_steps += 1
+            if active_pre_steps > 1:
+                overlapping_pre_steps.set()
+        first_in_pre_step.set()
+        if not release_pre_step.wait(timeout=5):
+            raise TimeoutError("concurrent migration test did not release pre-step")
+        with active_lock:
+            active_pre_steps -= 1
+
+    monkeypatch.setattr(first, "_normalize_legacy_paths", tracked_pre_step)
+    monkeypatch.setattr(second, "_normalize_legacy_paths", tracked_pre_step)
+
+    def run_second():
+        second_started.set()
+        second.run_migrations()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_future = executor.submit(first.run_migrations)
+        assert first_in_pre_step.wait(timeout=5)
+        second_future = executor.submit(run_second)
+        assert second_started.wait(timeout=5)
+        overlap_observed = overlapping_pre_steps.wait(timeout=0.5)
+        release_pre_step.set()
+        first_future.result(timeout=10)
+        second_future.result(timeout=10)
+
+    assert not overlap_observed
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == [(1,)]
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == [
+            (migration_file,)
+        ]
+
+
+def test_replaced_older_database_at_same_path_should_run_missing_migrations(tmp_path):
+    db_path = tmp_path / "replaceable.db"
+    older_db_path = tmp_path / "older.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    first_migration = "20990101_create_base.sql"
+    second_migration = "20990102_add_revision.sql"
+    (migrations_dir / first_migration).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Create migration replacement fixture\n"
+        "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY);\n"
+        "CREATE TABLE migration_data (value INTEGER);\n",
+        encoding="utf-8",
+    )
+    (migrations_dir / second_migration).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Add a revision column\n"
+        "ALTER TABLE migration_data ADD COLUMN revision INTEGER DEFAULT 1;\n",
+        encoding="utf-8",
+    )
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+    migration.run_migrations()
+
+    with duckdb.connect(older_db_path.as_posix()) as con:
+        con.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)")
+        con.execute("CREATE TABLE migration_data (value INTEGER)")
+        con.execute("INSERT INTO schema_migrations VALUES (?)", (first_migration,))
+        con.execute("INSERT INTO migration_data VALUES (7)")
+
+    db_path.unlink()
+    shutil.copy2(older_db_path, db_path)
+    migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value, revision FROM migration_data").fetchall() == [
+            (7, 1)
+        ]
+        assert con.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall() == [(first_migration,), (second_migration,)]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "-- db: media\n-- purpose: Missing marker\n",
+        "-- @migration\n-- purpose: Missing database type\n",
+        "-- @migration\n-- db: media\n-- purpose:\n",
+        "-- @migration\n-- db: unknown\n-- purpose: Unsupported database type\n",
+    ],
+)
+def test_invalid_migration_metadata_should_fail_with_filename_and_preserve_database(
+    tmp_path, header
+):
+    db_path = tmp_path / "invalid_metadata.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990103_invalid_metadata.sql"
+    (migrations_dir / migration_file).write_text(
+        f"{header}INSERT INTO migration_marker VALUES (1);\n", encoding="utf-8"
+    )
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)")
+        con.execute("CREATE TABLE migration_marker (value INTEGER)")
+
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+
+    with pytest.raises(ValueError) as error:
+        migration.run_migrations()
+
+    assert migration_file in str(error.value)
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == []
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == []
+
+
+def test_unknown_python_pre_step_should_fail_without_applying_migration(tmp_path):
+    db_path = tmp_path / "unknown_pre_step.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990104_unknown_pre_step.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Unknown pre-step\n"
+        "-- python_pre_step: missing_migration_helper\n"
+        "INSERT INTO migration_marker VALUES (1);\n",
+        encoding="utf-8",
+    )
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY)")
+        con.execute("CREATE TABLE migration_marker (value INTEGER)")
+
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+
+    with pytest.raises(ValueError) as error:
+        migration.run_migrations()
+
+    assert migration_file in str(error.value)
+    assert "missing_migration_helper" in str(error.value)
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT value FROM migration_marker").fetchall() == []
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == []
+
+
+def test_migration_for_other_database_type_should_not_be_applied(tmp_path):
+    db_path = tmp_path / "typed_migrations.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    migration_file = "20990105_filter_catalog.sql"
+    (migrations_dir / migration_file).write_text(
+        "-- @migration\n-- db: filter_catalog\n-- purpose: Create filter marker\n"
+        "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY);\n"
+        "CREATE TABLE filter_marker (value INTEGER);\n",
+        encoding="utf-8",
+    )
+
+    media_migration = DbMigrations(db_path.as_posix(), db_type="media")
+    media_migration.migrations_dir = migrations_dir
+    media_migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert (
+            con.execute(
+                "SELECT table_name FROM information_schema.tables "
+                "WHERE table_name = 'filter_marker'"
+            ).fetchone()
+            is None
+        )
+
+    filter_migration = DbMigrations(db_path.as_posix(), db_type="filter_catalog")
+    filter_migration.migrations_dir = migrations_dir
+    filter_migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute("SELECT * FROM filter_marker").fetchall() == []
+        assert con.execute("SELECT version FROM schema_migrations").fetchall() == [
+            (migration_file,)
+        ]
+
+
+def test_migration_set_changes_should_be_seen_on_next_run(tmp_path):
+    db_path = tmp_path / "changed_migration_set.db"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    first_migration = "20990106_create_migration_data.sql"
+    (migrations_dir / first_migration).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Create migration data\n"
+        "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY);\n"
+        "CREATE TABLE migration_data (value INTEGER);\n",
+        encoding="utf-8",
+    )
+    migration = DbMigrations(db_path.as_posix())
+    migration.migrations_dir = migrations_dir
+    migration.run_migrations()
+
+    second_migration = "20990107_add_revision.sql"
+    (migrations_dir / second_migration).write_text(
+        "-- @migration\n-- db: media\n-- purpose: Add revision\n"
+        "ALTER TABLE migration_data ADD COLUMN revision INTEGER DEFAULT 1;\n",
+        encoding="utf-8",
+    )
+    migration.run_migrations()
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        assert con.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'migration_data' ORDER BY ordinal_position"
+        ).fetchall() == [("value",), ("revision",)]
+        assert con.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall() == [
+            (first_migration,),
+            (second_migration,),
+        ]
+
+
+def test_unknown_database_type_should_be_rejected(tmp_path):
+    with pytest.raises(ValueError, match="Unsupported database type"):
+        DbMigrations(
+            (tmp_path / "unknown_type.db").as_posix(), db_type=cast(DbType, "unknown")
+        )
 
 
 def test_posix_path_migration_merges_colliding_legacy_rows(tmp_path):
     db_path = tmp_path / "legacy_paths.db"
-    DbMigrations.clear_migrated_cache()
     migration = DbMigrations(str(db_path))
     migration.migrations_dir = MIGRATIONS_DIR
     migration.run_migrations()
@@ -94,7 +649,6 @@ def test_posix_path_migration_merges_colliding_legacy_rows(tmp_path):
             ("20261027_normalize_posix_paths.sql",),
         )
 
-    DbMigrations.clear_migrated_cache()
     migration.run_migrations()
 
     with duckdb.connect(str(db_path)) as con:
@@ -137,6 +691,7 @@ def test_run_migrations_on_upgrade(tmp_path):
         migration_dir / "20260930_add_user_tags.sql",
     )
     (migration_dir / "20260802_add_upgrade_marker.sql").write_text(
+        "-- @migration\n-- db: media\n-- purpose: Create upgrade marker table\n"
         "CREATE TABLE IF NOT EXISTS media_upgrade_marker (id INTEGER PRIMARY KEY);\n",
         encoding="utf-8",
     )
@@ -225,8 +780,7 @@ def test_snowflake_migration_converts_integer_ids(tmp_path):
     assert old_ids == [1, 2, 3], f"Expected [1, 2, 3], got {old_ids}"
     con.close()
 
-    # Run migrations — the snowflake migration should convert INTEGER to BIGINT
-    DbMigrations.clear_migrated_cache()
+    # Run migrations â€” the snowflake migration should convert INTEGER to BIGINT
     migration = DbMigrations(str(db_path))
     migration.migrations_dir = MIGRATIONS_DIR
     migration.run_migrations()
@@ -252,7 +806,7 @@ def test_snowflake_migration_converts_integer_ids(tmp_path):
     # IDs should be different from old sequential IDs
     assert new_ids != old_ids, "IDs were not converted to snowflake values"
 
-    # Verify data integrity — titles should be preserved
+    # Verify data integrity â€” titles should be preserved
     titles = [
         row[0]
         for row in con.execute("SELECT title FROM media_file ORDER BY id").fetchall()
@@ -334,14 +888,17 @@ def test_filter_catalog_upgrade_adds_manual_sort_fields(tmp_path):
 
     store = DbFilters(SimpleNamespace(media_configs=[]), db_path)
 
-    assert store.get_filter("Existing") == {
-        "name": "Existing",
-        "filters": [],
-        "folder_counts": {},
-        "total_count": None,
-        "sort_option": "default",
-        "needs_rebuild": False,
-    }
+    result = store.get_filter("Existing")
+    assert result is not None
+    assert result["name"] == "Existing"
+    assert result["filters"] == []
+    assert result["folder_counts"] == {}
+    assert result["total_count"] is None
+    assert result["sort_option"] == "default"
+    assert result["needs_rebuild"] is False
+    assert result["is_system"] is False
+    assert result["is_visible"] is True
+    assert result["group_id"] is None
 
 
 def test_manual_refresh_preserves_order_appends_matches_and_reindexes(tmp_path):
@@ -391,7 +948,9 @@ def test_scan_marks_stale_items_without_relinking_and_refresh_removes_them(tmp_p
 
     assert store.mark_manual_items_stale("/media/a") == ["Playlist"]
     assert store.get_manual_items("Playlist")[0]["status"] == "missing"
-    assert store.get_filter("Playlist")["needs_rebuild"] is True
+    stale_filter = store.get_filter("Playlist")
+    assert stale_filter is not None
+    assert stale_filter["needs_rebuild"] is True
 
     store.refresh_filter("Playlist")
 
@@ -402,7 +961,9 @@ def test_scan_marks_stale_items_without_relinking_and_refresh_removes_them(tmp_p
         (103, "exists"),
         (102, "exists"),
     ]
-    assert store.get_filter("Playlist")["needs_rebuild"] is False
+    refreshed_filter = store.get_filter("Playlist")
+    assert refreshed_filter is not None
+    assert refreshed_filter["needs_rebuild"] is False
 
 
 def test_live_sort_and_nonmanual_refresh_do_not_rewrite_manual_rows(tmp_path):
@@ -427,7 +988,9 @@ def test_live_sort_and_nonmanual_refresh_do_not_rewrite_manual_rows(tmp_path):
 
     store.refresh_filter("Live")
 
-    assert store.get_filter("Live")["sort_option"] == "a_z"
+    live_filter = store.get_filter("Live")
+    assert live_filter is not None
+    assert live_filter["sort_option"] == "a_z"
     assert store.get_manual_items("Live") == before
 
 
@@ -447,3 +1010,114 @@ def test_metadata_sorts_use_title_ascending_as_tie_breaker(tmp_path):
     for sort_option in ("last_played", "qty_played"):
         results = store.db_filter.matching_videos([], sort_option=sort_option)
         assert [item["title"] for item in results] == ["Aardvark", "Zulu"]
+
+
+@pytest.fixture
+def snowflake_clock_state(monkeypatch):
+    monkeypatch.setattr(SnowflakeIdGenerator, "_last_timestamp", -1, raising=False)
+    monkeypatch.setattr(SnowflakeIdGenerator, "_sequence", 0, raising=False)
+
+
+def test_generate_across_instances_concurrently_should_return_unique_ids(
+    monkeypatch, snowflake_clock_state
+):
+    now_ms = SnowflakeIdGenerator.EPOCH_MS + 1_000
+    monkeypatch.setattr(SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: now_ms))
+    generators = [SnowflakeIdGenerator() for _ in range(32)]
+
+    with ThreadPoolExecutor(max_workers=len(generators)) as executor:
+        generated_ids = list(
+            executor.map(lambda generator: generator.generate(), generators)
+        )
+
+    assert len(set(generated_ids)) == len(generated_ids)
+
+
+def test_generate_across_subclasses_should_return_unique_ids(
+    monkeypatch, snowflake_clock_state
+):
+    now_ms = SnowflakeIdGenerator.EPOCH_MS + 1_000
+    monkeypatch.setattr(SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: now_ms))
+
+    class SpecializedGenerator(SnowflakeIdGenerator):
+        pass
+
+    generated_ids = [
+        SnowflakeIdGenerator().generate(),
+        SpecializedGenerator().generate(),
+    ]
+
+    assert len(set(generated_ids)) == len(generated_ids)
+
+
+def test_generate_during_clock_rollback_should_remain_unique_and_monotonic(
+    monkeypatch, snowflake_clock_state
+):
+    times = iter(
+        [
+            SnowflakeIdGenerator.EPOCH_MS + 1_000,
+            SnowflakeIdGenerator.EPOCH_MS + 999,
+            SnowflakeIdGenerator.EPOCH_MS + 1_000,
+        ]
+    )
+    monkeypatch.setattr(
+        SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: next(times))
+    )
+    generator = SnowflakeIdGenerator()
+
+    generated_ids = [generator.generate() for _ in range(3)]
+
+    assert generated_ids == sorted(generated_ids)
+    assert len(set(generated_ids)) == len(generated_ids)
+
+
+def test_generate_after_sequence_overflow_should_remain_unique(
+    monkeypatch, snowflake_clock_state
+):
+    now_ms = SnowflakeIdGenerator.EPOCH_MS + 1_000
+    monkeypatch.setattr(SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: now_ms))
+    generator = SnowflakeIdGenerator()
+
+    generated_ids = [generator.generate() for _ in range(8_194)]
+
+    assert len(set(generated_ids)) == len(generated_ids)
+    assert generated_ids == sorted(generated_ids)
+
+
+def test_generate_after_restart_with_forward_clock_should_remain_unique(
+    monkeypatch, snowflake_clock_state
+):
+    first_time = SnowflakeIdGenerator.EPOCH_MS + 1_000
+    monkeypatch.setattr(
+        SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: first_time)
+    )
+    previous_id = SnowflakeIdGenerator().generate()
+
+    monkeypatch.setattr(SnowflakeIdGenerator, "_last_timestamp", -1)
+    monkeypatch.setattr(SnowflakeIdGenerator, "_sequence", 0)
+    monkeypatch.setattr(
+        SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: first_time + 1)
+    )
+
+    next_id = SnowflakeIdGenerator().generate()
+
+    assert next_id > previous_id
+
+
+def test_ids_from_recreated_generators_should_insert_into_shared_database(
+    monkeypatch, snowflake_clock_state, tmp_path
+):
+    now_ms = SnowflakeIdGenerator.EPOCH_MS + 1_000
+    monkeypatch.setattr(SnowflakeIdGenerator, "_now_ms", staticmethod(lambda: now_ms))
+    db_path = tmp_path / "ids.duckdb"
+
+    with duckdb.connect(db_path.as_posix()) as con:
+        con.execute("CREATE TABLE generated_ids (id BIGINT PRIMARY KEY)")
+        generated_ids = [SnowflakeIdGenerator().generate() for _ in range(2)]
+        con.executemany(
+            "INSERT INTO generated_ids VALUES (?)",
+            [(generated_id,) for generated_id in generated_ids],
+        )
+        assert con.execute("SELECT id FROM generated_ids ORDER BY id").fetchall() == [
+            (generated_id,) for generated_id in generated_ids
+        ]

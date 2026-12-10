@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import json
 import logging
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +13,17 @@ from MyVideoExplorer.db import db_migrations, db_query
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.models.media_path_stats import MediaPathStats
 from MyVideoExplorer.lang.lang_loader import LangLoader
-from MyVideoExplorer.utils.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 
 logger = logging.getLogger(__name__)
 
 
 class DbScanUtil:
+    SMALLINT_MIN = -(2**15)
+    SMALLINT_MAX = 2**15 - 1
+    SCORE_QUANTUM = Decimal("0.01")
+    SCORE_MAX = Decimal("99.99")
+
     def __init__(self, db_path: str, path_utils: FileUtils | None = None):
         self.path_utils = path_utils or FileUtils()
         self.db_path = self.path_utils.normalize_path(db_path)
@@ -30,6 +38,8 @@ class DbScanUtil:
         if isinstance(value, (list, tuple, set)):
             items: list[str] = []
             for item in value:
+                if item is None:
+                    continue
                 if isinstance(item, dict):
                     extracted = (
                         item.get("name")
@@ -66,6 +76,80 @@ class DbScanUtil:
         cleaned = [part.strip() for part in parts if part and part.strip()]
         return cleaned or None
 
+    @staticmethod
+    def _normalize_text_value(value: Any) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    @staticmethod
+    def _to_int(value: Any, default: int | None = None) -> int | None:
+        if value is None or isinstance(value, bool):
+            return default
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                return default
+        try:
+            result = int(value)
+        except OverflowError, TypeError, ValueError:
+            return default
+        if isinstance(value, (float, Decimal)) and value != result:
+            return default
+        return result
+
+    @classmethod
+    def _to_smallint(cls, value: Any) -> int | None:
+        result = cls._to_int(value)
+        if result is None or not cls.SMALLINT_MIN <= result <= cls.SMALLINT_MAX:
+            return None
+        return result
+
+    @classmethod
+    def _to_score(cls, value: Any) -> Decimal | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        if not text:
+            return None
+        try:
+            score = Decimal(text)
+            if not score.is_finite():
+                return None
+            score = score.quantize(cls.SCORE_QUANTUM)
+        except InvalidOperation, TypeError, ValueError:
+            return None
+        if abs(score) > cls.SCORE_MAX:
+            return None
+        return score
+
+    @classmethod
+    def _normalize_media_metadata(cls, metadata: Any, file_path: str) -> dict[str, Any]:
+        if not isinstance(metadata, dict):
+            metadata = {}
+
+        year = cls._to_smallint(metadata.get("year"))
+        if year is None or year <= 0:
+            year = cls._to_smallint(FileUtil.extract_year_from_path(file_path))
+
+        runtime_minutes = cls._to_int(metadata.get("runtime"), default=0)
+        runtime_seconds = (runtime_minutes or 0) * 60
+        if not 0 <= runtime_seconds <= cls.SMALLINT_MAX:
+            runtime_seconds = 0
+
+        return {
+            "year": year,
+            "plot": cls._normalize_text_value(metadata.get("plot")),
+            "score": cls._to_score(metadata.get("score")),
+            "rated": cls._normalize_text_value(metadata.get("rated")),
+            "runtime": runtime_seconds,
+            "tags": cls._normalize_array_value(metadata.get("tags")),
+            "genres": cls._normalize_array_value(metadata.get("genres")),
+            "actors": cls._normalize_array_value(metadata.get("actors")),
+            "directors": cls._normalize_array_value(metadata.get("directors")),
+        }
+
     def _init_db(self):
         db_migrations.DbMigrations(self.db_path).run_migrations()
 
@@ -87,24 +171,24 @@ class DbScanUtil:
         if progress_callback is not None:
             progress_callback(0, self.lang.scan_progress["saving_stats"])
 
-        def _save(con):
-            con.execute(
-                db_query.DbQuery.MediaPathStats.INSERT,
-                (
-                    self.path_utils.normalize_path(stats["media_path"]),
-                    stats["subfolders_count"],
-                    stats["files_count"],
-                    stats["images_count"],
-                    stats["videos_count"],
-                    stats["nfo_count"],
-                    stats["other_count"],
-                    stats["last_scanned"],
-                ),
-            )
-
-        self._run_in_transaction(_save)
+        self._run_in_transaction(lambda con: self._save_stats(con, stats))
         if progress_callback is not None:
             progress_callback(100, self.lang.scan_progress["saved_stats"])
+
+    def _save_stats(self, con, stats: dict[str, Any]) -> None:
+        con.execute(
+            db_query.DbQuery.MediaPathStats.INSERT,
+            (
+                self.path_utils.normalize_path(stats["media_path"]),
+                stats["subfolders_count"],
+                stats["files_count"],
+                stats["images_count"],
+                stats["videos_count"],
+                stats["nfo_count"],
+                stats["other_count"],
+                stats["last_scanned"],
+            ),
+        )
 
     def get_stats(self, media_path: str) -> MediaPathStats | None:
         with duckdb.connect(self.db_path) as con:
@@ -139,13 +223,29 @@ class DbScanUtil:
             con.execute(
                 db_query.DbQuery.FfprobeSubtitle.DELETE_BY_FILE, (media_file_id,)
             )
+            con.execute(
+                "UPDATE media_file SET ffprobe_scanned_at = NULL WHERE id = ?",
+                (media_file_id,),
+            )
 
         self._run_in_transaction(_delete)
 
     def save_media(
-        self, media_list: list[dict[str, Any]], media_path: str, progress_callback=None
+        self,
+        media_list: list[dict[str, Any]],
+        media_path: str,
+        progress_callback=None,
+        *,
+        stats: dict[str, Any] | None = None,
+        require_files: bool = False,
     ):
         normalized_media_path = self.path_utils.normalize_path(media_path)
+        if (
+            stats is not None
+            and self.path_utils.normalize_path(stats["media_path"])
+            != normalized_media_path
+        ):
+            raise ValueError("Statistics must belong to the scanned media path.")
         normalized_file_paths: list[str] = []
         for item in media_list:
             file_path = item.get("file_path")
@@ -153,46 +253,62 @@ class DbScanUtil:
                 raise ValueError("Every media record must have a valid file_path.")
             normalized_file_paths.append(self.path_utils.normalize_path(file_path))
 
-        con = duckdb.connect(self.db_path)
+        file_stats = {}
+        for path in normalized_file_paths:
+            try:
+                stat = Path(path).stat()
+                file_stats[path] = (stat.st_size, stat.st_mtime_ns)
+            except OSError:
+                if require_files:
+                    raise
+                file_stats[path] = (None, None)
 
-        if progress_callback is not None:
-            progress_callback(10, self.lang.scan_progress["cleaning_old_media_records"])
-
-        try:
-            # 1. Delete records for the scanned folder that are no longer present
-            def _cleanup(con):
-                # Delete ffprobe metadata for files being removed
-                con.execute(
-                    db_query.DbQuery.FfprobeVideo.DELETE_BY_DIR,
+        def _save(con):
+            if progress_callback is not None:
+                progress_callback(
+                    10, self.lang.scan_progress["cleaning_old_media_records"]
+                )
+            existing = {
+                path: (file_id, size, mtime)
+                for file_id, path, size, mtime in con.execute(
+                    "SELECT id, file_path, file_size, file_mtime_ns FROM media_file WHERE media_path = ?",
                     (normalized_media_path,),
+                ).fetchall()
+            }
+            current_paths = set(normalized_file_paths)
+            invalidated_ids = []
+            for path, (file_id, old_size, old_mtime) in existing.items():
+                size, mtime = file_stats.get(path, (None, None))
+                changed = (
+                    size is None
+                    or (old_size is not None and size != old_size)
+                    or (old_mtime is not None and mtime != old_mtime)
                 )
+                if path not in current_paths or changed:
+                    invalidated_ids.append(file_id)
+            if invalidated_ids:
                 con.execute(
-                    db_query.DbQuery.FfprobeAudio.DELETE_BY_DIR,
-                    (normalized_media_path,),
+                    "UPDATE media_file SET ffprobe_scanned_at = NULL "
+                    "WHERE id IN (SELECT unnest(?::BIGINT[]))",
+                    (invalidated_ids,),
                 )
-                con.execute(
-                    db_query.DbQuery.FfprobeSubtitle.DELETE_BY_DIR,
-                    (normalized_media_path,),
-                )
-                # Delete media file records no longer present
-                con.execute(
-                    db_query.DbQuery.MediaFile.DELETE_BY_DIR_NOT_IN,
-                    (normalized_media_path, normalized_file_paths),
-                )
-                if not media_list:
+                for table in (
+                    "media_file_video",
+                    "media_file_audio",
+                    "media_file_subtitle",
+                ):
                     con.execute(
-                        db_query.DbQuery.MediaPathStats.DELETE,
-                        (normalized_media_path,),
+                        f"DELETE FROM {table} WHERE media_file_id IN (SELECT unnest(?::BIGINT[]))",
+                        (invalidated_ids,),
                     )
-
-            self._run_in_transaction(_cleanup)
-
-            if not media_list:
-                if progress_callback is not None:
-                    progress_callback(100, self.lang.scan_progress["saved_media_rows"])
-                con.close()
-                return
-
+            con.execute(
+                db_query.DbQuery.MediaFile.DELETE_BY_DIR_NOT_IN,
+                (normalized_media_path, normalized_file_paths),
+            )
+            if not media_list and stats is None:
+                con.execute(
+                    db_query.DbQuery.MediaPathStats.DELETE, (normalized_media_path,)
+                )
             if progress_callback is not None:
                 progress_callback(25, self.lang.scan_progress["preparing_media_rows"])
 
@@ -201,52 +317,32 @@ class DbScanUtil:
             for item, normalized_file_path in zip(
                 media_list, normalized_file_paths, strict=True
             ):
-                metadata = item.get("metadata") or {}
+                metadata = self._normalize_media_metadata(
+                    item.get("metadata"), normalized_file_path
+                )
 
-                year = metadata.get("year")
-                if year == "" or year is None:
-                    year = None
-                else:
-                    try:
-                        year = int(year)
-                    except ValueError, TypeError:
-                        year = None
-
-                if year is None or year <= 0:
-                    year = FileUtil.extract_year_from_path(normalized_file_path)
-
-                runtime = metadata.get("runtime")
-                if runtime == "" or runtime is None:
-                    runtime = 0
-                else:
-                    try:
-                        runtime = int(runtime) * 60
-                    except ValueError, TypeError:
-                        runtime = 0
-
-                file_size = None
-                try:
-                    file_size = Path(normalized_file_path).stat().st_size
-                except OSError:
-                    pass
+                file_size, file_mtime_ns = file_stats[normalized_file_path]
 
                 data.append(
                     (
-                        id_gen.generate(),
+                        existing[normalized_file_path][0]
+                        if normalized_file_path in existing
+                        else id_gen.generate(),
                         normalized_media_path,
                         normalized_file_path,
-                        item.get("type"),
+                        self._normalize_text_value(item.get("type")),
                         Path(normalized_file_path).stem,
-                        year,
-                        metadata.get("plot"),
-                        metadata.get("score"),
-                        metadata.get("rated"),
-                        runtime,
-                        self._normalize_array_value(metadata.get("tags")),
-                        self._normalize_array_value(metadata.get("genres")),
-                        self._normalize_array_value(metadata.get("actors")),
-                        self._normalize_array_value(metadata.get("directors")),
+                        metadata["year"],
+                        metadata["plot"],
+                        metadata["score"],
+                        metadata["rated"],
+                        metadata["runtime"],
+                        metadata["tags"],
+                        metadata["genres"],
+                        metadata["actors"],
+                        metadata["directors"],
                         file_size,
+                        file_mtime_ns,
                     )
                 )
 
@@ -258,16 +354,7 @@ class DbScanUtil:
             for batch_index in range(0, total_rows, batch_size):
                 batch = data[batch_index : batch_index + batch_size]
 
-                def _upsert_batch(batch_rows, connection):
-                    connection.executemany(
-                        db_query.DbQuery.MediaFile.UPSERT_MEDIA, batch_rows
-                    )
-
-                self._run_in_transaction(
-                    lambda inner_con, batch_rows=batch: _upsert_batch(
-                        batch_rows, inner_con
-                    )
-                )
+                con.executemany(db_query.DbQuery.MediaFile.UPSERT_MEDIA, batch)
 
                 if progress_callback is not None:
                     percent = start_percent + int(
@@ -277,7 +364,11 @@ class DbScanUtil:
                         percent, self.lang.scan_progress["saving_media_rows"]
                     )
 
+            if stats is not None:
+                if progress_callback is not None:
+                    progress_callback(90, self.lang.scan_progress["saving_stats"])
+                self._save_stats(con, stats)
             if progress_callback is not None:
                 progress_callback(100, self.lang.scan_progress["saved_media_rows"])
-        finally:
-            con.close()
+
+        self._run_in_transaction(_save)

@@ -1,75 +1,79 @@
-# Python AI Development Best Practices: MyVideoExplorer
+# Python 3.15 / PySide6 6.12 Practices
 
 > **CRITICAL RULE**: NEVER run `git add` or `git commit`.
 
-## 1. Code Structure & Organization
-- **Feature Layout**: Code lives under `src/MyVideoExplorer/<feature>/`.
-- **One Class Per File**: Keep classes in dedicated modules (e.g., `DbFilter` in `db_filter.py`, `FileUtilModel` in `file_util_model.py`).
-- **Naming Conventions**:
-  - Modules: `snake_case.py`
-  - Classes: `PascalCase`
-  - Functions & methods: `snake_case()`
-  - Constants: `UPPER_SNAKE_CASE`
-- **Imports Structure**:
-  - Always start files with `from __future__ import annotations`.
-  - Group imports: 1) Standard library, 2) Third-party (PySide6, DuckDB), 3) Local `MyVideoExplorer.*`.
-  - Top-of-file only; never use inline or conditional imports.
+Apply these rules to MyVideoExplorer; for architecture and commands, see
+`doc/quick-context.agent.md`.
 
-```python
-from __future__ import annotations
+## Project configuration
 
-# Standard library
-from pathlib import Path
-from typing import Any
+- Ruff targets Python `py315`, uses 88-character formatting, and follows
+  `pyproject.toml`.
 
-# Third-party
-import duckdb
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QWidget
+## Structure and imports
 
-# Local imports
-from MyVideoExplorer.app.app_signals import AppSignals
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-```
+- Use one primary class per snake-case module; classes are `PascalCase`.
+- Start modules with `from __future__ import annotations`; keep imports at the
+  top, grouped by standard library, third party, and local modules. No
+  conditional imports or `__init__.py` files.
 
-## 2. Typing & Python 3.14 Standards
-- **Modern Collections**: Use standard built-in generics (`list[str]`, `dict[str, Any]`, `tuple[int, ...]`) instead of `typing.List` or `typing.Dict`.
-- **Function Signatures**: Always supply complete type annotations for arguments and return types.
-- **Ruff Compliance**: Line length is 88 characters. Follow idiomatic Python enforced by Ruff (`PTH`, `SIM`, `RET`, `FURB`).
+## Types
 
-## 3. PySide6 / Qt Best Practices
-- **Decoupled Widgets**: UI components must remain self-contained. Never directly manipulate peer widgets; route events via `AppSignals` or notify `AppController`.
-- **Non-Blocking GUI (Threading)**:
-  - NEVER execute heavy I/O, directory scans, DuckDB queries, or image/video processing on the main Qt thread.
-  - Offload long-running tasks to worker threads (`QThread` or background workers) and communicate status/results back via signals.
-- **Memory & Object Lifecycle**: Always supply parent `QWidget` to child widgets and layouts to let Qt manage memory automatically.
+- Fully annotate function arguments and returns; prefer built-in generics and
+  `X | None`.
+- Use protocols or narrow domain types when they clarify boundaries. Fix model
+  or narrowing issues instead of silencing ty with casts or `Any`.
+- Use `ExceptionGroup` only to preserve multiple independent cleanup/startup
+  failures.
 
-## 4. DuckDB & Data Layer
-- **Parameterized Queries**: Always use query parameter placeholders (`?`) with parameter sequences. Never interpolate raw values into SQL strings.
-- **Path Normalization**: Store and compare filesystem paths using normalized forward slashes (`Path.as_posix()` and `.casefold()` for case-insensitive matching).
-- **Vectorized Operations**: Leverage DuckDB's native array/list features for multiple tags or genres.
+## Qt and threading
 
-## 5. Filesystem & Resources
-- **Pathlib**: Use `pathlib.Path` instead of `os.path` across all modules.
-- **Bundled Resources**: For application assets, use `FileUtil.get_resource_path()` to ensure compatibility both in development and PyInstaller standalone builds (`sys._MEIPASS`).
+- Widgets own their UI state; coordinate across them through app signals,
+  `AppController`, or constructor callbacks.
+- Keep background coordination in `app_operations/` and DB execution in its
+  domain service/worker. Keep scans, queries, FFprobe, media processing, and
+  substantial I/O off the GUI thread.
+- Workers report progress/results/errors; dispatch UI changes on the Qt thread,
+  suppress stale results, and support cancellation. Stop workers before
+  releasing resources and clean up partial initialization.
+- Use Qt parents for ownership. Fully annotate signals/callbacks; don't treat
+  mutable UI state as thread-safe.
 
-## 6. Testing Strategy
-- **Framework**: `pytest` with `pytest-qt` and `pytest-asyncio`.
-- **Mirror Layout**: Tests live under `test/` mirroring the `src/MyVideoExplorer/` structure (e.g., `test/db/test_db_filter.py`).
-- **Test Naming**: Use descriptive behavior names: `test_{functionality}_{condition}_should_{expected_result}` (or clear functional titles).
-- **Qt Test Safety**: Initialize `QApplication.instance() or QApplication([])` or use `qtbot` fixtures in UI tests.
-- **Headless Execution**: Use `$env:QT_QPA_PLATFORM = "offscreen"` in headless/CI environments.
-- **Isolation**: Use pytest's `tmp_path` fixture for temporary file and database operations.
+## Files and paths
 
-## 7. Quality & Verification Commands
-- **Lint**: `ruff check --fix`
-- **Format**: `ruff format`
-- **Type Check**: `ty check`
-- **Test**: `pytest`
-- **Full Local CI**: `powershell -File ci.ps1` or `bash ci.sh`
+- Prefer `pathlib.Path`; use `FileUtils` for shared normalization and
+  `FileUtil.get_resource_path()` for bundled resources.
+- Format filesystem, database, settings, and UI paths with `/` on every OS.
+  Use `casefold()` only for intentionally case-insensitive path comparisons.
+- Ensure resource lookup works in source runs and PyInstaller builds.
 
-## 8. Documentation & Comments
-- **Docstrings**: Follow Google style for class and method docstrings.
-- **Comments**: Explain *why* a particular approach was taken, not *what* the syntax does.
+## DuckDB and data
 
+- Keep SQL in DB-domain modules; parameterize values with `?` placeholders and
+  never interpolate user or file data into SQL.
+- Keep migrations in `src/MyVideoExplorer/db/migrations/`. Check both runtime
+  DB code and migrations before changing schema/catalog assumptions.
+- Prefer domain repository methods; share SQL helpers only for identical
+  behavior used by multiple callers.
 
+## Errors and logging
+
+- Use `LogUtil` for application behavior; reserve the emergency logger for
+  logging failures and top-level startup handling.
+- Catch specific exceptions when handling differs; don't suppress failures with
+  broad catches. At lifecycle boundaries, preserve independent cleanup errors
+  and traceback context.
+
+## Tests
+
+- Mirror `src/` under `test/`; use behavior-based names:
+  `test_{functionality}_{condition}_should_{expected_result}`.
+- Test pure logic without the full app; use `qtbot` for widgets/signals and
+  temporary databases for integration tests.
+- When changed, cover cancellation, stale-result suppression, shutdown, and
+  GUI-thread dispatch.
+
+## Quality and verification
+
+Use the verification commands in `doc/quick-context.agent.md` and
+`.github/workflows/ci.yaml` for the project checks.

@@ -19,14 +19,14 @@ class ActionButton(QToolButton):
         icon_color: str | None = None,
         icon_size: int | QSize | None = None,
         text: str | None = None,
+        accessible_name: str | None = None,
     ) -> None:
         super().__init__(parent)
+        self._accessible_name_explicit = accessible_name is not None
         self.setProperty("action_button", True)
         if text is not None:
             self.setText(text)
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        if text or tooltip:
-            self.setAccessibleName(text or tooltip or "")
         self.setAutoRaise(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         if icon_size is None:
@@ -38,7 +38,29 @@ class ActionButton(QToolButton):
             self.set_action_icon(icon_name, color=icon_color)
         if tooltip is not None:
             self.setToolTip(tooltip)
+        if accessible_name is not None:
+            super().setAccessibleName(accessible_name)
+        else:
+            self._sync_accessible_name()
         self.setStyleSheet(self.action_style_sheet())
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._sync_accessible_name()
+
+    def setToolTip(self, text: str) -> None:
+        super().setToolTip(text)
+        self._sync_accessible_name()
+
+    def setAccessibleName(self, name: str) -> None:
+        if hasattr(self, "_accessible_name_explicit"):
+            self._accessible_name_explicit = True
+        super().setAccessibleName(name)
+
+    def _sync_accessible_name(self) -> None:
+        if getattr(self, "_accessible_name_explicit", False):
+            return
+        super().setAccessibleName(self.text() or self.toolTip())
 
     @staticmethod
     def action_style_sheet(config: ThemeConfig | None = None) -> str:

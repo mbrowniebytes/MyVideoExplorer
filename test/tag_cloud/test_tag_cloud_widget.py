@@ -1,9 +1,15 @@
+from __future__ import annotations
+
 from unittest.mock import MagicMock
 
-from PySide6.QtWidgets import QToolButton, QWidget
+from PySide6.QtWidgets import QLineEdit, QToolButton, QWidget
 
 from MyVideoExplorer.db.models.tag_item import TagItem
-from MyVideoExplorer.tag_cloud.tag_cloud_widget import TagCloudWidget
+from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
+    TagCloudWidget,
+    set_tag_cloud_sort_mode,
+)
+from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 
 
 def test_tag_cloud_widget_filter_and_sort(qtbot):
@@ -120,3 +126,94 @@ def test_tag_cloud_widget_selection(qtbot):
 
     widget.set_selected_tags([])
     assert widget.selected_tags == []
+    assert not tag_btn.isChecked()
+
+
+def test_tag_cloud_widget_edit_should_survive_filter_sort_and_tag_refresh(qtbot):
+    widget = TagCloudWidget(
+        tags=[{"tag": "Alpha", "color": "#111111"}, {"tag": "Beta"}],
+        editable=True,
+    )
+    qtbot.addWidget(widget)
+    tag, chip = next(
+        (tag, chip) for tag, chip in widget._tag_widgets if tag["tag"] == "Alpha"
+    )
+    original_chip = chip
+    widget._edit_chip(chip, tag)
+    edit = chip.findChild(QLineEdit, "edit_tag_name")
+    assert edit is not None
+    edit.setText("Unsaved name")
+
+    widget.filter_edit.setText("Beta")
+    edit = next(
+        (
+            edit
+            for _tag, chip in widget._tag_widgets
+            if (edit := chip.findChild(QLineEdit, "edit_tag_name"))
+        ),
+        None,
+    )
+    assert edit is not None and edit.text() == "Unsaved name"
+    assert (
+        next(chip for tag, chip in widget._tag_widgets if tag["tag"] == "Alpha")
+        is original_chip
+    )
+
+    widget.sort_combo.setCurrentIndex(
+        widget.sort_combo.findData(TagCloudWidget.SORT_QUANTITY)
+    )
+    edit = next(
+        (
+            edit
+            for _tag, chip in widget._tag_widgets
+            if (edit := chip.findChild(QLineEdit, "edit_tag_name"))
+        ),
+        None,
+    )
+    assert edit is not None and edit.text() == "Unsaved name"
+    assert (
+        next(chip for tag, chip in widget._tag_widgets if tag["tag"] == "Alpha")
+        is original_chip
+    )
+
+    widget.set_tags([*widget.tags, {"tag": "Gamma"}])
+    edit = next(
+        (
+            edit
+            for _tag, chip in widget._tag_widgets
+            if (edit := chip.findChild(QLineEdit, "edit_tag_name"))
+        ),
+        None,
+    )
+    assert edit is not None and edit.text() == "Unsaved name"
+
+
+def test_tag_cloud_sort_should_synchronize_picker_and_all_cloud_controls(qtbot):
+    set_tag_cloud_sort_mode(TagCloudWidget.SORT_NAME)
+    first = TagCloudWidget([{"tag": "First", "qty": 1}])
+    second = TagCloudWidget([{"tag": "Second", "qty": 2}])
+    dialog = TagPickerDialog()
+    qtbot.addWidget(first)
+    qtbot.addWidget(second)
+    qtbot.addWidget(dialog)
+    dialog.set_data(
+        tags=["Zulu", "Alpha"],
+        tag_colors={},
+        all_catalog_tags=[],
+        tag_counts={"zulu": 20, "alpha": 2},
+    )
+
+    first.sort_combo.setCurrentIndex(
+        first.sort_combo.findData(TagCloudWidget.SORT_QUANTITY)
+    )
+
+    try:
+        assert second.sort_combo.currentData() == TagCloudWidget.SORT_QUANTITY
+        assigned_order = [
+            button.text()
+            for button in dialog.assigned_container.findChildren(QToolButton)
+            if button.text() in {"Zulu (20)", "Alpha (2)"}
+        ]
+        assert assigned_order == ["Zulu (20)", "Alpha (2)"]
+    finally:
+        set_tag_cloud_sort_mode(TagCloudWidget.SORT_NAME)

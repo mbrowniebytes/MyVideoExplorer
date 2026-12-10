@@ -1,19 +1,30 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtWidgets import QMessageBox, QVBoxLayout, QWidget
 
+from MyVideoExplorer.app.app_version import (
+    __version__ as app_version,
+)
+from MyVideoExplorer.app.app_version import (
+    format_version_for_display,
+)
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.settings.export_schemas import TagsExportPayload
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.settings.settings_export import SettingsExportWorker
 from MyVideoExplorer.settings.settings_import import SettingsImportWorker
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    retain_background_worker,
+)
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
 if TYPE_CHECKING:
@@ -39,6 +50,7 @@ class SettingsTagsTab(SettingsBaseTab):
 
         self._export_worker: SettingsExportWorker | None = None
         self._import_worker: SettingsImportWorker | None = None
+        self._import_persist_error: str | None = None
         self._export_btn: ActionButton
         self._import_btn: ActionButton
         self._progress_bar: QProgressBar | None = None
@@ -78,17 +90,21 @@ class SettingsTagsTab(SettingsBaseTab):
         if not file_path:
             return
         self._set_export_import_enabled(False)
-        worker = SettingsExportWorker(self._build_export_data, Path(file_path))
+        worker = SettingsExportWorker(
+            deepcopy(self._build_export_data()), Path(file_path)
+        )
         self._export_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_export_progress)
-        worker.finished.connect(self._on_export_finished)
+        worker.completed.connect(self._on_export_finished)
+        worker.cancelled.connect(self._on_export_cancelled)
         worker.failed.connect(self._on_export_failed)
         worker.start()
 
     def _build_export_data(self) -> dict[str, Any]:
         """Build the JSON payload for exporting all tags."""
         tags = self._get_tags()
-        return {"tags": tags}
+        return {"app_version": format_version_for_display(app_version), "tags": tags}
 
     def _get_tags(self) -> list[dict[str, str]]:
         """Return the current list of tags from the tag store or state."""
@@ -115,6 +131,11 @@ class SettingsTagsTab(SettingsBaseTab):
         self._set_export_import_enabled(True)
         QMessageBox.critical(self, self.lang.ui.settings.tags.export_failed, error_msg)
 
+    def _on_export_cancelled(self) -> None:
+        self._hide_progress()
+        self._export_worker = None
+        self._set_export_import_enabled(True)
+
     def _on_import_clicked(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
@@ -126,60 +147,50 @@ class SettingsTagsTab(SettingsBaseTab):
         )
         if not file_path:
             return
+        self._import_persist_error = None
         self._set_export_import_enabled(False)
-        worker = SettingsImportWorker(Path(file_path), self._validate_import_data)
+        worker = SettingsImportWorker(Path(file_path), TagsExportPayload)
         self._import_worker = worker
+        retain_background_worker(worker)
         worker.progress.connect(self._on_import_progress)
         worker.data_ready.connect(self._on_import_data_ready)
         worker.failed.connect(self._on_import_failed)
-        worker.finished.connect(self._on_import_finished)
+        worker.completed.connect(self._on_import_finished)
+        worker.cancelled.connect(self._on_import_cancelled)
         worker.start()
-
-    def _validate_import_data(self, data: dict[str, Any]) -> list[str]:
-        """Validate the structure of imported tag data."""
-        errors: list[str] = []
-        if not isinstance(data, dict):
-            return ["Import file must contain a JSON object."]
-        tags = data.get("tags")
-        if not isinstance(tags, list):
-            return ["Import file must contain a 'tags' array."]
-        seen: set[str] = set()
-        for idx, t in enumerate(tags):
-            prefix = f"Tag {idx + 1}"
-            name = t.get("tag")
-            if not name or not isinstance(name, str) or not name.strip():
-                errors.append(f"{prefix}: missing or empty 'tag'.")
-                continue
-            key = name.strip().casefold()
-            if key in seen:
-                errors.append(f"{prefix}: duplicate tag name '{name.strip()}'.")
-            seen.add(key)
-            color = t.get("color")
-            if color is not None:
-                if not isinstance(color, str) or not color.strip():
-                    errors.append(f"{prefix}: invalid 'color' value.")
-        return errors
 
     def _on_import_progress(self, current: int, total: int, label: str) -> None:
         self._show_progress(current, total)
 
-    def _on_import_data_ready(self, data: dict[str, Any]) -> None:
+    def _on_import_data_ready(self, data: TagsExportPayload) -> None:
         """Apply the validated import data to the tag store."""
-        tags_data = data.get("tags", [])
-        if self.tag_store is not None:
-            self._import_to_store(tags_data, self.tag_store)
-        else:
-            self._import_to_state(tags_data)
-        # Refresh the tag cloud display
-        if hasattr(self.tag_cloud_settings, "refresh"):
-            self.tag_cloud_settings.refresh()
+        tags_data = [{"tag": t.tag, "color": t.color} for t in data.tags]
+        try:
+            if self.tag_store is not None:
+                failed_tags = self._import_to_store(tags_data, self.tag_store)
+                if failed_tags:
+                    self._import_persist_error = (
+                        self.lang.ui.settings.tags.import_write_failed.format(
+                            tags=", ".join(failed_tags)
+                        )
+                    )
+            else:
+                self._import_to_state(tags_data)
+        except Exception as error:
+            self._import_persist_error = str(error)
+            if self.log_util is not None:
+                self.log_util.error(f"Failed to save imported tags: {error}")
+        finally:
+            if hasattr(self.tag_cloud_settings, "refresh"):
+                self.tag_cloud_settings.refresh()
 
     def _import_to_store(
         self, tags_data: list[dict[str, Any]], tag_store: DbTags
-    ) -> None:
-        """Import tags into the DbTags store, treating duplicates as updates."""
+    ) -> list[str]:
+        """Import tags and return names rejected by the DbTags store."""
         existing = tag_store.list_tags()
         existing_map: dict[str, str] = {t["tag"].casefold(): t["tag"] for t in existing}
+        failed_tags: list[str] = []
         for t in tags_data:
             name = t.get("tag", "").strip()
             color = t.get("color", "#808080")
@@ -187,10 +198,15 @@ class SettingsTagsTab(SettingsBaseTab):
                 continue
             if name.casefold() in existing_map:
                 # Update existing tag's color
-                tag_store.set_tag_color(name, color)
+                saved = tag_store.set_tag_color(name, color)
             else:
                 # Add new tag
-                tag_store.add_catalog_tag(name, color)
+                saved = tag_store.add_catalog_tag(name, color)
+            if not saved:
+                failed_tags.append(name)
+            else:
+                existing_map[name.casefold()] = name
+        return failed_tags
 
     def _import_to_state(self, tags_data: list[dict[str, Any]]) -> None:
         """Import tags into the in-memory state, treating duplicates as updates."""
@@ -217,17 +233,30 @@ class SettingsTagsTab(SettingsBaseTab):
         self._hide_progress()
         self._import_worker = None
         self._set_export_import_enabled(True)
-        QMessageBox.information(
-            self,
-            self.lang.ui.settings.tags.import_complete,
-            self.lang.ui.settings.tags.import_complete_msg,
-        )
+        if self._import_persist_error:
+            QMessageBox.critical(
+                self,
+                self.lang.ui.settings.tags.import_failed,
+                self._import_persist_error,
+            )
+        else:
+            QMessageBox.information(
+                self,
+                self.lang.ui.settings.tags.import_complete,
+                self.lang.ui.settings.tags.import_complete_msg,
+            )
+        self._import_persist_error = None
 
     def _on_import_failed(self, error_msg: str) -> None:
         self._hide_progress()
         self._import_worker = None
         self._set_export_import_enabled(True)
         QMessageBox.critical(self, self.lang.ui.settings.tags.import_failed, error_msg)
+
+    def _on_import_cancelled(self) -> None:
+        self._hide_progress()
+        self._import_worker = None
+        self._set_export_import_enabled(True)
 
     def _set_export_import_enabled(self, enabled: bool) -> None:
         self._export_btn.setEnabled(enabled)
@@ -251,3 +280,9 @@ class SettingsTagsTab(SettingsBaseTab):
     def apply_theme(self) -> None:
         super().apply_theme()
         self.setStyleSheet(APP_THEME.container_qss())
+
+    def closeEvent(self, event) -> None:
+        for worker in (self._export_worker, self._import_worker):
+            if worker is not None and worker.isRunning():
+                worker.requestInterruption()
+        super().closeEvent(event)

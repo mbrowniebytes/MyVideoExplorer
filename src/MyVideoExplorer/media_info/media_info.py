@@ -6,10 +6,11 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.media_info.media_info_view import MediaInfoView
 from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideView
+from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class MediaInfo(QWidget, ThemableMixin):
@@ -30,7 +31,7 @@ class MediaInfo(QWidget, ThemableMixin):
 
         self.current_folder_path: str = ""
         self.current_image_path: str = ""
-        self.current_tab_index: int | None = None
+        self.current_tab_id: MediaInfoTab | None = None
         self._are_child_signals_connected = False
 
         self.media_info_layout = self._ui_utils.apply_compact_layout(self, QVBoxLayout)
@@ -50,17 +51,22 @@ class MediaInfo(QWidget, ThemableMixin):
     def refresh(
         self,
         folder_path: str,
-        tab_index: int,
-        image_path: str = "",
+        tab_id: MediaInfoTab,
+        image_path: str | None = None,
     ) -> None:
-        if image_path:
+        """Refresh folder metadata and optionally update the selected image path.
+
+        Omit ``image_path`` to retain the current selection; pass an empty string
+        when the selection is explicitly cleared.
+        """
+        if image_path is not None:
             self.set_image_path(image_path)
 
-        if self._is_current_selection(folder_path=folder_path, tab_index=tab_index):
+        if self._is_current_selection(folder_path=folder_path, tab_id=tab_id):
             return
 
         self.current_folder_path = folder_path
-        self.current_tab_index = tab_index
+        self.current_tab_id = tab_id
 
         # Backward-compatible alias.
         self.folder_path = self.current_folder_path
@@ -99,13 +105,15 @@ class MediaInfo(QWidget, ThemableMixin):
         )
         self._are_child_signals_connected = True
 
-    def _is_current_selection(self, folder_path: str, tab_index: int) -> bool:
-        return (
-            self.current_folder_path == folder_path
-            and self.current_tab_index == tab_index
-        )
+    def _is_current_selection(self, folder_path: str, tab_id: MediaInfoTab) -> bool:
+        return self.current_folder_path == folder_path and self.current_tab_id == tab_id
 
     def _emit_play_video_requested(self, payload: SignalPayload | None = None) -> None:
+        """Forward child play requests using this wrapper's selected image path.
+
+        Child payloads signal the user's intent; the wrapper owns the canonical
+        image selection and publishes it as the outgoing payload data.
+        """
         if payload is None:
             # Handle potential None if necessary, or create a default payload
             # Based on the usage, it seems a payload *should* be provided.

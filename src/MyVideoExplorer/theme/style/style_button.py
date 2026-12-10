@@ -1,7 +1,31 @@
+from __future__ import annotations
+
 from MyVideoExplorer.theme.models import ThemeConfig
 
 
 class StyleButton:
+    @staticmethod
+    def get_transparent_icon_button_qss(c: ThemeConfig, *, border: bool = True) -> str:
+        border_qss = "border: 1px solid transparent;" if border else "border: none;"
+        return f"""
+            QToolButton {{
+                background: transparent;
+                {border_qss}
+                padding: 2px;
+            }}
+        """
+
+    @staticmethod
+    def get_colored_close_icon_button_qss(text_color: str) -> str:
+        return f"""
+            QToolButton {{
+                color: {text_color};
+                background: transparent;
+                border: none;
+                padding: 1px;
+            }}
+        """
+
     @staticmethod
     def get_button_qss(c: ThemeConfig) -> str:
         return f"""
@@ -77,7 +101,7 @@ class StyleButton:
                 color: {c.color_text_primary};
                 background: transparent;
                 padding: 0 4px;
-                font-size: 12px;
+                font-size: {max(1, c.font_size_base - 6)}px;
                 font-weight: normal;
             }}
             QToolButton#{widget_name}:hover {{
@@ -88,7 +112,7 @@ class StyleButton:
                 color: {c.color_text_primary};
                 background: transparent;
                 padding: 0 4px;
-                font-size: 12px;
+                font-size: {max(1, c.font_size_base - 6)}px;
                 border: none;
             }}
             QToolButton#{widget_name}:checked:hover {{

@@ -1,19 +1,20 @@
-from pathlib import Path
+from __future__ import annotations
+
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
-from MyVideoExplorer.folder_filter.folder_filter_filter import FolderFilterFilter
+from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 class TestFolderNavFiltersDB:
     @pytest.fixture
-    def settings_mock(self):
+    def settings_mock(self, tmp_path):
         settings = MagicMock()
         # Mock media_configs with absolute paths or paths that will match
         settings.settings_data_model.media_configs = [
@@ -23,8 +24,7 @@ class TestFolderNavFiltersDB:
 
         # Mock get_db_path to return a path that exists
         # We'll create a dummy db file
-        db_path = Path("tmp/db/Test.db")
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_path = tmp_path / "Test.db"
         db_path.write_text("dummy", encoding="utf-8")
 
         settings.settings_data_model.get_db_path.return_value = db_path
@@ -51,8 +51,8 @@ class TestFolderNavFiltersDB:
         file_util.build_hierarchy_from_paths.return_value = [mock_dir, mock_file]
 
         nfo_util = MagicMock(spec=NfoParseUtil)
-        # We need to ensure FolderFilterFilter also uses the updated db_enabled status
-        engine = FolderFilterFilter(nfo_util, settings_mock.settings_data_model)
+        # We need to ensure FolderFilterEngine also uses the updated db_enabled status
+        engine = FolderFilterEngine(nfo_util, settings_mock.settings_data_model)
 
         mock_log = MagicMock()
         widget = FolderFilters(engine, file_util, settings_mock, mock_log, LangEn())
@@ -61,7 +61,7 @@ class TestFolderNavFiltersDB:
         qtbot.addWidget(widget)
         return widget
 
-    def test_apply_filters_db_enabled(self, nav_filters, qtbot):
+    def test_apply_filters_db_enabled(self, nav_filters, qtbot, tmp_path):
         # We need to mock duckdb
         with patch("duckdb.connect") as mock_connect:
             mock_con = MagicMock()
@@ -79,9 +79,10 @@ class TestFolderNavFiltersDB:
             nav_filters.apply_filters(
                 selected_folders=["movies"], on_complete=on_complete_mock
             )
+            qtbot.waitUntil(lambda: on_complete_mock.called)
 
             # Verify that duckdb was called
-            mock_connect.assert_called_with(Path("tmp/db/Test.db").as_posix())
+            mock_connect.assert_called_with((tmp_path / "Test.db").as_posix())
 
             # Verify that items were added
             assert on_complete_mock.called

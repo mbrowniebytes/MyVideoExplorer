@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from math import ceil
+
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtGui import QFont, QTextDocument
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -14,18 +16,21 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 PLOT_SECTION_OBJECT_NAME = "section_plot"
 PLOT_SECTION_MINIMUM_EMPTY_HEIGHT = 40
 PLOT_SECTION_MINIMUM_CONTENT_HEIGHT = 40
 PLOT_SECTION_MAXIMUM_CONTENT_HEIGHT = 150
-PLOT_SECTION_APPROXIMATE_CHARACTERS_PER_LINE = 60
-PLOT_SECTION_LINE_HEIGHT_MULTIPLIER = 1.0
 
 
 class MediaInfoPlotSection(QWidget, ThemableMixin):
-    def __init__(self, lang: LangEn, log_util: LogUtil | None = None, parent=None):
+    def __init__(
+        self,
+        lang: LangEn,
+        log_util: LogUtil | None = None,
+        parent: QWidget | None = None,
+    ):
         super().__init__(parent)
         self.log_util = log_util or LogUtil()
         self.lang = lang
@@ -37,12 +42,17 @@ class MediaInfoPlotSection(QWidget, ThemableMixin):
 
         self.plot_title_label = QLabel(self.lang.ui.media_info.plot_title, parent=self)
         self.plot_text_edit = QPlainTextEdit()
+        self._plot_resize_timer = QTimer(self)
+        self._plot_resize_timer.setSingleShot(True)
+        self._plot_resize_timer.timeout.connect(self._update_plot_text_maximum_height)
+        self.plot_text_edit.installEventFilter(self)
 
         self._configure_section_frame()
         self._configure_section_layout()
         self._configure_plot_title_label()
         self._configure_plot_text_edit()
         self._build_plot_content_layout()
+        self._update_plot_text_maximum_height()
 
     def build(self, plot_text: str) -> None:
         if self._current_plot_text == plot_text:
@@ -50,6 +60,7 @@ class MediaInfoPlotSection(QWidget, ThemableMixin):
 
         self._current_plot_text = plot_text
         self.plot_text_edit.setPlainText(plot_text)
+        self._update_plot_text_maximum_height()
         self.apply_theme()
 
     def get_plot_text(self) -> QPlainTextEdit:
@@ -65,13 +76,12 @@ class MediaInfoPlotSection(QWidget, ThemableMixin):
 
         self.plot_text_edit.setFont(font)
         self.plot_text_edit.document().setDefaultFont(font)
+        self._update_plot_text_maximum_height()
 
-        current_plot_text = self.plot_text_edit.toPlainText()
-        maximum_plot_text_height = self._calculate_plot_text_maximum_height(
-            plot_text_edit=self.plot_text_edit,
-            plot_text=current_plot_text,
-        )
-        self.plot_text_edit.setMaximumHeight(maximum_plot_text_height)
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if watched is self.plot_text_edit and event.type() == QEvent.Type.Resize:
+            self._plot_resize_timer.start(0)
+        return super().eventFilter(watched, event)
 
     def _configure_section_frame(self) -> None:
         self.setObjectName(PLOT_SECTION_OBJECT_NAME)
@@ -92,6 +102,7 @@ class MediaInfoPlotSection(QWidget, ThemableMixin):
 
     def _configure_plot_text_edit(self) -> None:
         self.plot_text_edit.setReadOnly(True)
+        self.plot_text_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.plot_text_edit.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Minimum,
@@ -118,19 +129,31 @@ class MediaInfoPlotSection(QWidget, ThemableMixin):
         if not plot_text:
             return PLOT_SECTION_MINIMUM_EMPTY_HEIGHT
 
-        estimated_line_count = (
-            len(plot_text) / PLOT_SECTION_APPROXIMATE_CHARACTERS_PER_LINE
+        layout_document = QTextDocument()
+        layout_document.setDefaultFont(plot_text_edit.font())
+        layout_document.setDocumentMargin(plot_text_edit.document().documentMargin())
+        layout_document.setPlainText(plot_text)
+        text_width = plot_text_edit.viewport().width()
+        if text_width <= 0:
+            text_width = plot_text_edit.width() - 2 * plot_text_edit.frameWidth()
+        layout_document.setTextWidth(max(1, text_width))
+
+        content_margins = plot_text_edit.contentsMargins()
+        measured_height = ceil(
+            layout_document.size().height()
+            + 2 * plot_text_edit.frameWidth()
+            + content_margins.top()
+            + content_margins.bottom()
         )
-        estimated_content_height = (
-            estimated_line_count
-            * plot_text_edit.fontMetrics().lineSpacing()
-            * PLOT_SECTION_LINE_HEIGHT_MULTIPLIER
+        return min(
+            PLOT_SECTION_MAXIMUM_CONTENT_HEIGHT,
+            max(PLOT_SECTION_MINIMUM_CONTENT_HEIGHT, measured_height),
         )
 
-        if estimated_content_height > PLOT_SECTION_MAXIMUM_CONTENT_HEIGHT:
-            return PLOT_SECTION_MAXIMUM_CONTENT_HEIGHT
-
-        if estimated_content_height < PLOT_SECTION_MINIMUM_CONTENT_HEIGHT:
-            return PLOT_SECTION_MINIMUM_CONTENT_HEIGHT
-
-        return int(estimated_content_height)
+    def _update_plot_text_maximum_height(self) -> None:
+        maximum_plot_text_height = self._calculate_plot_text_maximum_height(
+            plot_text_edit=self.plot_text_edit,
+            plot_text=self.plot_text_edit.toPlainText(),
+        )
+        if self.plot_text_edit.maximumHeight() != maximum_plot_text_height:
+            self.plot_text_edit.setMaximumHeight(maximum_plot_text_height)

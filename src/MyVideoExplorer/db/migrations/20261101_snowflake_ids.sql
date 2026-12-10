@@ -1,9 +1,10 @@
--- Migrate media_file.id from INTEGER (SEQUENCE) to BIGINT (snowflake IDs)
+-- @migration
+-- db: media
+-- purpose: Recreate media_file with BIGINT PK using snowflake IDs
+-- python_pre_step: reassign_snowflake_ids
 -- DuckDB cannot ALTER a PRIMARY KEY column type, so we recreate the table.
 -- The Python migration code (_reassign_to_snowflake_ids) runs first and
 -- populates _id_mapping with snowflake IDs for each old ID.
-
-DROP SEQUENCE IF EXISTS media_id_seq;
 
 CREATE TABLE IF NOT EXISTS media_file_new (
     id BIGINT PRIMARY KEY,
@@ -39,6 +40,7 @@ FROM media_file mf
 LEFT JOIN _id_mapping m ON mf.id = m.old_id;
 
 DROP TABLE media_file;
+DROP SEQUENCE IF EXISTS media_id_seq;
 ALTER TABLE media_file_new RENAME TO media_file;
 
 DROP TABLE IF EXISTS _id_mapping;

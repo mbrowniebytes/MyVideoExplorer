@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit
 
-from MyVideoExplorer.widgets.name_widget import NameWidget
+from MyVideoExplorer.widgets.labels.name_widget import NameWidget
 
 
 def _trigger_editing_finished(widget: NameWidget, qtbot) -> None:

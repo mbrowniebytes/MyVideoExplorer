@@ -4,5 +4,7 @@
     "launch_app_pos": "app_pos_center_center",
     "show_loading_screen": true,
     "log_level": "info",
-    "scan_media_timeout_seconds": 120
+    "scan_media_timeout_seconds": 120,
+    "nfo_collapsed_by_default": false,
+    "meta_collapsed_by_default": false
 }

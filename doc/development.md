@@ -1,205 +1,265 @@
-## Development
+# Development
 
-python 3.14  
-pyside 6.11
+MyVideoExplorer uses Python 3.15, PySide6 6.12, DuckDB, pytest-qt, Ruff, and ty.
+Use Python 3.15 or newer for development and releases.
 
-tip: ! update your .gitconfig !  
-[use your noreply github email](https://docs.github.com/en/account-and-profile/reference/email-addresses-reference)   
-[set autocrlf to input](https://stackoverflow.com/a/4425433)
+## Setup and installation
+
+1. Install Python 3.15+, Git, and an IDE such as PyCharm or VS Code.
+2. Clone the repository.
+3. Create and activate a virtual environment:
+
+```text
+py -3.15 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+Git Bash users can activate with:
+
+```text
+source .venv/Scripts/activate
+```
+
+Install the project and development dependency group with
+[pip](https://pip.pypa.io/en/stable/getting-started/):
+
+```text
+python -m pip install -e .
+python -m pip install --group dev
+```
+
+Or install both together:
+
+```text
+python -m pip install --group dev -e .
+```
+
+Upgrade pip:
+
+```text
+python -m pip install --upgrade pip
+```
+
+List outdated top-level packages and their dependencies:
+
+```text
+python -m pip list --outdated
+python -m pip install -U [pkg]
+```
+
+The package is installed editable from `src/`. The `myvideoexplorer` console
+script and `python -m MyVideoExplorer` both use `MyVideoExplorer.main:main`.
+
+If source package layout changes do not appear in the environment, reinstall:
+
+```text
+python -m pip install -e . --force-reinstall
+```
+
+## Git configuration
+
+Configure a GitHub noreply email and Windows line-ending behavior:
 
 ~[user dir]/.gitconfig
-
-```
+```text
 [user]
-	name = [your github name]
-	email = [your github name]@users.noreply.github.com
+    name = [your GitHub name]
+    email = [your GitHub noreply email]
 [core]
-	autocrlf = input
+    autocrlf = input
 ```
 
-### install python 3.14+
+## Repository structure
 
-install [python for windows](https://www.python.org/downloads/windows/)
-
-install [git for windows](https://git-scm.com/install/windows)  
-recommended use git bash in windows terminal
-
-recommended ide [PyCharm](https://www.jetbrains.com/pycharm/)
-
-### clone repo
-
-> git clone [repo]
-
-### initialize a python env
-
-using [venv](https://pythonguides.com/virtual-environments-python/)
-> py -3.14 -m venv .venv
-
-### activate env
-
-> source .venv/Scripts/activate
-
-### install packages
-
-using [pip](https://pip.pypa.io/en/stable/getting-started/)
-> pip install -e .  
-> pip install --group dev
-
-if do src/ refactors
-delete `build/` or  
-> pip install -e . --force-reinstall
-
-### run app
-
-Use the package entry point instead of running the file directly:
-> python -m MyVideoExplorer
-
-or after install:
-> myvideoexplorer
-
-### list outdated packages
-list top level packages and all dependencies
-> pip list --outdated
-> pip install -U [pkg]
-
-### upgrade pip
-
-> py -m pip install --upgrade pip
-
-### update lock file pylock.toml
-
-> py -m pip lock -e .
-
-### install from lock file pylock.toml
-
-skip for now, errors "cannot be installed when requiring hashes"
-> pip install -r pylock.toml
-
-### Quality tools
-
-#### ruff https://docs.astral.sh/ruff/linter/
-code quality, formatting
-
-> ruff check --unsafe-fixes
-
-> ruff check --fix
-
-> ruff format --check
-
-#### ty https://docs.ty.com/
-code type checker
-
-> ty check
-
-
-#### CI
-Local:  
-`git bash> bash ci.sh`  
-`git bash> powershell -File ci.ps1`  
-`powershell> powershell -File ci.ps1`  
-
-GitHub:  
-`.github/workflows/ci.yaml`
-
-#### Code
-
-Use code completion, documentation, AI code generation, AI chat, AI analysis, code quality tools, tests, or any other
-tool you want.   
-Direct and review every result from AI.  
-Create reasonable, maintainable, verbose naming, non-emoji code.
-
-Follow existing patterns, or improve upon.
-
-Please keep PRs small and focused.
-
-#### Folder Structure
-
-```
+```text
 MyVideoExplorer/
-├── asset/                     # Assets (fonts, icons, etc.)
-├── cfg/                       # Application configuration files
-├── db/                        # Local database storage (DuckDB)
-├── doc/                       # Documentation and AI context
-├── log/                       # Application log files
+├── asset/                         # Icons and bundled fonts
+├── cfg/                           # Runtime configuration
+├── db/                            # Runtime DuckDB databases and backups
+├── doc/                           # Development, changelog, reviews, AI guides
+├── log/                           # Runtime application logs
 ├── src/MyVideoExplorer/
-│   ├── app/                   # App lifecycle, AppContainer (DI), AppController, AppSignals, MainWindow
-│   ├── app_loading/           # Splash and loading screen
-│   ├── db/                    # DuckDB models, repositories, file scanner & query filters
-│   ├── file_list/             # Media file table/list view
-│   ├── folder_filter/         # Folder search and filtering logic
-│   ├── folder_list/           # Folder directory tree/list view
-│   ├── folder_nav/            # Navigation breadcrumbs and path bar
-│   ├── image_list/            # Media thumbnail and poster grid view
-│   ├── lang/                  # Localization and translations
-│   ├── media_info/            # Media metadata display and detail panels
-│   ├── media_info_section/    # Metadata sections and layout
-│   ├── media_info_side/       # Side info preview panel
-│   ├── media_info_tabs/       # Right panel tabbed workspace manager
-│   ├── settings/              # Settings models, persistence, and dialogs
-│   ├── tag_cloud/             # Tag generation, browsing, and filter widget
-│   ├── theme/                 # QSS stylesheets, palettes, and styling
-│   ├── utils/                 # Path, file, datetime, and OS utilities
-│   ├── video_player/          # Video playback integration
-│   └── widgets/               # Reusable custom Qt components
-└── test/                      # Test suite (mirrors src/ structure)
+│   ├── app/                       # Lifecycle, composition, state, signals
+│   ├── app_loading/               # Startup splash/loading UI
+│   ├── app_operations/            # Search/playlist worker coordination
+│   ├── compare/                   # Media comparison feature
+│   ├── db/                        # Repositories, migrations, scanners, workers
+│   ├── file_list/                 # Table-based media view
+│   ├── folder_filter/             # Folder/filter logic
+│   ├── folder_list/               # Folder list
+│   ├── folder_nav/                # Folder navigation
+│   ├── image_list/                # Thumbnail/poster view
+│   ├── lang/                      # UI language definitions
+│   ├── media_info/                # Metadata panel
+│   ├── media_info_section/        # Metadata sections
+│   ├── media_info_side/           # Side metadata panel
+│   ├── media_info_tabs/           # Right-side tabbed workspace
+│   ├── media_nav_search/          # Media search UI and criteria
+│   ├── settings/                  # Settings models, defaults, persistence
+│   ├── tag_cloud/                 # Tag browsing/filtering
+│   ├── theme/                     # QSS, palettes, and styling
+│   ├── utils/                     # Shared filesystem, media, text, UI helpers
+│   ├── video_player/              # Qt video player integration
+│   └── widgets/                   # Reusable Qt widgets
+├── test/                          # pytest suite mirroring source packages
+├── build/                         # Generated PyInstaller work files
+├── dist/                          # Generated release output
+├── main.spec                      # PyInstaller release specification
+└── pyproject.toml                 # Package, dependencies, tools, pytest config
 ```
 
-#### UI Component Mapping
+Runtime directories and generated output are not source. Do not add databases,
+logs, `.venv`, `build/`, or `dist/` to source.
 
-The application uses a `QSplitter` to divide the screen:
+## Run the application
 
-- **Left Panel** (`folder_nav/`, `folder_list/`, `folder_filter/`): Directory navigation, selection, and filtering.
-- **Right Panel** (`media_info_tabs/`): Tabbed workspace containing:
-    - **media**: Content browsing via `file_list/` (table) or `image_list/` (thumbnails)
-    - **info**: Metadata inspection (`media_info*`), tags (`tag_cloud/`)
-    - **⚙**: Application preferences (`settings/`)
+```text
+python -m MyVideoExplorer
+myvideoexplorer
+```
 
-#### AI used:
+Startup flow:
 
-Local: Qwen   
-Remote: Junie, CoPilot
+1. `src/MyVideoExplorer/__main__.py` delegates to `main.py`.
+2. `main.py` calls `app/app_main.py:run()`.
+3. `run()` creates the Qt application, splash, container, and main window.
+4. `AppContainer` composes dependencies and wires signals.
+5. `AppBuilder` lays out the UI; `AppStateHandler` initializes state.
 
----
+## Tests
 
-### tests
+Tests use pytest and pytest-qt and mirror `src/MyVideoExplorer/` under `test/`.
+Name tests by behavior:
 
-#### pytest-qt
+```text
+test_{functionality}_{condition}_should_{expected_result}
+```
 
-Use [pytest](https://pytest-qt.readthedocs.io/en/latest/intro.html)  
-Tests are in test/
-> pytest
+Run the suite:
 
-Most tests were generated by AI Qwen, Junie, CoPilot
+```text
+pytest
+```
 
-### AI Context
+On Windows, run Qt tests offscreen:
+
+```text
+$env:QT_QPA_PLATFORM = "offscreen"
+pytest
+```
+
+Use `tmp_path` for temporary files and databases, and `qtbot` for Qt widgets,
+signals, and event-loop behavior.
+
+Many tests were generated with Qwen, Junie, and Copilot; review generated tests
+as carefully as other contributions.
+
+## Quality tools and local CI
+
+Run Ruff checks and formatting:
+
+```text
+ruff check
+ruff check --fix
+ruff check --unsafe-fixes
+ruff format --check
+ruff format
+```
+
+Run the type checker:
+
+```text
+ty check
+```
+
+Run all local CI checks:
+
+```text
+.\ci.ps1
+powershell -File ci.ps1
+bash ci.sh
+```
+
+Run a targeted check:
+
+```text
+powershell -File ci.ps1 lint
+powershell -File ci.ps1 typecheck
+bash ci.sh test
+```
+
+GitHub Actions runs the lint/type-check and cross-platform pytest suites in
+`.github/workflows/ci.yaml`.
+
+## Dependencies and lock file
+
+Runtime and development dependencies are declared in `pyproject.toml`.
+
+Refresh the experimental hash lock file only when intentionally validating lock
+format:
+
+```text
+python -m pip lock -e .
+```
+
+Potential future install from the lock file:
+```text
+python -m pip install -r pylock.toml
+```
+
+The local CI scripts currently disable lock-file installation because hash
+locked installs are not fully usable. Both scripts install the dev dependency
+group and the editable package instead.
+
+## Release build
+
+The existing `main.spec` packages `src/MyVideoExplorer/main.py` and includes
+README/docs, application assets, default settings, and DB migrations.
+
+Before release:
+
+1. Update the version in `pyproject.toml` (`YYYY.MM.DD.NNN`).
+2. Update `doc/changelog.md`.
+3. Confirm the default settings and bundled migrations are present.
+4. Run lint, type checking, and tests.
+5. Build with:
+
+```text
+python -m pip install --upgrade PyInstaller pyinstaller-hooks-contrib
+```
+```text
+pyinstaller --clean --noconfirm main.spec
+```
+
+The release appears under `dist/MyVideoExplorer/`.
+
+## Contributions
+
+Use code completion, documentation, AI code generation, AI chat, AI analysis,
+AI agents, code quality tools, tests, or any other tools you find useful. Directly
+review every AI-generated result. Use clear, maintainable names and avoid emoji
+in code.
+
+Follow existing patterns or improve them where appropriate.
+
+Keep pull requests small and focused.
+
+## AI context
 
 Project-specific AI instructions and guidelines are located in:
 - `.junie/AGENTS.md`
 - `doc/quick-context.agent.md`
 - `doc/python-best-practices.agent.md`
+- `doc/maintainability-review.agent.md`
 These files help AI agents understand the project architecture and follow development best practices.
 
-### build release
+AI tools used in the project include:
+Qwen, Junie, Copilot, Claude
 
-python version using [pyinstaller](https://pyinstaller.org/en/stable/usage.html):
-> pip install --upgrade PyInstaller pyinstaller-hooks-contrib
 
-fyi, creates [main.spec](https://pyinstaller.org/en/stable/spec-files.html)  
-skip as `main.spec` already exists
-> pyinstaller src/main.py
+## Documentation
 
-creates dist
-> pyinstaller --clean --noconfirm main.spec
+- Keep `doc/quick-context.agent.md`, this guide, and
+  `doc/python-best-practices.agent.md` synchronized when architecture or tool
+  versions change.
 
----
-
-skip -
-qt version using pyside6-deploy:  
-fyi, creates pysidedeploy.spec
-> pyside6-deploy . --init
-
-creates dist
-> pyside6-deploy .
-
----
----

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
@@ -35,10 +37,10 @@ from MyVideoExplorer.media_info_section.media_info_section_plot import (
 )
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
-from MyVideoExplorer.utils.str_util import StrUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class MediaInfoView(QWidget, ThemableMixin):
@@ -77,6 +79,15 @@ class MediaInfoView(QWidget, ThemableMixin):
         self.audios_section = MediaInfoDetailsSection(parent=self)
         self.subtitles_section = MediaInfoDetailsSection(parent=self)
         self.actors_section = MediaInfoActorsSection(parent=self)
+        self._section_visibility_by_id = {
+            MEDIA_INFO_SECTION_COMMON: True,
+            MEDIA_INFO_SECTION_PLOT: True,
+            MEDIA_INFO_SECTION_IDS: True,
+            MEDIA_INFO_SECTION_VIDEOS: True,
+            MEDIA_INFO_SECTION_AUDIOS: True,
+            MEDIA_INFO_SECTION_SUBTITLES: True,
+            MEDIA_INFO_SECTION_ACTORS: True,
+        }
 
         self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
@@ -95,16 +106,24 @@ class MediaInfoView(QWidget, ThemableMixin):
         self.media_info_layout = self.scroll_content_widget.section_layout
         self.scroll_area = self.scroll_content_widget.scroll_area
 
+        self.clear_nfo()
+
     def refresh(self, folder_path: str) -> None:
         parsed_movie_info = self.nfo_parse_util.parse_nfo(folder_path=folder_path)
         self.set_movie_info(parsed_movie_info)
 
     def set_movie_info(self, movie_info: dict | None) -> None:
-        if self.movie_info == movie_info:
+        movie_info_snapshot = deepcopy(movie_info) if movie_info else None
+        if self.movie_info == movie_info_snapshot and self._pending_movie_info is None:
             return
 
-        self.movie_info = movie_info
-        self.build_from_movie_info(movie_info)
+        self.movie_info = movie_info_snapshot
+        self._reset_section_visibility_preferences()
+        if not movie_info_snapshot:
+            self.clear_nfo()
+            return
+
+        self._schedule_section_build(movie_info_snapshot)
 
     def build(self, folder_path: str) -> None:
         self.setStyleSheet(APP_THEME.container_qss())
@@ -114,18 +133,22 @@ class MediaInfoView(QWidget, ThemableMixin):
         self.apply_theme()
 
     def clear_nfo(self) -> None:
+        self._section_build_timer.stop()
+        self._pending_movie_info = None
+        self.movie_info = None
+        self._reset_section_visibility_preferences()
         self.scroll_content_widget.clear_for_empty_nfo()
         self.toolbar_widget.rebuild_for_view_mode(self.view_mode)
+        self._sync_toolbar_section_visibility()
 
     def build_from_movie_info(self, movie_info: dict | None) -> None:
-        if not movie_info:
-            self._section_build_timer.stop()
-            self._pending_movie_info = None
-            self.clear_nfo()
-            return
+        self.set_movie_info(movie_info)
 
+    def _schedule_section_build(self, movie_info: dict) -> None:
+        self._section_build_timer.stop()
         self.toolbar_widget.rebuild_for_view_mode(self.view_mode)
-        self._pending_movie_info = movie_info
+        self._pending_movie_info = deepcopy(movie_info)
+        self._sync_toolbar_section_visibility()
         self._section_build_timer.start(150)
 
     def _build_pending_sections(self) -> None:
@@ -142,7 +165,9 @@ class MediaInfoView(QWidget, ThemableMixin):
         self.toolbar_widget.rebuild_for_view_mode(self.view_mode)
 
         if self.movie_info:
-            self.build_from_movie_info(self.movie_info)
+            self._schedule_section_build(self.movie_info)
+        else:
+            self._sync_toolbar_section_visibility()
 
     def play_video(self, payload: SignalPayload | None = None) -> None:
         self.info_play_video_btn_clicked.emit(
@@ -176,30 +201,22 @@ class MediaInfoView(QWidget, ThemableMixin):
         self._build_media_stream_sections(movie_info)
         self._build_actors_section(movie_info)
 
-        self.scroll_content_widget.ensure_trailing_stretch()
+        self.scroll_content_widget.order_sections()
+        self._sync_toolbar_section_visibility()
 
     def _build_common_section(self, movie_info: dict) -> None:
         self.common_section.build(movie_info, self.view_mode)
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_COMMON,
-            self.common_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_COMMON, self.common_section)
         self.common_section.apply_theme()
 
     def _build_ids_section(self, movie_info: dict) -> None:
         self.ids_section.build_ids(movie_info.get("ids", []))
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_IDS,
-            self.ids_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_IDS, self.ids_section)
         self.ids_section.apply_theme()
 
     def _build_plot_section(self, movie_info: dict) -> None:
         self.plot_section.build(movie_info.get("plot", ""))
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_PLOT,
-            self.plot_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_PLOT, self.plot_section)
         self.plot_section.apply_theme()
 
     def _build_media_stream_sections(self, movie_info: dict) -> None:
@@ -208,24 +225,15 @@ class MediaInfoView(QWidget, ThemableMixin):
             return
 
         self.videos_section.build_videos(movie_info.get("videos", []))
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_VIDEOS,
-            self.videos_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_VIDEOS, self.videos_section)
         self.videos_section.apply_theme()
 
         self.audios_section.build_audios(movie_info.get("audios", []))
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_AUDIOS,
-            self.audios_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_AUDIOS, self.audios_section)
         self.audios_section.apply_theme()
 
         self.subtitles_section.build_subtitles(movie_info.get("subtitles", []))
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_SUBTITLES,
-            self.subtitles_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_SUBTITLES, self.subtitles_section)
         self.subtitles_section.apply_theme()
 
     def _remove_sections_hidden_in_image_list(self) -> None:
@@ -234,10 +242,7 @@ class MediaInfoView(QWidget, ThemableMixin):
 
     def _build_actors_section(self, movie_info: dict) -> None:
         self.actors_section.build(movie_info.get("actors", []))
-        self.scroll_content_widget.add_section_if_missing(
-            MEDIA_INFO_SECTION_ACTORS,
-            self.actors_section,
-        )
+        self._add_section(MEDIA_INFO_SECTION_ACTORS, self.actors_section)
         self.actors_section.apply_theme()
 
     def _toggle_section(self, section_id: str) -> None:
@@ -246,6 +251,24 @@ class MediaInfoView(QWidget, ThemableMixin):
         )
 
         if is_section_visible is not None:
+            self._section_visibility_by_id[section_id] = is_section_visible
             self.toolbar_widget.set_section_toggle_checked(
                 section_id, is_section_visible
             )
+        else:
+            self._sync_toolbar_section_visibility()
+
+    def _add_section(self, section_id: str, section_widget: QWidget) -> None:
+        self.scroll_content_widget.add_section_if_missing(section_id, section_widget)
+        section_widget.setVisible(self._section_visibility_by_id[section_id])
+
+    def _sync_toolbar_section_visibility(self) -> None:
+        for (
+            section_id,
+            toggle_button,
+        ) in self.toolbar_widget.section_toggle_buttons_by_id.items():
+            toggle_button.setChecked(self._section_visibility_by_id[section_id])
+
+    def _reset_section_visibility_preferences(self) -> None:
+        for section_id in self._section_visibility_by_id:
+            self._section_visibility_by_id[section_id] = True

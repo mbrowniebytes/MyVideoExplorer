@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import datetime as dt
 import os
 import re
@@ -11,13 +13,14 @@ from MyVideoExplorer.app.app_environment import IS_DEVELOPMENT
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_scan import DbScanUtil
 from MyVideoExplorer.lang.lang_loader import LangLoader
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.file_util_type import FileUtilType
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 
 
 class ScanWorker(QThread):
-    finished = Signal()
+    scan_completed = Signal()
+    cancelled = Signal()
     error = Signal(str)
     progress_init = Signal(int)
     progress_updated = Signal(int)
@@ -41,8 +44,8 @@ class ScanWorker(QThread):
         cleaned = details.replace("\n", " ")
         if "permission" in cleaned.lower():
             return (
-                "The scan could not be saved because the database file is not writable. "
-                f"Please check folder permissions. Details: {cleaned}"
+                "The scan could not be completed because a folder or database file is not accessible. "
+                f"Please check permissions. Details: {cleaned}"
             )
         if "no such file" in cleaned.lower() or "not found" in cleaned.lower():
             return (
@@ -59,6 +62,9 @@ class ScanWorker(QThread):
 
     def run(self):
         try:
+            if self.isInterruptionRequested():
+                self.cancelled.emit()
+                return
             # Scan folder
             new_results = []
             media_path = self.file_util.path_utils.normalize_path(
@@ -76,6 +82,7 @@ class ScanWorker(QThread):
             if media_path_obj.is_dir():
                 for count, entry in enumerate(media_path_obj.rglob("*"), start=1):
                     if self.isInterruptionRequested():
+                        self.cancelled.emit()
                         return
                     if entry.is_dir():
                         total_folders += 1
@@ -96,8 +103,13 @@ class ScanWorker(QThread):
             progress = 0
             if media_path and Path(media_path).is_dir():
                 folder_steps = max(total_folders, 1)
-                for root, dirs, files in os.walk(media_path):
+
+                def raise_walk_error(error: OSError) -> None:
+                    raise error
+
+                for root, dirs, files in os.walk(media_path, onerror=raise_walk_error):
                     if self.isInterruptionRequested():
+                        self.cancelled.emit()
                         return
                     stats["subfolders_count"] += len(dirs)
                     stats["files_count"] += len(files)
@@ -109,6 +121,7 @@ class ScanWorker(QThread):
 
                     for file_index, file in enumerate(files, start=1):
                         if self.isInterruptionRequested():
+                            self.cancelled.emit()
                             return
                         if file_index % self.STALL_CHECK_INTERVAL == 0:
                             self.progress_updated.emit(scan_progress)
@@ -141,6 +154,7 @@ class ScanWorker(QThread):
                             stats["other_count"] += 1
 
             if self.isInterruptionRequested():
+                self.cancelled.emit()
                 return
 
             # Save to DB
@@ -169,17 +183,17 @@ class ScanWorker(QThread):
                 new_results,
                 media_path,
                 progress_callback=lambda pct, label: on_db_progress(pct, label),
+                stats=stats,
+                require_files=True,
             )
-            if self.isInterruptionRequested():
-                return
-            db_util.save_stats(stats, progress_callback=on_db_progress)
             self.progress_updated.emit(100)
         except InterruptedError:
+            self.cancelled.emit()
             return
         except Exception as exc:  # pragma: no cover - surfaced via UI dialog
             self.error.emit(self._format_error(exc))
         finally:
-            self.finished.emit()
+            self.scan_completed.emit()
 
     def _get_db_path(self):
         label = str(self.media_config.get("label", "")).strip()

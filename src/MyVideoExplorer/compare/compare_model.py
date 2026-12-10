@@ -1,10 +1,19 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
-import duckdb
-from PySide6.QtCore import QAbstractTableModel, Qt
+from PySide6.QtCore import QAbstractTableModel, Qt, Signal, Slot
+
+from MyVideoExplorer.compare.compare_result_schema import (
+    COMPARE_RESULT_COLUMN_INDEX,
+    COMPARE_RESULT_PROJECTION,
+)
+from MyVideoExplorer.compare.compare_worker import ComparePageWorker
+from MyVideoExplorer.compare.quality_comparison import codec_rank, compare_quality
+
+_logger = logging.getLogger(__name__)
 
 # Column definitions for the paired-row comparison table.
 # Each comparison pair is displayed as 2 rows: row 0 = local, row 1 = compare.
@@ -73,6 +82,9 @@ class CompareTableModel(QAbstractTableModel):
     - Row 1 (odd): Compare data with prefix "Compare: "
     """
 
+    query_error_changed = Signal(str)
+    page_loaded_changed = Signal()
+
     def __init__(self, compare_db_path: Path, parent: Any = None) -> None:
         """Initialize the table model.
 
@@ -86,12 +98,43 @@ class CompareTableModel(QAbstractTableModel):
         self._total_count = 0
         self._rows: list[tuple] = []
         self._display_rows: list[tuple] = []
+        self._query_error = ""
         self._sort_column: int = -1
         self._sort_order = Qt.SortOrder.AscendingOrder
         self._status_filters: list[str] = []
         self._search_query: str = ""
         self._show_missing = True
+        self._request_id = 0
+        self._active_page_worker: ComparePageWorker | None = None
+        self._closed = False
+        self.destroyed.connect(lambda *_args: self.shutdown())
         self._load_page()
+
+    @property
+    def query_error(self) -> str:
+        """Return the latest query error, or an empty string after success."""
+        return self._query_error
+
+    def wait_for_page(self, timeout_ms: int = 5000) -> None:
+        """Wait for the active page worker and apply its result for synchronous tests."""
+        worker = self._active_page_worker
+        if worker is None:
+            return
+        worker.wait(timeout_ms)
+        if worker.error is not None:
+            self._apply_page_error(worker.request_id, worker.error)
+        elif not worker.isRunning():
+            self._apply_page_result(
+                worker.request_id,
+                worker.total_count,
+                worker.rows,
+            )
+
+    def _set_query_error(self, error: str) -> None:
+        if self._query_error == error:
+            return
+        self._query_error = error
+        self.query_error_changed.emit(error)
 
     def set_status_filter(self, status: str) -> None:
         """Filter by a single status (legacy compatibility).
@@ -210,11 +253,9 @@ class CompareTableModel(QAbstractTableModel):
     def sort(
         self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
     ) -> None:
-        self.layoutAboutToBeChanged.emit()
         self._sort_column = column
         self._sort_order = order
         self._load_page()
-        self.layoutChanged.emit()
 
     def _build_query(self) -> tuple[str, list[Any]]:
         """Build the SQL query with filters.
@@ -222,7 +263,7 @@ class CompareTableModel(QAbstractTableModel):
         Returns:
             Tuple of (query string, params list).
         """
-        query = "SELECT * FROM compare_results WHERE TRUE"
+        query = f"SELECT {COMPARE_RESULT_PROJECTION} FROM compare_results WHERE TRUE"
         params: list[Any] = []
 
         if not self._show_missing:
@@ -408,58 +449,25 @@ class CompareTableModel(QAbstractTableModel):
             Tuple of (direction, points_diff) where direction is 'local', 'compare',
             or 'equal', and points_diff is the absolute difference in quality points.
         """
-        local_points = 0
-        compare_points = 0
-
-        local_res = (local_width or 0) * (local_height or 0)
-        compare_res = (compare_width or 0) * (compare_height or 0)
-        if local_res > compare_res:
-            local_points += 2
-        elif compare_res > local_res:
-            compare_points += 2
-
-        if local_file_size and compare_file_size:
-            ratio = local_file_size / compare_file_size if compare_file_size else 0
-            if ratio > 1.25:
-                local_points += 1
-            elif ratio < 0.75:
-                compare_points += 1
-
-        local_codec_rank = CompareTableModel._codec_rank(local_codec)
-        compare_codec_rank = CompareTableModel._codec_rank(compare_codec)
-        if local_codec_rank > compare_codec_rank:
-            local_points += 1
-        elif compare_codec_rank > local_codec_rank:
-            compare_points += 1
-
-        if local_bitrate and compare_bitrate:
-            ratio = local_bitrate / compare_bitrate if compare_bitrate else 0
-            if ratio > 1.25:
-                local_points += 1
-            elif ratio < 0.75:
-                compare_points += 1
-
-        if (local_audio_channels or 0) > (compare_audio_channels or 0):
-            local_points += 1
-        elif (compare_audio_channels or 0) > (local_audio_channels or 0):
-            compare_points += 1
-
-        if (local_audio_bitrate or 0) > (compare_audio_bitrate or 0):
-            local_points += 1
-        elif (compare_audio_bitrate or 0) > (local_audio_bitrate or 0):
-            compare_points += 1
-
-        if local_has_subtitles and not compare_has_subtitles:
-            local_points += 1
-        elif compare_has_subtitles and not local_has_subtitles:
-            compare_points += 1
-
-        points_diff = abs(local_points - compare_points)
-        if local_points > compare_points:
-            return ("local", points_diff)
-        if compare_points > local_points:
-            return ("compare", points_diff)
-        return ("equal", 0)
+        comparison = compare_quality(
+            local_width,
+            local_height,
+            local_codec,
+            local_bitrate,
+            local_audio_channels,
+            local_audio_bitrate,
+            local_has_subtitles,
+            local_file_size,
+            compare_width,
+            compare_height,
+            compare_codec,
+            compare_bitrate,
+            compare_audio_channels,
+            compare_audio_bitrate,
+            compare_has_subtitles,
+            compare_file_size,
+        )
+        return comparison.direction, comparison.points_difference
 
     @staticmethod
     def _codec_rank(codec: str | None) -> int:
@@ -471,24 +479,7 @@ class CompareTableModel(QAbstractTableModel):
         Returns:
             Rank value.
         """
-        if not codec:
-            return 0
-        codec_lower = codec.lower()
-        ranks = {
-            "av2": 8,
-            "av1": 7,
-            "h265": 5,
-            "hevc": 5,
-            "h264": 4,
-            "avc": 4,
-            "mkv": 3,
-            "mp4": 2,
-            "avi": 1,
-        }
-        for key, rank in ranks.items():
-            if key in codec_lower:
-                return rank
-        return 0
+        return codec_rank(codec)
 
     def _format_audio(self, channels: int | None, bitrate: int | None) -> str:
         """Format audio as 'channels @ bitrateMbps'.
@@ -657,33 +648,7 @@ class CompareTableModel(QAbstractTableModel):
         Returns:
             Index in the result tuple.
         """
-        db_columns = [
-            "row_id",
-            "local_file_path",
-            "compare_file_path",
-            "local_title",
-            "compare_title",
-            "match_score",
-            "status",
-            "confidence",
-            "local_width",
-            "local_height",
-            "local_codec",
-            "local_bitrate",
-            "local_audio_channels",
-            "local_audio_bitrate",
-            "local_has_subtitles",
-            "local_file_size",
-            "compare_width",
-            "compare_height",
-            "compare_codec",
-            "compare_bitrate",
-            "compare_audio_channels",
-            "compare_audio_bitrate",
-            "compare_has_subtitles",
-            "compare_file_size",
-        ]
-        return db_columns.index(col_name)
+        return COMPARE_RESULT_COLUMN_INDEX[col_name]
 
     def _display_column_index(self, key: str) -> int:
         """Get the index of a display column key in the display row tuple.
@@ -699,26 +664,94 @@ class CompareTableModel(QAbstractTableModel):
                 return i
         return 0
 
+    def shutdown(self) -> None:
+        """Cancel active paged queries before the model is destroyed."""
+        if self._closed:
+            return
+        self._closed = True
+        worker = self._active_page_worker
+        self._active_page_worker = None
+        if worker is not None:
+            worker.cancel()
+
+    def _cancel_active_page_worker(self) -> None:
+        worker = self._active_page_worker
+        if worker is not None and worker.isRunning():
+            worker.cancel()
+        self._active_page_worker = None
+
     def _load_page(self) -> None:
-        """Load the current page of results."""
+        """Start one background paged database query."""
+        if self._closed:
+            return
+
+        self._request_id += 1
+        request_id = self._request_id
+        self._cancel_active_page_worker()
+
+        base_query, params = self._build_query()
+        count_query = f"SELECT COUNT(*) FROM ({base_query})"
+        offset = self._current_page * PAGE_SIZE
+        page_params = params + [PAGE_SIZE, offset]
+        page_query = base_query + " LIMIT ? OFFSET ?"
+
+        worker = ComparePageWorker(
+            request_id,
+            self._compare_db_path,
+            count_query,
+            params,
+            page_query,
+            page_params,
+        )
+        worker.page_loaded.connect(self._on_page_loaded)
+        worker.page_failed.connect(self._on_page_failed)
+        worker.finished.connect(lambda: self._on_page_finished(worker))
+        worker.retain_until_finished()
+        self._active_page_worker = worker
         try:
-            conn = duckdb.connect(str(self._compare_db_path))
-            base_query, params = self._build_query()
-            count_query = f"SELECT COUNT(*) FROM ({base_query})"
-            count_row = conn.execute(count_query, params).fetchone()
-            self._total_count = count_row[0] if count_row else 0
+            worker.start()
+        except RuntimeError as error:
+            worker._release_after_finish()
+            self._active_page_worker = None
+            self._apply_page_error(request_id, str(error))
 
-            offset = self._current_page * PAGE_SIZE
-            page_params = params + [PAGE_SIZE, offset]
-            page_query = base_query + " LIMIT ? OFFSET ?"
-            self._rows = conn.execute(page_query, page_params).fetchall()
-            conn.close()
+    @Slot(int, int, object)
+    def _on_page_loaded(self, request_id: int, total_count: int, rows: object) -> None:
+        if not isinstance(rows, list):
+            self._apply_page_error(request_id, "Invalid comparison page result.")
+            return
+        self._apply_page_result(request_id, total_count, rows)
 
-            # Expand DB rows into paired display rows
-            self._display_rows = self._expand_to_display_rows(self._rows, offset)
-            self.layoutChanged.emit()
-        except Exception:
-            self._rows = []
-            self._display_rows = []
-            self._total_count = 0
-            self.layoutChanged.emit()
+    @Slot(int, str)
+    def _on_page_failed(self, request_id: int, error: str) -> None:
+        self._apply_page_error(request_id, error)
+
+    def _on_page_finished(self, worker: ComparePageWorker) -> None:
+        if self._active_page_worker is worker:
+            self._active_page_worker = None
+
+    def _apply_page_result(
+        self, request_id: int, total_count: int, rows: list[tuple]
+    ) -> None:
+        if self._closed or request_id != self._request_id:
+            return
+        offset = self._current_page * PAGE_SIZE
+        self.layoutAboutToBeChanged.emit()
+        self._rows = rows
+        self._total_count = total_count
+        self._display_rows = self._expand_to_display_rows(rows, offset)
+        self._set_query_error("")
+        self.layoutChanged.emit()
+        self.page_loaded_changed.emit()
+
+    def _apply_page_error(self, request_id: int, error: str) -> None:
+        if self._closed or request_id != self._request_id:
+            return
+        _logger.warning("_load_page failed: %s", error)
+        self.layoutAboutToBeChanged.emit()
+        self._rows = []
+        self._display_rows = []
+        self._total_count = 0
+        self._set_query_error(error)
+        self.layoutChanged.emit()
+        self.page_loaded_changed.emit()

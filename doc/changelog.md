@@ -2,6 +2,26 @@
 
 ---
 
+### 2026-12-00
+
+- settings
+  - filters
+    - fix import filters
+    - fix refresh all filters
+- media
+  - do not show meta section if no movie
+  - do not show nfo section if no nfo data
+- internal:
+  - add json msgspec for faster, better defined import/export
+  - convert/cast before saving to db
+  - update to python 3.15, pyside6 6.12, duckdb 2.0, and other packages
+  - large internal folder/file/code re-organizations
+  - large internal optimizations
+  - more tests
+  - update docs
+
+release - [MyVideoExplorer-20261200-0.009](https://github.com/mbrowniebytes/MyVideoExplorer/releases/tag/20261200-0.009)
+
 ### 2026-11-16
 
 - folder nav

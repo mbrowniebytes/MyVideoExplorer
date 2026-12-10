@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class ImageLabel(QLabel):
@@ -18,8 +20,9 @@ class ImageLabel(QLabel):
         super().__init__(text, parent)
         self.log_util = log_util
 
-        self.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        self.setFont(QFont(APP_THEME.font_family, max(1, APP_THEME.font_size - 2)))
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setWordWrap(True)
         self.setStyleSheet(APP_THEME.label_qss())
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 

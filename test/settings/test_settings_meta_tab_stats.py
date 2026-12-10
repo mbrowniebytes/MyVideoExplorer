@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import os
+import threading
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
@@ -6,6 +10,9 @@ from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.settings.settings_meta_stats_worker import (
+    SettingsMetaStatsWorker,
+)
 from MyVideoExplorer.settings.settings_meta_tab import SettingsMetaTab
 
 
@@ -29,7 +36,7 @@ def meta_tab(qtbot, tmp_path, monkeypatch):
         "TV": FfprobeStats(20, 20, 40, 6, datetime(2026, 11, 9, 9, 45, tzinfo=UTC)),
     }
     monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_meta_tab.FfprobeUtil",
+        "MyVideoExplorer.settings.settings_meta_stats_worker.FfprobeUtil",
         lambda _ffmpeg_path, _db_path: MagicMock(
             get_stats=lambda: stats_by_path.get(
                 "Movies" if "Movies.db" in _db_path else "TV"
@@ -38,6 +45,7 @@ def meta_tab(qtbot, tmp_path, monkeypatch):
     )
     tab = SettingsMetaTab(state, MagicMock(), MagicMock(), LangEn())
     qtbot.addWidget(tab)
+    qtbot.waitUntil(lambda: len(_get_stats_values(tab)) == 5)
     return tab, stats_by_path
 
 
@@ -61,6 +69,11 @@ def _get_stats_values(tab) -> list[str]:
     return values
 
 
+def _first_stats_value(tab) -> str | None:
+    values = _get_stats_values(tab)
+    return values[0] if values else None
+
+
 def _get_stats_tooltips(tab) -> list[str]:
     """Extract tooltips from the icon labels in scan_stats_layout."""
     tooltips = []
@@ -81,10 +94,11 @@ def _get_stats_tooltips(tab) -> list[str]:
     return tooltips
 
 
-def test_meta_stats_show_selected_config_and_aggregate_scan_all(meta_tab):
+def test_meta_stats_show_selected_config_and_aggregate_scan_all(meta_tab, qtbot):
     tab, _stats_by_path = meta_tab
 
     tab.scan_target_combo.setCurrentText("Movies")
+    qtbot.waitUntil(lambda: _first_stats_value(tab) == "10")
     values = _get_stats_values(tab)
     tooltips = _get_stats_tooltips(tab)
     assert values[0] == "10"  # Probed files
@@ -95,6 +109,7 @@ def test_meta_stats_show_selected_config_and_aggregate_scan_all(meta_tab):
     assert "2026-11-08 08:30am" in tooltips[4]
 
     tab.scan_target_combo.setCurrentText("Scan All")
+    qtbot.waitUntil(lambda: _first_stats_value(tab) == "30")
     values = _get_stats_values(tab)
     tooltips = _get_stats_tooltips(tab)
     assert values[0] == "30"  # Probed files (10 + 20)
@@ -104,7 +119,7 @@ def test_meta_stats_show_selected_config_and_aggregate_scan_all(meta_tab):
     assert "2026-11-09 09:45am" in tooltips[4]
 
 
-def test_meta_stats_refresh_after_scan_finishes(meta_tab):
+def test_meta_stats_refresh_after_scan_finishes(meta_tab, qtbot):
     tab, stats_by_path = meta_tab
     tab.scan_target_combo.setCurrentText("Movies")
     stats_by_path["Movies"] = FfprobeStats(
@@ -124,6 +139,7 @@ def test_meta_stats_refresh_after_scan_finishes(meta_tab):
     tab._scan_index = 0
 
     tab._on_worker_finished()
+    qtbot.waitUntil(lambda: _first_stats_value(tab) == "12")
 
     values = _get_stats_values(tab)
     tooltips = _get_stats_tooltips(tab)
@@ -131,6 +147,77 @@ def test_meta_stats_refresh_after_scan_finishes(meta_tab):
     assert values[1] == "12"  # Video streams
     assert values[2] == "24"  # Audio streams
     assert "2026-11-09 10:00am" in tooltips[4]
+
+
+def test_scan_summary_is_wired_and_remains_visible_after_worker_finishes(
+    meta_tab, monkeypatch
+):
+    tab, _stats_by_path = meta_tab
+    worker = MagicMock()
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_meta_tab.FfprobeWorker",
+        lambda **_kwargs: worker,
+    )
+    tab._scan_configs = [{"label": "Movies"}]
+    tab._scan_index = 0
+    tab._scan_new_only = False
+    tab._ffmpeg_folder = "ffmpeg"
+    tab.stage_label.show()
+
+    tab._start_next_scan()
+
+    worker.scan_summary.connect.assert_called_once_with(tab._on_worker_scan_summary)
+    worker.scan_summary.connect.call_args.args[0](2, 1, 3)
+    worker.finished.connect.call_args.args[0]()
+
+    assert tab.stage_label.text() == "Probe results: 2 succeeded, 1 skipped, 3 failed"
+    assert not tab.stage_label.isHidden()
+
+
+def test_meta_scan_should_validate_ffprobe_binary(tmp_path, meta_tab):
+    tab, _stats_by_path = meta_tab
+    binary_dir = tmp_path / "ffmpeg-bin"
+    binary_dir.mkdir()
+    (binary_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")).touch()
+    tab.ffmpeg_path_edit.setText(str(binary_dir))
+
+    assert tab._validate_ffmpeg_path() is False
+    assert tab.scan_button.isEnabled() is False
+
+    (binary_dir / ("ffprobe.exe" if os.name == "nt" else "ffprobe")).touch()
+
+    assert tab._validate_ffmpeg_path() is True
+    assert tab.scan_button.isEnabled() is True
+    assert tab.ffmpeg_status_label.text() == "ffprobe found"
+
+
+def test_meta_stats_worker_should_query_off_gui_thread(qtbot, monkeypatch):
+    query_threads = []
+
+    class _StatsReader:
+        def __init__(self, _ffmpeg_folder: str, _db_path: str) -> None:
+            pass
+
+        def get_stats(self):
+            query_threads.append(threading.get_ident())
+
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_meta_stats_worker.FfprobeUtil",
+        _StatsReader,
+    )
+    worker = SettingsMetaStatsWorker("ffmpeg", "media.db", 4, "Movies")
+    results = []
+    worker.completed.connect(
+        lambda generation, label, stats: results.append((generation, label, stats))
+    )
+    gui_thread = threading.get_ident()
+
+    with qtbot.waitSignal(worker.completed, timeout=5000):
+        worker.start()
+    worker.wait()
+
+    assert results == [(4, "Movies", None)]
+    assert query_threads and query_threads[0] != gui_thread
 
 
 def test_meta_settings_footer_is_last_after_expanding_spacer(meta_tab):

@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -6,9 +9,9 @@ from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.image_list.image_list import ImageList
 from MyVideoExplorer.image_list.image_list_view import ImageListView
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.utils.file_util import FileUtil
-from MyVideoExplorer.utils.nfo_parse_util import NfoParseUtil
-from MyVideoExplorer.utils.str_util import StrUtil
+from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
+from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
 
 
 class TestImageList:
@@ -38,17 +41,23 @@ class TestImageList:
         il.build()
         return il
 
-    def test_initialization(self, image_list):
+    def test_initialization_should_start_with_no_images(self, image_list):
         assert image_list.selected_image_index == -1
         assert image_list.images == []
 
-    def test_update_image_from_folder(self, image_list, tmp_path):
+    def test_update_image_from_folder_should_load_images_and_poster(
+        self, image_list, tmp_path, qtbot
+    ):
         image_list.file_util.get_images_from_folder.return_value = (
             ["img1.jpg", "img2.jpg"],
             "img1.jpg",
         )
 
         image_list.update_image_from_folder(str(tmp_path))
+        qtbot.waitUntil(
+            lambda: image_list.selected_image_path == "img1.jpg",
+            timeout=2000,
+        )
 
         assert image_list.images == ["img1.jpg", "img2.jpg"]
         assert image_list.selected_image_path == "img1.jpg"
@@ -72,7 +81,43 @@ class TestImageList:
         assert image_list.selected_image_path == ""
         assert image_list.images == []
 
-    def test_request_next_image(self, image_list, qtbot):
+    def test_update_image_from_folder_without_images_should_clear_preview_and_nfo(
+        self, image_list, monkeypatch, tmp_path, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.return_value = ([], "")
+        image_list.image_list_view.show_empty_state.reset_mock()
+
+        image_list.update_image_from_folder(str(tmp_path))
+        qtbot.waitUntil(
+            lambda: image_list.image_list_view.show_empty_state.called,
+            timeout=2000,
+        )
+
+        image_list.image_list_view.show_empty_state.assert_called_once_with()
+        assert image_list.selected_image_path == ""
+        assert image_list.selected_image_index == -1
+        assert image_list.images == []
+
+    def test_update_image_from_empty_folder_without_media_roots_should_clear_nfo(
+        self, image_list
+    ):
+        image_list.image_list_view.show_empty_state.reset_mock()
+
+        image_list.update_image_from_folder("")
+
+        image_list.image_list_view.show_empty_state.assert_called_once()
+
+    def test_build_nfo_without_metadata_should_forward_completed_empty_result(
+        self, image_list
+    ):
+        image_list.nfo_parse_util.parse_nfo_folder.return_value = None
+
+        image_list.build_nfo("/media/movie")
+
+        image_list.image_list_view.build_nfo.assert_called_once_with(None)
+
+    def test_request_next_image_should_emit_selection_signal(self, image_list, qtbot):
         image_list.images = ["img1.jpg", "img2.jpg"]
         image_list.selected_image_index = 0
 
@@ -84,7 +129,7 @@ class TestImageList:
         assert image_list.selected_image_path == "img2.jpg"
         image_list.image_list_view.load_pixmap.assert_called_with("img2.jpg")
 
-    def test_request_next_image_wrap(self, image_list):
+    def test_request_next_image_should_wrap_to_first_on_last_index(self, image_list):
         image_list.images = ["img1.jpg", "img2.jpg"]
         image_list.selected_image_index = 1
 
@@ -93,11 +138,191 @@ class TestImageList:
         assert image_list.selected_image_index == 0
         assert image_list.selected_image_path == "img1.jpg"
 
-    def test_set_selected_image_empty(self, image_list):
+    @pytest.mark.parametrize(
+        ("selected_index", "step", "expected_index"),
+        [
+            (1, -1, 0),
+            (1, 5, 0),
+            (-1, 1, 0),
+            (-1, -1, 2),
+            (-1, 2, 1),
+            (-1, -2, 1),
+        ],
+    )
+    def test_request_next_image_with_arbitrary_step_should_wrap_from_selection(
+        self, image_list, selected_index, step, expected_index
+    ):
+        emitted = []
+        image_list.image_selected_intent.connect(emitted.append)
+        image_list.images = ["img1.jpg", "img2.jpg", "img3.jpg"]
+        image_list.selected_image_index = selected_index
+
+        image_list.request_next_image(step)
+
+        assert image_list.selected_image_index == expected_index
+        assert image_list.selected_image_path == image_list.images[expected_index]
+        assert [payload.data for payload in emitted] == [
+            image_list.images[expected_index]
+        ]
+        image_list.image_list_view.load_pixmap.assert_called_with(
+            image_list.images[expected_index]
+        )
+
+    def test_request_next_image_with_single_image_should_emit_same_selection(
+        self, image_list
+    ):
+        emitted = []
+        image_list.image_selected_intent.connect(emitted.append)
+        image_list.images = ["only.jpg"]
+
+        image_list.request_next_image(-7)
+
+        assert image_list.selected_image_index == 0
+        assert image_list.selected_image_path == "only.jpg"
+        assert [payload.data for payload in emitted] == ["only.jpg"]
+
+    def test_request_next_image_without_images_should_not_emit_selection(
+        self, image_list
+    ):
+        emitted = []
+        image_list.image_selected_intent.connect(emitted.append)
+
+        image_list.request_next_image(1)
+
+        assert emitted == []
+        assert image_list.selected_image_index == -1
+        assert image_list.selected_image_path == ""
+
+    def test_refresh_same_folder_without_force_should_not_reload(
+        self, image_list, monkeypatch, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.return_value = (["poster.jpg"], "")
+
+        image_list.refresh("/media/movie")
+        image_list.refresh("/media/movie")
+        qtbot.waitUntil(
+            lambda: image_list.selected_image_path == "poster.jpg",
+            timeout=2000,
+        )
+
+        image_list.file_util.get_images_from_folder.assert_called_once_with(
+            "/media/movie"
+        )
+
+    def test_forced_same_folder_refresh_should_preserve_or_replace_removed_selection(
+        self, image_list, monkeypatch, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.side_effect = [
+            (["poster.jpg", "selected.jpg"], "poster.jpg"),
+            (["poster.jpg", "selected.jpg", "added.jpg"], "added.jpg"),
+            (["poster.jpg", "added.jpg"], "added.jpg"),
+        ]
+        image_list.refresh("/media/movie")
+        qtbot.waitUntil(
+            lambda: image_list.selected_image_path == "poster.jpg",
+            timeout=2000,
+        )
+        image_list.selected_image_index = 1
+        image_list.selected_image_path = "selected.jpg"
+
+        image_list.refresh("/media/movie", force=True)
+        qtbot.waitUntil(
+            lambda: (
+                image_list.images
+                == [
+                    "poster.jpg",
+                    "selected.jpg",
+                    "added.jpg",
+                ]
+            ),
+            timeout=2000,
+        )
+
+        assert image_list.images == ["poster.jpg", "selected.jpg", "added.jpg"]
+        assert image_list.selected_image_path == "selected.jpg"
+
+        image_list.refresh("/media/movie", force=True)
+        qtbot.waitUntil(
+            lambda: image_list.images == ["poster.jpg", "added.jpg"],
+            timeout=2000,
+        )
+
+        assert image_list.images == ["poster.jpg", "added.jpg"]
+        assert image_list.selected_image_path == "added.jpg"
+        assert image_list.selected_image_index == 1
+
+    def test_update_image_from_item_should_scan_asynchronously(
+        self, image_list, tmp_path, qtbot
+    ):
+        image_path = tmp_path / "selected.jpg"
+        image_path.touch()
+        image_list.file_util.is_image_file.return_value = True
+        image_list.file_util.get_images_from_folder.return_value = (
+            [str((tmp_path / "poster.jpg").resolve()), str(image_path.resolve())],
+            str((tmp_path / "poster.jpg").resolve()),
+        )
+
+        image_list.update_image_from_item(str(image_path.resolve()))
+        qtbot.waitUntil(
+            lambda: image_list.selected_image_path == str(image_path.resolve()),
+            timeout=2000,
+        )
+
+        assert image_list.selected_image_index == 1
+        image_list.image_list_view.load_pixmap.assert_called_with(
+            str(image_path.resolve())
+        )
+
+    def test_set_selected_image_should_clear_on_empty_path(self, image_list):
         image_list.set_selected_image("")
         assert image_list.selected_image_path == ""
         image_list.image_list_view.load_pixmap.assert_called_with(None)
 
-    def test_apply_theme(self, image_list):
+    def test_clear_selection_during_scan_should_ignore_stale_result(
+        self, image_list, monkeypatch, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        scan_started = threading.Event()
+        finish_scan = threading.Event()
+
+        def get_images_from_folder(_folder_path):
+            scan_started.set()
+            assert finish_scan.wait(timeout=2)
+            return ["stale.jpg"], ""
+
+        image_list.file_util.get_images_from_folder.side_effect = get_images_from_folder
+        image_list.update_image_from_folder("/media/old")
+        assert scan_started.wait(timeout=2)
+
+        image_list.set_selected_image("")
+        finish_scan.set()
+        qtbot.waitUntil(lambda: not image_list._retained_image_scans, timeout=2000)
+        qtbot.wait(10)
+
+        assert image_list.images == []
+        assert image_list.selected_image_index == -1
+        assert image_list.selected_image_path == ""
+
+    def test_failed_scan_should_clear_previous_image_model(
+        self, image_list, monkeypatch, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.images = ["old.jpg"]
+        image_list.selected_image_index = 0
+        image_list.selected_image_path = "old.jpg"
+        image_list.file_util.get_images_from_folder.side_effect = RuntimeError(
+            "scan failed"
+        )
+
+        image_list.update_image_from_folder("/media/new")
+        qtbot.waitUntil(lambda: image_list._active_image_scan is None, timeout=2000)
+
+        assert image_list.images == []
+        assert image_list.selected_image_index == -1
+        assert image_list.selected_image_path == ""
+
+    def test_apply_theme_should_propagate_to_view(self, image_list):
         image_list.apply_theme()
         image_list.image_list_view.apply_theme.assert_called_once()

@@ -104,6 +104,7 @@ class _FolderListStrings:
         self.title = "Folders"
         self.loading = "Loading..."
         self.empty_state_no_media = "No media folders configured.\nOpen Settings (Gear) → Media and add a media folder."
+        self.scan_error = "Folder scan incomplete. {message}"
         self.tooltip = (
             "Folder List Usage:\n"
             "- Click a folder to view its contents\n"
@@ -138,9 +139,10 @@ class _ImageListStrings:
             "Open Settings → Media and rescan your media folders."
         )
         self.no_image_found = (
-            "    No image found.\n"
-            "    Select a folder by Mouse Wheel over this area\n"
-            "    or by Selecting a folder in the Folder list to the left."
+            "No image found.\n"
+            "Use the mouse wheel to select a folder,\n"
+            "or choose one in the folder list\n"
+            "on the left."
         )
         self.loading = "Loading..."
         self.tooltip = (
@@ -169,6 +171,7 @@ class _MediaInfoStrings:
 class _MediaInfoSideStrings:
     def __init__(self) -> None:
         self.nfo_title = "NFO"
+        self.empty_nfo = "No NFO metadata available."
         self.collapse_nfo = "Collapse NFO column"
         self.expand_nfo = "Expand NFO column"
         self.meta_title = "Meta"
@@ -179,6 +182,20 @@ class _MediaInfoSideStrings:
         self.never_played = "Never"
         self.clear_date = "Clear date"
         self.clear_date_tooltip = "Press Delete or right-click to clear the date."
+        self.score = "Score"
+        self.mpaa = "MPAA"
+        self.runtime = "Runtime"
+        self.genres = "Genres"
+        self.id_label = "ID"
+        self.play_history_load_failed = (
+            "Could not load play history. Controls are disabled."
+        )
+        self.play_history_save_failed = (
+            "Could not save play history. The previous value was restored."
+        )
+        self.tags_unavailable = "Tags are available only for indexed media."
+        self.tags_load_failed = "Could not load tags. Tag editing is disabled."
+        self.tags_save_failed = "Could not save tags. The assigned tags were unchanged."
 
 
 class _MediaInfoTabsStrings:
@@ -194,6 +211,7 @@ class _MediaNavSearchStrings:
     def __init__(self) -> None:
         self.search_placeholder = "Search movie name"
         self.search_button = "Search"
+        self.searching = "Searching..."
         self.search_options = "Search Options"
         self.tags_button = "Tags"
         self.clear_search = "Clear Search"
@@ -247,10 +265,18 @@ class _FilterCriteriaStrings:
         self.add_criteria = "Add Criteria"
         self.none_group = "- None -"
         self.invalid_name = "Invalid Filter Name"
+        self.unknown_group = "Unknown filter group: {name}"
+        self.group_load_error = "Unable to load filter groups: {error}"
+        self.preview_error = "Preview unavailable: {error}"
+        self.save_failed_title = "Filter Save Failed"
+        self.save_failed = "Unable to save filter: {error}"
 
 
 class _SettingsStrings:
     def __init__(self) -> None:
+        self.save_failed_title = "Settings Save Failed"
+        self.save_failed = "Unable to save settings: {error}"
+
         # --- settings_app_tab ---
         self.app = _SettingsAppStrings()
 
@@ -286,7 +312,10 @@ class _SettingsAppStrings:
         self.media_group = "Media"
         self.app_group = "App"
         self.auto_select_folder = "Auto select folder"
-        self.auto_select_tooltip = "When Folder Nav list refreshes, either select the First Folder, or the Prior Folder"
+        self.auto_select_tooltip = (
+            "When Folder Nav list refreshes,\n"
+            "either select the First Folder, or the Prior Folder"
+        )
         self.first_folder = "First Folder"
         self.prior_folder = "Prior Folder"
         self.app_size = "App size"
@@ -331,6 +360,12 @@ class _SettingsMediaStrings:
         self.no = "No"
         self.scan_all = "Scan All"
         self.scan_all_tooltip = "Scan all configured media folders into the database"
+        self.scan_in_progress_title = "Media Scan In Progress"
+        self.scan_in_progress_message = (
+            "Wait for media scans and file operations to finish\n"
+            "before changing media folders."
+        )
+        self.invalid_media_config_title = "Invalid Media Settings"
         self.media_folders = "Media Folders"
         self.name_header = "Name"
         self.type_header = "Type"
@@ -419,6 +454,13 @@ class _SettingsFilterStrings:
         self.import_complete = "Import Complete"
         self.import_complete_msg = "Filters imported successfully."
         self.import_failed = "Import Failed"
+        self.import_summary_msg = "{imported} {filter_word} imported successfully."
+        self.import_partial_title = "Filter Import Partially Completed"
+        self.import_partial_msg = (
+            "{imported} {filter_word} imported\n"
+            "{failed} {failure_word} failed:\n"
+            "{errors}"
+        )
 
 
 class _SettingsUIStrings:
@@ -468,11 +510,16 @@ class _SettingsMetaStrings:
         self.cancelling = "Cancelling…"
         self.ffmpeg_found = "ffmpeg found"
         self.ffmpeg_not_found = "ffmpeg not found"
+        self.ffprobe_found = "ffprobe found"
+        self.ffprobe_not_found = "ffprobe not found"
         self.save_btn = "Save Meta Settings"
         self.reset_btn = "Reset Meta Settings"
         self.scanning = "Scanning {label} ({current} of {total})"
         self.progress = "{current}/{total}: {file}"
         self.error = "Error: {message}"
+        self.scan_summary = (
+            "Probe results: {successful} succeeded, {skipped} skipped, {failed} failed"
+        )
         self.unable_to_load_stats = "Unable to load scan stats: {error}"
         self.partial_metadata = "({available}/{total} have metadata)"
         self.probed_files = "Probed files"
@@ -497,15 +544,13 @@ class _SettingsPlayerStrings:
         )
         self.os_default_placeholder = "Provided by the operating system"
         self.executable_placeholder = "Full path to player executable"
-        self.arguments_placeholder = (
-            "Optional launch arguments (for example: --fullscreen)"
-        )
+        self.arguments_placeholder = "Optional launch arguments"
         self.arguments_tooltip = (
-            "Arguments are passed to this player before the media file. "
-            'Quote values that contain spaces, for example: --profile "My Profile".'
+            "Arguments are passed to this player before the media file.\n"
+            'Quote values that contain spaces, for example: --fullscreen --profile "My Profile".'
         )
         self.os_default_args_tooltip = (
-            "Stored for reference; OS-default playback uses the system file association, "
+            "OS-default playback uses the system file association,\n"
             "which does not accept custom launch arguments."
         )
         self.browse_tooltip = "Browse for the player's executable."
@@ -526,6 +571,7 @@ class _SettingsTagsStrings:
         self.import_complete = "Import Complete"
         self.import_complete_msg = "Tags imported successfully."
         self.import_failed = "Import Failed"
+        self.import_write_failed = "Some imported tags could not be saved: {tags}"
 
 
 class _SettingsFilterGroupsStrings:
@@ -598,6 +644,11 @@ class _CompareStrings:
         self.next = "Next"
         self.page = "Page {current} / {total}"
         self.import_title = "Import Compare Database"
+        self.import_error = "Unable to import comparison database. Details: {error}"
+        self.query_error = (
+            "Unable to load comparison results. Check that the selected database is\n"
+            "valid and contains a compatible compare_results table. Details: {error}"
+        )
 
 
 class _TagCloudStrings:

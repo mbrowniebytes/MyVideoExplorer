@@ -15,6 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    decode_custom_filter_value,
+    encode_custom_filter_value,
+)
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
@@ -191,32 +195,29 @@ class FilterLastPlayedWidget(QWidget):
             if self._date_edit is not None
             else datetime.now(UTC).date().isoformat()
         )
-        return f"custom|{op}|{dt}"
+        return encode_custom_filter_value(op, dt)
 
     def set_value(self, value: str) -> None:
         """Restore a serialized filter value."""
         if not value:
             return
 
-        if value.startswith("custom|"):
-            # Parse custom value
-            parts = value.split("|")
-            if len(parts) >= 3:
-                _prefix, op, dt_str = parts[0], parts[1], parts[2]
-                if self._preset_combo is not None:
-                    self._preset_combo.setCurrentIndex(len(_LAST_PLAYED_PRESETS) - 1)
-                if self._op_combo is not None:
-                    idx = self._op_combo.findText(op)
-                    if idx >= 0:
-                        self._op_combo.setCurrentIndex(idx)
-                if self._date_edit is not None:
-                    try:
-                        parsed_date = datetime.fromisoformat(dt_str).date()
-                        self._date_edit.setDate(
-                            QDate(parsed_date.year, parsed_date.month, parsed_date.day)
-                        )
-                    except ValueError:
-                        pass
+        custom = decode_custom_filter_value(value)
+        if custom is not None:
+            if self._preset_combo is not None:
+                self._preset_combo.setCurrentIndex(len(_LAST_PLAYED_PRESETS) - 1)
+            if self._op_combo is not None:
+                idx = self._op_combo.findText(custom.operator)
+                if idx >= 0:
+                    self._op_combo.setCurrentIndex(idx)
+            if self._date_edit is not None:
+                try:
+                    parsed_date = datetime.fromisoformat(custom.value).date()
+                    self._date_edit.setDate(
+                        QDate(parsed_date.year, parsed_date.month, parsed_date.day)
+                    )
+                except ValueError:
+                    pass
             return
 
         # Preset value

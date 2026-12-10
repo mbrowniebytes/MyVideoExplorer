@@ -1,7 +1,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QElapsedTimer, QEvent, Qt, QTimer
-from PySide6.QtGui import QColor, QEnterEvent, QHideEvent, QKeyEvent, QMouseEvent
+from PySide6.QtGui import (
+    QColor,
+    QEnterEvent,
+    QFocusEvent,
+    QHideEvent,
+    QKeyEvent,
+    QMouseEvent,
+)
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -45,6 +52,8 @@ class DelayedDeleteButton(ActionButton):
         )
         self._armed = False
         self._hover_elapsed = QElapsedTimer()
+        self._mouse_press_accepted = False
+        self._activation_key_pressed: int | None = None
 
         self._unlock_timer = QTimer(self)
         self._unlock_timer.setSingleShot(True)
@@ -63,31 +72,34 @@ class DelayedDeleteButton(ActionButton):
     def enterEvent(self, event: QEnterEvent) -> None:
         super().enterEvent(event)
         if not self._armed:
-            self._hover_elapsed.start()
-            self._set_icon_color(0)
-            self._unlock_timer.start()
-            self._progress_timer.start()
+            self._start_unlock_delay()
 
     def leaveEvent(self, event: QEvent) -> None:
         self._unlock_timer.stop()
         self._progress_timer.stop()
+        self._mouse_press_accepted = False
         self._lock()
         super().leaveEvent(event)
 
     def hideEvent(self, event: QHideEvent) -> None:
         self._unlock_timer.stop()
         self._progress_timer.stop()
+        self._mouse_press_accepted = False
         self._lock()
         super().hideEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if not self._armed:
+            self._mouse_press_accepted = False
             event.ignore()
             return
+        self._mouse_press_accepted = True
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if not self._armed:
+        press_accepted = self._mouse_press_accepted
+        self._mouse_press_accepted = False
+        if not press_accepted or not self._armed:
             self.setDown(False)
             event.ignore()
             return
@@ -106,24 +118,63 @@ class DelayedDeleteButton(ActionButton):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            if self._armed and not event.isAutoRepeat():
-                self.setDown(True)
+            if event.isAutoRepeat():
+                event.accept()
+                return
+            if self._activation_key_pressed is None:
+                self._activation_key_pressed = event.key()
+                if self._armed:
+                    self.setDown(True)
+                else:
+                    self._start_unlock_delay()
             event.accept()
             return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            press_accepted = self._activation_key_pressed == event.key()
+            self._activation_key_pressed = None
             self.setDown(False)
-            if self._armed and not event.isAutoRepeat():
+            if press_accepted and self._armed and not event.isAutoRepeat():
                 self.click()
+            elif press_accepted:
+                self._unlock_timer.stop()
+                self._progress_timer.stop()
+                self._lock()
             event.accept()
             return
         super().keyReleaseEvent(event)
 
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        if self._activation_key_pressed is not None:
+            self._activation_key_pressed = None
+            self._unlock_timer.stop()
+            self._progress_timer.stop()
+            self._lock()
+        super().focusOutEvent(event)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Shortcut:
+            if self._armed:
+                self.click()
+            event.accept()
+            return True
+        return super().event(event)
+
     def click(self) -> None:
         if self._armed and self._confirm():
             super().click()
+
+    def animateClick(self) -> None:
+        """Keep Qt's animated activation path behind the same safety guard."""
+        self.click()
+
+    def _start_unlock_delay(self) -> None:
+        self._hover_elapsed.start()
+        self._set_icon_color(0)
+        self._unlock_timer.start()
+        self._progress_timer.start()
 
     def _unlock(self) -> None:
         self._armed = True
@@ -132,6 +183,8 @@ class DelayedDeleteButton(ActionButton):
 
     def _lock(self) -> None:
         self._armed = False
+        self._activation_key_pressed = None
+        self.setDown(False)
         self._update_locked_state()
         self._set_icon_color(0)
 

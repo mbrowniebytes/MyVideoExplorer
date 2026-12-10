@@ -3,14 +3,15 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info.media_info_id_link_formatter import (
     MediaInfoIdLinkFormatter,
 )
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
-from MyVideoExplorer.utils.str_util import StrUtil
-from MyVideoExplorer.utils.ui_utils import UIUtils
+from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.utils.text.str_util import StrUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.labels.label_value_widget import LabelValueWidget
 
 
@@ -18,10 +19,10 @@ class MediaInfoSideFactsWidget(QWidget, ThemableMixin):
     """Compact metadata facts displayed in the narrow media info side panel."""
 
     FIXED_FIELD_DEFINITIONS = [
-        ("Score", "rating"),
-        ("MPAA", "mpaa"),
-        ("Runtime", "runtime"),
-        ("Genres", "genres"),
+        ("score", "rating"),
+        ("mpaa", "mpaa"),
+        ("runtime", "runtime"),
+        ("genres", "genres"),
     ]
 
     def __init__(
@@ -30,11 +31,13 @@ class MediaInfoSideFactsWidget(QWidget, ThemableMixin):
         id_link_formatter: MediaInfoIdLinkFormatter | None = None,
         log_util: LogUtil | None = None,
         parent: QWidget | None = None,
+        lang: LangEn | None = None,
     ) -> None:
         super().__init__(parent)
         self.log_util = log_util or LogUtil()
         self._ui_utils = UIUtils()
 
+        self.lang = lang or LangEn()
         self.str_util = str_util
         self.id_link_formatter = id_link_formatter or MediaInfoIdLinkFormatter()
 
@@ -62,9 +65,9 @@ class MediaInfoSideFactsWidget(QWidget, ThemableMixin):
         self.setStyleSheet(APP_THEME.container_qss())
 
     def _build_fixed_field_widgets(self) -> None:
-        for field_label, movie_info_key in self.FIXED_FIELD_DEFINITIONS:
+        for field_label_key, movie_info_key in self.FIXED_FIELD_DEFINITIONS:
             field_value_widget = LabelValueWidget(
-                name=field_label,
+                name=getattr(self.lang.ui.media_info_side, field_label_key),
                 value="",
                 orientation=Qt.Orientation.Vertical,
                 parent=self,
@@ -98,7 +101,7 @@ class MediaInfoSideFactsWidget(QWidget, ThemableMixin):
             id_label_text = (
                 ""
                 if self.id_link_formatter.should_hide_id_label(media_id_type)
-                else "ID"
+                else self.lang.ui.media_info_side.id_label
             )
 
             if id_index < len(self.dynamic_id_value_widgets):

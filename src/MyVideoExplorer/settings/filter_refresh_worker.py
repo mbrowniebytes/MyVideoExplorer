@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 
 from PySide6.QtCore import QThread, Signal
 
@@ -13,9 +12,9 @@ logger = logging.getLogger(__name__)
 class FilterRefreshWorker(QThread):
     """Refresh saved filters without blocking the GUI thread.
 
-    Processes filters sequentially with a small delay between operations to ensure
-    DuckDB connections are fully closed before the next refresh, preventing
-    "filter_catalog.db not able to write" errors.
+    Processes filters sequentially. ``DbFilters.refresh_filter`` owns and closes
+    each DuckDB connection as a context lifetime, so refreshes do not rely on
+    timing to release database resources.
     """
 
     progress = Signal(int, int, str)
@@ -30,6 +29,9 @@ class FilterRefreshWorker(QThread):
     def run(self) -> None:
         total = len(self.names)
         for index, name in enumerate(self.names, start=1):
+            if self.isInterruptionRequested():
+                logger.info("Filter refresh cancelled before '%s'", name)
+                return
             self.progress.emit(index, total, name)
             try:
                 self.filter_store.refresh_filter(name)
@@ -38,6 +40,3 @@ class FilterRefreshWorker(QThread):
                 self.failed.emit(name, str(error))
             else:
                 self.updated.emit(name)
-            # Small delay to ensure DuckDB connection is fully released before next refresh
-            if index < total:
-                time.sleep(0.05)

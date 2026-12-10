@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 
 if TYPE_CHECKING:
     from MyVideoExplorer.db.db_tags import DbTags
@@ -27,201 +27,25 @@ from MyVideoExplorer.folder_filter.filter_last_played_widget import (
 from MyVideoExplorer.folder_filter.filter_qty_played_widget import (
     FilterQtyPlayedWidget,
 )
+from MyVideoExplorer.folder_filter.filter_tag_value_widget import (
+    FilterTagValueWidget,
+)
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.widgets.buttons.action_button import ActionButton
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+    TAG_MATCH_ALL_EXACT,
+    TAG_MATCH_ANY_SUBSTRING,
+    FilterCriteriaValidationError,
+    FilterCriterion,
+    decode_tag_filter_value,
+    encode_tag_filter_value,
+    tag_filter_requires_all_exact,
+    validate_filter_criteria,
+)
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
-from MyVideoExplorer.widgets.flow_layout import FlowLayout
-
-
-class FilterTagCloudWidget(QWidget):
-    """
-    Inline tag cloud widget used in FolderFilterTable value cells for Tag filter type.
-    Displays selected tags as pills and provides inline add/remove in editable mode.
-    """
-
-    def __init__(
-        self,
-        table: FolderFilterTable,
-        readonly: bool = False,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent or table)
-        self.table = table
-        self.readonly = readonly
-        self._tags: list[str] = []
-        self._layout = FlowLayout(self, spacing=4)
-        self._layout.setContentsMargins(4, 3, 4, 3)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding
-        )
-
-    @property
-    def row(self) -> int:
-        for r in range(self.table.rowCount()):
-            if self.table.cellWidget(r, 1) is self:
-                return r
-        return -1
-
-    @property
-    def lang(self) -> LangEn:
-        """Delegate lang access to the parent table."""
-        return self.table.lang
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return self._layout.heightForWidth(width)
-
-    def sizeHint(self) -> QSize:
-        w = 0
-        if self.table is not None:
-            w = self.table.columnWidth(1)
-            if self.table.viewport().width() > 100:
-                calc_w = (
-                    self.table.viewport().width()
-                    - self.table.columnWidth(0)
-                    - (self.table.columnWidth(2) if not self.readonly else 0)
-                )
-                if calc_w > 50:
-                    w = calc_w
-        if w <= 50:
-            w = self.width()
-        if w <= 50:
-            w = 200
-        h = self._layout.heightForWidth(w)
-        return QSize(w, max(h, 28))
-
-    def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._layout.setGeometry(self.rect())
-        r = self.row
-        if r >= 0 and self.table is not None:
-            target_h = max(self.sizeHint().height(), 32)
-            if self.table.rowHeight(r) != target_h:
-                self.table.setRowHeight(r, target_h)
-                self.table._update_height()
-
-    def get_tags(self) -> list[str]:
-        return list(self._tags)
-
-    def set_tags(self, tags: list[str]) -> None:
-        seen = set()
-        cleaned: list[str] = []
-        for t in tags:
-            s = str(t).strip()
-            if (
-                s
-                and s != self.lang.ui.folder_filter.select_tag_placeholder
-                and s.casefold() not in seen
-            ):
-                seen.add(s.casefold())
-                cleaned.append(s)
-        self._tags = cleaned
-        self.refresh()
-        r = self.row
-        if r >= 0:
-            target_h = max(self.sizeHint().height(), 32)
-            self.table.setRowHeight(r, target_h)
-            self.table._update_height()
-            self._layout.setGeometry(self.rect())
-
-    def add_tag(self, tag: str, emit_signal: bool = True) -> None:
-        s = str(tag).strip()
-        if not s or s == self.lang.ui.folder_filter.select_tag_placeholder:
-            return
-        if s.casefold() not in {t.casefold() for t in self._tags}:
-            self._tags.append(s)
-            self.refresh()
-            r = self.row
-            if r >= 0:
-                target_h = max(self.sizeHint().height(), 32)
-                self.table.setRowHeight(r, target_h)
-                self.table._update_height()
-                self._layout.setGeometry(self.rect())
-                if emit_signal:
-                    self.table.cellChanged.emit(r, 1)
-
-    def remove_tag(self, tag: str) -> None:
-        self._tags = [t for t in self._tags if t.casefold() != tag.casefold()]
-        self.refresh()
-        r = self.row
-        if r >= 0:
-            target_h = max(self.sizeHint().height(), 32)
-            self.table.setRowHeight(r, target_h)
-            self.table._update_height()
-            self._layout.setGeometry(self.rect())
-            self.table.cellChanged.emit(r, 1)
-
-    def open_picker(self) -> None:
-        self.table._open_tag_picker(self, self)
-
-    def refresh(self) -> None:
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            widget = item.widget() if item else None
-            if widget is not None:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
-
-        for tag in self._tags:
-            color, count = self.table._get_tag_info(tag)
-            btn = TagButton(self) if self.readonly else DelayedDeleteButton(self)
-            btn.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
-            if self.readonly:
-                btn.setText(f"{tag} ({count})")
-                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-                btn.setToolTip(tag)
-                btn.setCursor(Qt.CursorShape.ArrowCursor)
-            else:
-                btn.setText(f"{tag} ({count})")
-                btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-                btn.setToolTip(
-                    self.lang.ui.folder_filter.remove_tag_tooltip.format(tag=tag)
-                )
-                if not self.readonly:
-                    btn.setCursor(Qt.CursorShape.ArrowCursor)
-                btn.clicked.connect(lambda _, t=tag: self.remove_tag(t))
-
-            btn.setStyleSheet(
-                f"QToolButton {{ color: {get_contrast_text_color(color)}; "
-                f"background-color: {color}; border-radius: 4px; padding: 2px 6px; font-weight: bold; border: 0; }}"
-            )
-            btn.show()
-            self._layout.addWidget(btn)
-
-        if not self.readonly:
-            add_btn = ActionButton(
-                self,
-                icon_name="fa6s.tag",
-                tooltip=self.lang.ui.folder_filter.add_tag_tooltip,
-                icon_size=12,
-            )
-            add_btn.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
-            add_btn.clicked.connect(self.open_picker)
-            add_btn.show()
-            self._layout.addWidget(add_btn)
-
-        r = self.row
-        if r >= 0:
-            item = self.table.item(r, 1)
-            if item is not None:
-                item.setText("")
-                item.setData(Qt.ItemDataRole.UserRole, ", ".join(self._tags))
-
-        target_w = self.width()
-        if target_w <= 50 and self.table is not None:
-            target_w = self.sizeHint().width()
-        target_h = max(self.sizeHint().height(), 32)
-        self._layout.setGeometry(QRect(0, 0, max(target_w, 50), target_h))
 
 
 class FolderFilterTable(QTableWidget):
@@ -248,6 +72,8 @@ class FolderFilterTable(QTableWidget):
     # Group headers that separate sections in the table and dropdown;
     # displayed as non-selectable separators.
     FILTER_GROUP_HEADERS = {"OS", "NFO", "META"}
+    _RAW_FILTER_VALUE_ROLE = Qt.ItemDataRole.UserRole + 1
+    _RAW_FILTER_TEXT_ROLE = Qt.ItemDataRole.UserRole + 2
 
     genre_changed = Signal(object)
     root_folder = Signal(object)
@@ -354,7 +180,7 @@ class FolderFilterTable(QTableWidget):
         for i in range(self.rowCount()):
             widget = self.cellWidget(i, 1)
             row_h = self.rowHeight(i)
-            if isinstance(widget, FilterTagCloudWidget):
+            if isinstance(widget, FilterTagValueWidget):
                 cloud_h = widget.sizeHint().height()
                 target_h = max(cloud_h, 32)
                 self.setRowHeight(i, target_h)
@@ -364,7 +190,7 @@ class FolderFilterTable(QTableWidget):
         total_height = header_height + rows_height + 6  # +6 for borders
         self.setFixedHeight(total_height)
 
-    def add_filter(self, filter_type: str, filter_value: str = "") -> None:
+    def add_filter(self, filter_type: str, filter_value: Any = "") -> None:
         if self.rowCount() == 1 and self.columnSpan(0, 0) > 1:
             self.removeRow(0)
 
@@ -377,22 +203,15 @@ class FolderFilterTable(QTableWidget):
                     break
             if tag_row != -1:
                 widget = self.cellWidget(tag_row, 1)
-                if isinstance(widget, FilterTagCloudWidget):
+                if isinstance(widget, FilterTagValueWidget):
                     if filter_value:
-                        if isinstance(filter_value, list):
-                            new_tags = filter_value
-                        else:
-                            new_tags = [
-                                t.strip()
-                                for t in str(filter_value).split(",")
-                                if t.strip()
-                            ]
+                        new_tags = decode_tag_filter_value(filter_value)
                         for t in new_tags:
                             widget.add_tag(t)
                     elif not self.readonly:
                         widget.open_picker()
-                self._update_height()
-                return
+                    self._update_height()
+                    return
 
         row_nbr = self.rowCount()
         self.insertRow(row_nbr)
@@ -405,7 +224,7 @@ class FolderFilterTable(QTableWidget):
         self._update_height()
         if clean_type == "tag" and not self.readonly and not filter_value:
             widget = self.cellWidget(row_nbr, 1)
-            if isinstance(widget, FilterTagCloudWidget):
+            if isinstance(widget, FilterTagValueWidget):
                 widget.open_picker()
 
     def _wire_value_change(self, row: int) -> None:
@@ -414,7 +233,16 @@ class FolderFilterTable(QTableWidget):
             return
 
         def changed(*_args) -> None:
-            self.cellChanged.emit(row, 1)
+            current_row = next(
+                (
+                    current_row
+                    for current_row in range(self.rowCount())
+                    if self.cellWidget(current_row, 1) is widget
+                ),
+                -1,
+            )
+            if current_row >= 0:
+                self.cellChanged.emit(current_row, 1)
 
         if isinstance(widget, QComboBox):
             widget.currentIndexChanged.connect(changed)
@@ -505,49 +333,69 @@ class FolderFilterTable(QTableWidget):
     def _refresh_tag_cells(self) -> None:
         for row in range(self.rowCount()):
             widget = self.cellWidget(row, 1)
-            if isinstance(widget, FilterTagCloudWidget):
+            if isinstance(widget, FilterTagValueWidget):
                 widget.refresh()
 
     def _set_filter_value_cell(
-        self, row_nbr: int, filter_type: str, filter_value: str = ""
+        self, row_nbr: int, filter_type: str, filter_value: Any = ""
     ) -> None:
         clean_type = filter_type.casefold().strip()
+        has_filter_value = filter_value is not None and filter_value != ""
+        if clean_type in {"media", "tag"} and not filter_value:
+            has_filter_value = False
+        if clean_type in {"tag", "last played", "qty played"} and has_filter_value:
+            if clean_type != "tag" and not isinstance(filter_value, str):
+                self._set_raw_filter_value_cell(row_nbr, filter_value)
+                return
+            try:
+                validate_filter_criteria(
+                    [{"filter": clean_type, "value": filter_value}]
+                )
+            except FilterCriteriaValidationError:
+                self._set_raw_filter_value_cell(row_nbr, filter_value)
+                return
         if clean_type == "tag":
-            tag_cloud = FilterTagCloudWidget(
+            tag_cloud = FilterTagValueWidget(
                 table=self, readonly=self.readonly, parent=self
             )
-            if isinstance(filter_value, list):
-                tags = [
-                    str(t).strip()
-                    for t in filter_value
-                    if str(t).strip()
-                    and str(t).strip()
-                    != self.lang.ui.folder_filter.select_tag_placeholder
-                ]
-            elif (
-                isinstance(filter_value, str)
-                and filter_value.strip()
-                and filter_value.strip()
-                != self.lang.ui.folder_filter.select_tag_placeholder
-            ):
-                tags = [
-                    t.strip()
-                    for t in filter_value.split(",")
-                    if t.strip()
-                    and t.strip() != self.lang.ui.folder_filter.select_tag_placeholder
-                ]
-            else:
-                tags = []
+            tags = [
+                tag
+                for tag in decode_tag_filter_value(filter_value)
+                if tag != self.lang.ui.folder_filter.select_tag_placeholder
+            ]
+            tag_cloud.match_mode = (
+                TAG_MATCH_ALL_EXACT
+                if tag_filter_requires_all_exact(filter_value)
+                else TAG_MATCH_ANY_SUBSTRING
+            )
             tag_cloud.set_tags(tags)
             self.setCellWidget(row_nbr, 1, tag_cloud)
             item = QTableWidgetItem("")
-            item.setData(Qt.ItemDataRole.UserRole, ", ".join(tags))
+            item.setData(
+                Qt.ItemDataRole.UserRole,
+                encode_tag_filter_value(tags, tag_cloud.match_mode),
+            )
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.setItem(row_nbr, 1, item)
             return
 
+        if clean_type == "media":
+            media_paths = self._media_paths_for_value(filter_value)
+            if self.readonly:
+                label = QLabel(
+                    self._media_display_value(filter_value, media_paths), self
+                )
+                label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
+                label.setStyleSheet("padding-left: 4px; padding-right: 4px;")
+                self.setCellWidget(row_nbr, 1, label)
+                item = QTableWidgetItem("")
+                item.setData(Qt.ItemDataRole.UserRole, media_paths)
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
+                self.setItem(row_nbr, 1, item)
+                return
+
         if self.readonly:
-            label = QLabel(filter_value, self)
+            label = QLabel(str(filter_value), self)
             label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
             label.setStyleSheet("padding-left: 4px; padding-right: 4px;")
             self.setCellWidget(row_nbr, 1, label)
@@ -573,17 +421,35 @@ class FolderFilterTable(QTableWidget):
             # For Media, we use a new combo box
             combo = SelectComboBox(self)
             combo.addItem(
-                self.lang.ui.folder_filter.select_folder_placeholder, userData=""
+                self.lang.ui.folder_filter.select_folder_placeholder, userData=[]
             )
+            paths_by_label: dict[str, list[str]] = {}
             for config in self.media_configs:
-                combo.addItem(config["label"], userData=config["path"])
-            if filter_value:
-                # Try to find by text first, then by data if that fails
-                index = combo.findText(filter_value)
-                if index == -1:
-                    index = combo.findData(filter_value)
-                if index != -1:
-                    combo.setCurrentIndex(index)
+                path = str(config.get("path", ""))
+                label = str(config.get("label", "") or path)
+                if label and path:
+                    paths_by_label.setdefault(label, []).append(path)
+            for label, paths in paths_by_label.items():
+                combo.addItem(label, userData=list(dict.fromkeys(paths)))
+            selected_paths = self._media_paths_for_value(filter_value)
+            index = next(
+                (
+                    row
+                    for row in range(1, combo.count())
+                    if combo.itemData(row) == selected_paths
+                ),
+                -1,
+            )
+            if selected_paths and index == -1:
+                labels = self._media_labels_for_paths(selected_paths)
+                combo.insertItem(
+                    1,
+                    ", ".join(labels) or ", ".join(selected_paths),
+                    userData=selected_paths,
+                )
+                index = 1
+            if index > 0:
+                combo.setCurrentIndex(index)
             combo.currentIndexChanged.connect(
                 lambda idx: self._on_root_folder_changed(idx, combo)
             )
@@ -616,6 +482,10 @@ class FolderFilterTable(QTableWidget):
             self.setItem(row_nbr, 1, item)
             return
 
+        if not isinstance(filter_value, str):
+            self._set_raw_filter_value_cell(row_nbr, filter_value)
+            return
+
         filter_type_value = QTableWidgetItem(filter_value)
         if filter_type.upper() in ("OS", "NFO", "META"):
             filter_type_value.setFlags(
@@ -631,6 +501,86 @@ class FolderFilterTable(QTableWidget):
 
         self.setItem(row_nbr, 1, filter_type_value)
 
+    def _set_raw_filter_value_cell(self, row_nbr: int, value: Any) -> None:
+        item = QTableWidgetItem(str(value))
+        item.setData(Qt.ItemDataRole.UserRole, value)
+        item.setData(self._RAW_FILTER_VALUE_ROLE, True)
+        item.setData(self._RAW_FILTER_TEXT_ROLE, item.text())
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if not self.readonly:
+            flags |= Qt.ItemFlag.ItemIsEditable
+        item.setFlags(flags)
+        item.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
+        self.setItem(row_nbr, 1, item)
+
+    @staticmethod
+    def _normalize_media_path(path: str) -> str:
+        return FileUtils.normalize_path(path).casefold()
+
+    def _media_paths_for_value(self, value: Any) -> list[str]:
+        paths_by_label: dict[str, list[str]] = {}
+        for config in self.media_configs:
+            path = str(config.get("path", ""))
+            label = str(config.get("label", "") or path)
+            if label and path:
+                paths_by_label.setdefault(label, []).append(path)
+        paths_by_label = {
+            label: list(dict.fromkeys(paths)) for label, paths in paths_by_label.items()
+        }
+
+        if isinstance(value, str):
+            label = next(
+                (
+                    name
+                    for name in paths_by_label
+                    if name.casefold() == value.casefold()
+                ),
+                None,
+            )
+            if label is not None:
+                return paths_by_label[label]
+            normalized_value = self._normalize_media_path(value)
+            for paths in paths_by_label.values():
+                if any(
+                    self._normalize_media_path(path) == normalized_value
+                    for path in paths
+                ):
+                    return paths
+            return []
+
+        if not isinstance(value, (list, tuple, set)):
+            return []
+        configured_paths = {
+            self._normalize_media_path(path): path
+            for paths in paths_by_label.values()
+            for path in paths
+        }
+        selected_paths: list[str] = []
+        for path in value:
+            normalized_path = self._normalize_media_path(str(path))
+            configured_path = configured_paths.get(normalized_path)
+            if configured_path and configured_path not in selected_paths:
+                selected_paths.append(configured_path)
+        return selected_paths
+
+    def _media_labels_for_paths(self, paths: list[str]) -> list[str]:
+        selected = {self._normalize_media_path(path) for path in paths}
+        return list(
+            dict.fromkeys(
+                str(config.get("label", "") or config.get("path", ""))
+                for config in self.media_configs
+                if self._normalize_media_path(str(config.get("path", ""))) in selected
+            )
+        )
+
+    def _media_display_value(self, value: Any, paths: list[str]) -> str:
+        if not paths:
+            if isinstance(value, (list, tuple, set)):
+                return ", ".join(str(path) for path in value)
+            return str(value)
+        labels = self._media_labels_for_paths(paths)
+        return ", ".join(labels or paths)
+
     def _set_remove_button_cell(self, row_nbr: int) -> None:
 
         remove_btn = DelayedDeleteButton(self)
@@ -644,8 +594,8 @@ class FolderFilterTable(QTableWidget):
             self.removeRow(row)
             self._check_empty_state()
 
-    def collect_filters(self) -> list[dict[str, str]]:
-        filters: list[dict[str, str]] = []
+    def collect_filters(self) -> list[FilterCriterion]:
+        filters: list[FilterCriterion] = []
 
         if self.rowCount() == 1 and self.columnSpan(0, 0) > 1:
             return filters
@@ -662,7 +612,18 @@ class FolderFilterTable(QTableWidget):
             )
 
             filter_value = self._filter_value_at(row, filter_type_raw)
-            if filter_value:
+            value_item = self.item(row, 1)
+            raw_value = bool(
+                value_item is not None and value_item.data(self._RAW_FILTER_VALUE_ROLE)
+            )
+            has_value = filter_value is not None and filter_value != ""
+            if filter_type_raw in {"media", "tag"} and not filter_value:
+                has_value = False
+            if has_value and (
+                filter_type_raw != "tag"
+                or raw_value
+                or decode_tag_filter_value(filter_value)
+            ):
                 filters.append({"filter": filter_type, "value": filter_value})
 
         return filters
@@ -679,15 +640,28 @@ class FolderFilterTable(QTableWidget):
             return str(user_data).casefold().strip()
         return filter_item.text().casefold().strip()
 
-    def _filter_value_at(self, row: int, filter_type: str) -> str:
+    def _filter_value_at(self, row: int, filter_type: str) -> Any:
+        value_item = self.item(row, 1)
+        if value_item is not None and value_item.data(self._RAW_FILTER_VALUE_ROLE):
+            original_value = value_item.data(Qt.ItemDataRole.UserRole)
+            if value_item.text() == value_item.data(self._RAW_FILTER_TEXT_ROLE):
+                return original_value
+            return value_item.text().strip()
         widget = self.cellWidget(row, 1)
-        if isinstance(widget, FilterTagCloudWidget):
-            return ", ".join(widget.get_tags())
+        if isinstance(widget, FilterTagValueWidget):
+            return encode_tag_filter_value(widget.get_tags(), widget.match_mode)
         if isinstance(widget, FilterLastPlayedWidget):
             return widget.get_value()
         if isinstance(widget, FilterQtyPlayedWidget):
             return widget.get_value()
         if isinstance(widget, QLabel):
+            if filter_type == "media":
+                value_item = self.item(row, 1)
+                return (
+                    value_item.data(Qt.ItemDataRole.UserRole)
+                    if value_item is not None
+                    else []
+                )
             tag_val = widget.property("tag_value")
             if tag_val is not None:
                 return str(tag_val).strip()
@@ -700,11 +674,12 @@ class FolderFilterTable(QTableWidget):
                     else widget.currentText().casefold().strip()
                 )
             if filter_type == "media":
-                return (
-                    ""
-                    if widget.currentIndex() <= 0
-                    else widget.currentText().casefold().strip()
-                )
+                if widget.currentIndex() <= 0:
+                    return []
+                selected_paths = widget.currentData()
+                if isinstance(selected_paths, (list, tuple)):
+                    return [str(path) for path in selected_paths if path]
+                return [str(selected_paths)] if selected_paths else []
 
         if isinstance(widget, (QPushButton, QToolButton)):
             tag_val = widget.property("tag_value")
@@ -730,7 +705,7 @@ class FolderFilterTable(QTableWidget):
         return ""
 
     def _open_tag_picker(
-        self, anchor_widget: QWidget, tag_cloud: FilterTagCloudWidget
+        self, anchor_widget: QWidget, tag_cloud: FilterTagValueWidget
     ) -> None:
         from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 
@@ -793,8 +768,14 @@ class FolderFilterTable(QTableWidget):
 
     def _on_root_folder_changed(self, idx: int, combo: QComboBox):
         if idx > 0:
+            selected_paths = combo.itemData(idx)
+            selected_path = (
+                selected_paths[0]
+                if isinstance(selected_paths, (list, tuple)) and selected_paths
+                else selected_paths
+            )
             payload = SignalPayload(
-                data=combo.itemData(idx),
+                data=selected_path,
                 sender=self.__class__.__name__,
                 name="Root Folder Changed",
                 description="Emitted when a root folder is selected in FolderFilterTable.",

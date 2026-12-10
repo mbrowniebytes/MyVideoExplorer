@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -8,7 +9,7 @@ import duckdb
 
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.models.play_history import PlayHistory
-from MyVideoExplorer.utils.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 class DbPlayHistory:
@@ -30,9 +31,9 @@ class DbPlayHistory:
         posix_path = self.path_utils.normalize_path(file_path)
         with duckdb.connect(self.path_utils.normalize_path(db_path)) as con:
             result = con.execute(
-                "SELECT qty_played, last_played FROM media_file "
-                "WHERE file_path = ? OR lower(file_path) = lower(?)",
-                (posix_path, posix_path),
+                "SELECT qty_played, last_played FROM media_file WHERE "
+                f"{self._file_path_predicate()}",
+                self._file_path_parameters(posix_path),
             ).fetchone()
 
         if result is None:
@@ -44,28 +45,36 @@ class DbPlayHistory:
         return self._update(
             file_path,
             "UPDATE media_file SET qty_played = qty_played + 1, "
-            "last_played = CURRENT_DATE WHERE file_path = ? OR lower(file_path) = lower(?) "
+            f"last_played = CURRENT_DATE WHERE {self._file_path_predicate()} "
             "RETURNING file_path",
-            (posix_path, posix_path),
+            self._file_path_parameters(posix_path),
         )
 
     def set_qty_played(self, file_path: str, qty_played: int) -> bool:
         posix_path = self.path_utils.normalize_path(file_path)
         return self._update(
             file_path,
-            "UPDATE media_file SET qty_played = ? WHERE file_path = ? OR lower(file_path) = lower(?) "
+            f"UPDATE media_file SET qty_played = ? WHERE {self._file_path_predicate()} "
             "RETURNING file_path",
-            (qty_played, posix_path, posix_path),
+            (qty_played, *self._file_path_parameters(posix_path)),
         )
 
     def set_last_played(self, file_path: str, last_played: date | None) -> bool:
         posix_path = self.path_utils.normalize_path(file_path)
         return self._update(
             file_path,
-            "UPDATE media_file SET last_played = ? WHERE file_path = ? OR lower(file_path) = lower(?) "
+            f"UPDATE media_file SET last_played = ? WHERE {self._file_path_predicate()} "
             "RETURNING file_path",
-            (last_played, posix_path, posix_path),
+            (last_played, *self._file_path_parameters(posix_path)),
         )
+
+    @staticmethod
+    def _file_path_predicate() -> str:
+        return "lower(file_path) = lower(?)" if os.name == "nt" else "file_path = ?"
+
+    @staticmethod
+    def _file_path_parameters(file_path: str) -> tuple[str, ...]:
+        return (file_path,)
 
     def _update(self, file_path: str, query: str, parameters: tuple) -> bool:
         db_path = self._get_db_path(file_path)
@@ -91,7 +100,7 @@ class DbPlayHistory:
         target_path = self.path_utils.resolve_path(file_path)
         matching_configs: list[tuple[int, dict[str, Any]]] = []
         for config in self.settings_state.media_configs:
-            configured_path = str(config.get("path", "")).strip()
+            configured_path = str(config.get("path", ""))
             if not configured_path:
                 continue
             root_path = self.path_utils.resolve_path(configured_path)

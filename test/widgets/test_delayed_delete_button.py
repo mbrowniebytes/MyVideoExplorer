@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QEnterEvent
+from PySide6.QtGui import QEnterEvent, QKeySequence, QShortcutEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton, QWidget
 
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
@@ -76,6 +79,120 @@ def test_delete_button_confirmation_is_optional_and_can_cancel(qtbot, monkeypatc
     assert clicked == []
     qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     assert clicked == [True]
+
+
+def test_delete_button_should_reject_animated_activation_while_locked(qtbot):
+    button = DelayedDeleteButton(unlock_delay_ms=1000)
+    button.setGeometry(400, 400, 40, 30)
+    qtbot.addWidget(button)
+    button.show()
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+
+    button.animateClick()
+    qtbot.wait(150)
+
+    assert clicked == []
+
+
+def test_delete_button_should_guard_shortcut_activation_while_locked(qtbot):
+    button = DelayedDeleteButton(unlock_delay_ms=1000)
+    button.setText("Delete &all")
+    qtbot.addWidget(button)
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+
+    shortcut = QKeySequence("Alt+A")
+    button.event(QShortcutEvent(shortcut, 1))
+    assert clicked == []
+
+    button._unlock()
+    button.event(QShortcutEvent(shortcut, 1))
+    assert clicked == [True]
+
+
+def test_delete_button_should_not_accept_release_for_locked_mouse_press(qtbot):
+    button = DelayedDeleteButton(unlock_delay_ms=1000)
+    qtbot.addWidget(button)
+    button.resize(40, 30)
+    button.show()
+    button._lock()
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+
+    QTest.mousePress(button, Qt.MouseButton.LeftButton, pos=button.rect().center())
+    button._unlock()
+    QTest.mouseRelease(button, Qt.MouseButton.LeftButton, pos=button.rect().center())
+
+    assert clicked == []
+
+
+def test_delete_button_should_support_hold_to_unlock_from_keyboard(qtbot):
+    button = DelayedDeleteButton(unlock_delay_ms=30)
+    button.setGeometry(400, 400, 40, 30)
+    qtbot.addWidget(button)
+    button.show()
+    button.setFocus()
+    button._lock()
+    button._unlock_timer.stop()
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+
+    qtbot.keyPress(button, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: button.is_armed, timeout=300)
+    qtbot.keyRelease(button, Qt.Key.Key_Space)
+
+    assert clicked == [True]
+
+
+def test_delete_button_should_cancel_keyboard_unlock_when_focus_is_lost(qtbot):
+    host = QWidget()
+    host.resize(500, 500)
+    button = DelayedDeleteButton(unlock_delay_ms=1000, parent=host)
+    button.setGeometry(400, 400, 40, 30)
+    qtbot.addWidget(host)
+    host.show()
+    button.setFocus()
+    button._lock()
+    button._unlock_timer.stop()
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+
+    qtbot.keyPress(button, Qt.Key.Key_Space)
+    button.clearFocus()
+    qtbot.keyRelease(button, Qt.Key.Key_Space)
+
+    assert not button.is_armed
+    assert clicked == []
+
+
+def test_delete_button_should_confirm_keyboard_activation(qtbot, monkeypatch):
+    host = QWidget()
+    host.resize(500, 500)
+    button = DelayedDeleteButton(
+        parent=host,
+        unlock_delay_ms=20,
+        confirmation_title="Confirm removal",
+        confirmation_message="Remove this item?",
+    )
+    button.setGeometry(400, 400, 40, 30)
+    qtbot.addWidget(host)
+    host.show()
+    button.setFocus()
+    button._lock()
+    button._unlock_timer.stop()
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+    monkeypatch.setattr(
+        "MyVideoExplorer.widgets.buttons.delayed_delete_button.QMessageBox.question",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.No,
+    )
+
+    qtbot.keyPress(button, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: button.is_armed, timeout=300)
+    qtbot.keyRelease(button, Qt.Key.Key_Space)
+
+    assert clicked == []
 
 
 def test_delete_button_uses_configurable_icon_and_changes_color_during_delay(

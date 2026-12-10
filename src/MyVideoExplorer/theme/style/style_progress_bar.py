@@ -1,7 +1,21 @@
+from __future__ import annotations
+
 from MyVideoExplorer.theme.models import ThemeConfig
 
 
 class StyleProgressBar:
+    @staticmethod
+    def get_transparent_progress_bar_qss(c: ThemeConfig) -> str:
+        return f"""
+            QProgressBar {{
+                background: transparent;
+                border: none;
+            }}
+            QProgressBar::chunk {{
+                background: {c.color_border_default};
+            }}
+        """
+
     @staticmethod
     def get_progress_bar_qss(c: ThemeConfig, active: bool = True) -> str:
         if active:

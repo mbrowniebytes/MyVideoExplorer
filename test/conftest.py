@@ -1,6 +1,11 @@
+from __future__ import annotations
+
+# Resolve Python 3.15's lazy asyncio executor import before asynchronous tests run.
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor  # noqa: F401
+
 import pytest
 
-from MyVideoExplorer.utils.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
 
 def pytest_addoption(parser) -> None:

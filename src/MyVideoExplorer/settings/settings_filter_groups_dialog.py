@@ -17,10 +17,10 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.log_util import LogUtil
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
-from MyVideoExplorer.widgets.name_widget import NameWidget
+from MyVideoExplorer.widgets.labels.name_widget import NameWidget
 
 
 class SettingsFilterGroupsDialog(QDialog):
@@ -51,6 +51,7 @@ class SettingsFilterGroupsDialog(QDialog):
 
         self._table: QTableWidget
         self._editing_row: int | None = None
+        self._editing_group_id: int | None = None
 
         self._build_ui()
         self._refresh_list()
@@ -166,6 +167,8 @@ class SettingsFilterGroupsDialog(QDialog):
 
             # Name cell
             name_item = QTableWidgetItem(name)
+            name_item.setData(Qt.ItemDataRole.UserRole, int(group_id))
+            name_item.setData(Qt.ItemDataRole.UserRole + 1, bool(is_system))
             name_item.setFont(cell_font)
             if is_system:
                 name_item.setForeground(QColor(APP_THEME.config.color_text_muted))
@@ -334,12 +337,8 @@ class SettingsFilterGroupsDialog(QDialog):
         row = index.row()
         col = index.column()
         if col == self.COL_NAME:
-            # Check if this is a system group
-            try:
-                groups = self.state.list_filter_groups()
-                if row < len(groups) and groups[row].get("is_system"):
-                    return
-            except Exception:
+            name_item = table.item(row, self.COL_NAME)
+            if name_item is None or name_item.data(Qt.ItemDataRole.UserRole + 1):
                 pass
             self._start_inline_edit(row)
 
@@ -353,9 +352,14 @@ class SettingsFilterGroupsDialog(QDialog):
             self._commit_inline_edit()
 
         name_item = table.item(row, self.COL_NAME)
-        if name_item is None:
+        if (
+            name_item is None
+            or name_item.data(Qt.ItemDataRole.UserRole + 1)
+            or name_item.data(Qt.ItemDataRole.UserRole) is None
+        ):
             return
         current_name = name_item.text()
+        self._editing_group_id = int(name_item.data(Qt.ItemDataRole.UserRole))
 
         # Create inline edit widget
         edit_widget = QWidget(table)
@@ -399,6 +403,7 @@ class SettingsFilterGroupsDialog(QDialog):
         widget = table.cellWidget(row, self.COL_NAME)
         if widget is None:
             self._editing_row = None
+            self._editing_group_id = None
             return
 
         # Get the line edit from the widget
@@ -406,6 +411,7 @@ class SettingsFilterGroupsDialog(QDialog):
 
         if line_edit is None:
             self._editing_row = None
+            self._editing_group_id = None
             self._refresh_list()
             return
 
@@ -418,22 +424,28 @@ class SettingsFilterGroupsDialog(QDialog):
             )
             return
 
-        # Find the group_id for this row
+        group_id = self._editing_group_id
+        if group_id is None:
+            self._editing_row = None
+            self._refresh_list()
+            return
         groups = self.state.list_filter_groups()
-        # We need to find the group by matching the original name (before edit)
-        # Since we can't easily get the original name, use the row index
-        if row < len(groups):
-            grp = groups[row]
+        grp = next(
+            (group for group in groups if int(group["group_id"]) == group_id), None
+        )
+        if grp is not None:
             old_name = grp["name"]
             if new_name.casefold() == old_name.casefold():
                 # No change
                 self._editing_row = None
+                self._editing_group_id = None
                 self._refresh_list()
                 return
 
             try:
-                self.state.rename_filter_group(grp["group_id"], new_name)
+                self.state.rename_filter_group(group_id, new_name)
                 self._editing_row = None
+                self._editing_group_id = None
                 self._refresh_list()
             except ValueError as e:
                 QMessageBox.warning(
@@ -444,10 +456,12 @@ class SettingsFilterGroupsDialog(QDialog):
                 QMessageBox.critical(self, "Error", str(e))
         else:
             self._editing_row = None
+            self._editing_group_id = None
             self._refresh_list()
 
     def _cancel_inline_edit(self) -> None:
         self._editing_row = None
+        self._editing_group_id = None
         self._refresh_list()
 
     def _delete_group(self, group_id: int) -> None:

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, cast
+import logging
+from copy import deepcopy
+from typing import Any
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
+
+_logger = logging.getLogger(__name__)
 
 
 class SimpleTableModel(QAbstractTableModel):
@@ -13,9 +16,9 @@ class SimpleTableModel(QAbstractTableModel):
         self, rows: list[dict[str, Any]], headers: list[str], cols: list[str]
     ) -> None:
         super().__init__()
-        self._rows: list[dict[str, Any]] = rows
-        self._headers = headers  # human-readable column labels
-        self._cols = cols  # keys to access dict values
+        self._rows: list[dict[str, Any]] = deepcopy(rows)
+        self._headers = list(headers)  # human-readable column labels
+        self._cols = list(cols)  # keys to access dict values
 
     def rowCount(
         self, parent: QModelIndex | QPersistentModelIndex | None = None
@@ -59,38 +62,63 @@ class SimpleTableModel(QAbstractTableModel):
         cols: list[str] | None = None,
     ) -> None:
         self.beginResetModel()
-        self._rows = list(rows)
+        self._rows = deepcopy(rows)
         if headers is not None:
-            self._headers = headers
+            self._headers = list(headers)
         if cols is not None:
-            self._cols = cols
+            self._cols = list(cols)
         self.endResetModel()
 
     def sort(
         self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
     ) -> None:
-        # Sort using the dict key (not header label)
+        if not 0 <= column < min(self.columnCount(), len(self._cols)):
+            _logger.warning("SimpleTableModel: ignoring invalid sort column %s", column)
+            return
+
         key_field = self._cols[column]
 
-        def key_func(row_dict: dict[str, Any]) -> object:
-            val = row_dict.get(key_field)
-            if val is None:
-                return ""
-            if isinstance(val, (int, float)):
-                return val
-            return str(val).lower()
-
-        self.layoutAboutToBeChanged.emit()
         try:
-            self._rows.sort(
-                key=cast(Callable[[dict[str, Any]], Any], key_func),
-                reverse=(order == Qt.SortOrder.DescendingOrder),
+            sorted_rows = sorted(
+                enumerate(self._rows),
+                key=lambda entry: self._sort_value(entry[1].get(key_field)),
+                reverse=order == Qt.SortOrder.DescendingOrder,
             )
-        except Exception as e:
-            print(
-                f"SimpleTableModel: sort failed for column {column}, key_field={key_field}: {e}"
+        except Exception as error:
+            _logger.warning(
+                "SimpleTableModel: sort failed for column %s, key_field=%s: %s",
+                column,
+                key_field,
+                error,
             )
+            return
+
+        row_mapping = {
+            old_row: new_row for new_row, (old_row, _row) in enumerate(sorted_rows)
+        }
+        persistent_indexes = [
+            index
+            for index in self.persistentIndexList()
+            if index.isValid() and index.row() in row_mapping
+        ]
+        self.layoutAboutToBeChanged.emit()
+        self._rows = [row for _old_row, row in sorted_rows]
+        updated_indexes = [
+            self.index(row_mapping[index.row()], index.column())
+            for index in persistent_indexes
+        ]
+        self.changePersistentIndexList(persistent_indexes, updated_indexes)
         self.layoutChanged.emit()
+
+    @staticmethod
+    def _sort_value(value: Any) -> tuple[int, int | float | str, str]:
+        """Order nulls, numeric values, and text values without mixed-type errors."""
+        if value is None:
+            return 0, 0, ""
+        if isinstance(value, (int, float)):
+            return 1, value, ""
+        text = str(value)
+        return 2, text.casefold(), text
 
     def headerData(
         self,
