@@ -52,10 +52,15 @@ class DevelopmentConsoleHandler(logging.StreamHandler):
 
 
 # Define log directory and file paths
-BASE_PATH = FileUtils.normalize_path(Path().cwd())
 SRC_PATH = Path(__file__).resolve().parents[2]
 LOGGER_PATH = FileUtils.normalize_path(Path(__file__).resolve())
-LOG_DIR = Path("log")
+# Anchor the log directory to the application root (install/project dir), never to
+# the current working directory, so logs land in one place regardless of launcher.
+_MEIPASS = getattr(sys, "_MEIPASS", None)
+_APP_ROOT = (
+    Path(_MEIPASS) if isinstance(_MEIPASS, str) else Path(__file__).resolve().parents[4]
+)
+LOG_DIR = _APP_ROOT / "log"
 
 
 class LogUtil:
@@ -81,9 +86,9 @@ class LogUtil:
 
     DEFAULT_LOG_LEVEL = "info"
     MAX_BACKUPS = 5
-    ROTATION_PERIOD = "M"  # "D"  # Daily rotation
     MAX_BYTES = 10 * 1024 * 1024  # 10 MB
     LOG_FILE = LOG_DIR / "app.log"
+    _rotation_performed = False
 
     def __init__(self) -> None:
         """Initialize the LogUtil instance."""
@@ -158,7 +163,7 @@ class LogUtil:
         if full_path.find("MyVideoExplorer/") != -1:
             root_path = FileUtils.normalize_path(str(SRC_PATH))
         else:
-            root_path = str(BASE_PATH)
+            root_path = FileUtils.normalize_path(str(_APP_ROOT))
         root_path = FileUtils.normalize_path(root_path)
         if not root_path.endswith("/"):
             root_path += "/"
@@ -187,6 +192,11 @@ class LogUtil:
         self.log_level = self.ensure_log_level(level_str)
         effective_level = self.get_log_level_value(level_str or self.log_level)
         self._ensure_log_directory()
+        # Rotate once per process, at startup — never on the quit path, where the
+        # backup/prune/truncate I/O would block the GUI thread.
+        if not LogUtil._rotation_performed:
+            LogUtil._rotation_performed = True
+            self._rotate_previous_log()
 
         root_logger = self._get_root_logger()
         root_level = logging.DEBUG if IS_DEVELOPMENT else effective_level
@@ -233,19 +243,6 @@ class LogUtil:
         if self._file_handler is not None:
             self._file_handler.close()
 
-        # Configure file handler with daily rotation and backup limit
-
-        # not working with custom date named log
-        # self._file_handler = TimedRotatingFileHandler(
-        #     self.LOG_FILE,
-        #     when=self.ROTATION_PERIOD,
-        #     interval=1,
-        #     backupCount=self.MAX_BACKUPS,
-        #     encoding="utf-8",
-        #     utc=False,
-        #     delay=True,  # required else perms/timing issue
-        # )
-        # max size + custom cleanup()
         self._file_handler = RotatingFileHandler(
             self.LOG_FILE,
             maxBytes=self.MAX_BYTES,
@@ -280,7 +277,7 @@ class LogUtil:
             process = psutil.Process()
             mem_bytes = process.memory_info().rss
             return float(mem_bytes) / (1024 * 1024)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - optional psutil, any failure falls back
             self.error(f"psutil memory measurement failed: {e}")
 
         # Final fallback: return 0 MB if all methods fail
@@ -378,7 +375,7 @@ class LogUtil:
             # log as error so have context with errors
             # traceback already prepends: Traceback (most recent call last):
             self.error(f"{tb_str}")
-        except Exception as handler_exception:
+        except Exception as handler_exception:  # noqa: BLE001 - excepthook must not raise
             # If exception handling itself fails, write directly to file
             try:
                 log_file = self.LOG_FILE
@@ -390,51 +387,49 @@ class LogUtil:
                     f.write(f"Original exception: {exc_type.__name__}: {exc_value}\n")
                     f.write(traceback.format_exc())
                     f.write("\n")
-            except Exception:
+            except Exception:  # noqa: BLE001 - last-resort logging must not raise
                 pass  # Silently fail if we can't log
         finally:
             # Always flush to ensure data is written
             if self._file_handler:
                 try:
                     self._file_handler.flush()
-                except Exception:
+                except Exception:  # noqa: BLE001 - flush must not raise during logging
                     pass
 
+    def _rotate_previous_log(self) -> None:
+        """Prune old backups and fold the previous log into a dated backup."""
+        try:
+            log_dir = self._ensure_log_directory()
+            # Matches both rotated names (app.YYYY-MM-DD.log via _custom_namer)
+            # and dated backups (app-YYYYMMDD.log) written below.
+            backups = sorted(
+                log_dir.glob("app*log"), reverse=True, key=lambda p: p.stat().st_mtime
+            )
+            for old_backup in backups[self.MAX_BACKUPS :]:
+                try:
+                    old_backup.unlink()
+                except OSError as e:
+                    self.warning(f"Failed to delete old backup {old_backup}: {e}")
+
+            previous_log = Path(self.LOG_FILE)
+            if previous_log.exists():
+                date_str = dt.datetime.now(dt.UTC).astimezone().strftime("%Y%m%d")
+                backup_log = log_dir / f"app-{date_str}.log"
+                self.concat_files(
+                    [FileUtils.normalize_path(previous_log)],
+                    FileUtils.normalize_path(backup_log),
+                )
+                previous_log.open("w", encoding="utf-8").close()
+        except OSError as e:
+            # Best effort: never block startup or logging because of rotation I/O.
+            self.warning(f"Log rotation failed: {e}")
+
     def cleanup(self) -> None:
-        """Manage daily backups of a file, keeping up to max_backups."""
-
-        log_dir = LOG_DIR
-
-        # Keep only the max_backups most recent backups
-        # explicit set, since deleting files
-        pattern = "app*log"
-        backups = sorted(
-            log_dir.glob(pattern), reverse=True, key=lambda p: p.stat().st_mtime
-        )
-
-        for old_backup in backups[self.MAX_BACKUPS :]:
-            try:
-                # print(f"cleanup: old_backup.unlink {old_backup}")
-                old_backup.unlink()
-            except OSError as e:
-                self.warning(f"Failed to delete old backup {old_backup}: {e}")
-
-        """Close all handlers associated with this LogUtil instance."""
+        """Close the file handler; keep the quit path free of file I/O."""
         if self._file_handler:
             self._file_handler.close()
         self.remove_file_handler()
-
-        # date_str = datetime.datetime.now(datetime.UTC).astimezone().strftime("%Y%m%d-%H%M%S")
-        date_str = dt.datetime.now(dt.UTC).astimezone().strftime("%Y%m%d")
-        backup_log = LOG_DIR / f"app-{date_str}.log"
-        # shutil.move(self.LOG_FILE, LOG_DIR / f"app-{date_str}.log")
-        self.concat_files(
-            [FileUtils.normalize_path(self.LOG_FILE)],
-            FileUtils.normalize_path(backup_log),
-        )
-
-        # self.LOG_FILE.unlink()
-        self.LOG_FILE.open("w", encoding="utf-8").close()
 
     def concat_files(self, source_files: list[str], destination_file: str) -> None:
         destination_path = Path(destination_file)

@@ -192,7 +192,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
                 if self.play_history and self.media_file_path
                 else None
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not load play history for {self.media_file_path}: {error}"
             )
@@ -276,7 +276,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
         try:
             saved = self.play_history.set_qty_played(self.media_file_path, qty_played)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not save play count for {self.media_file_path}: {error}"
             )
@@ -315,7 +315,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         )
         try:
             saved = self.play_history.set_last_played(self.media_file_path, last_played)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not save last-played date for {self.media_file_path}: {error}"
             )
@@ -351,7 +351,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
                 if self.play_history and self.media_file_path
                 else None
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not reload play history for {self.media_file_path}: {error}"
             )
@@ -369,7 +369,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
         try:
             tags = self.tag_store.get_tags(self.media_file_path)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not load tags for {self.media_file_path}: {error}"
             )
@@ -410,7 +410,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
             return
         try:
             saved = self.tag_store.set_tags(self.media_file_path, updated_tags)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not save tags for {self.media_file_path}: {error}"
             )
@@ -446,7 +446,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
             return
         try:
             saved = self.tag_store.set_tags(self.media_file_path, updated_tags)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(
                 f"Could not save tags for {self.media_file_path}: {error}"
             )

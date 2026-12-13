@@ -27,11 +27,11 @@ def _enable_operation_workers(container):
     handler.log_util = container.log_util
     handler.media_nav_search_service = container.media_nav_search_service
     container.operation_coordinator = AppOperationCoordinator(
-        on_search_started=handler._on_media_nav_search_started,
-        on_search_result=handler._on_media_nav_search_result,
-        on_search_error=handler._on_media_nav_search_error,
-        on_playlist_result=handler._on_filtered_playlist_result,
-        on_playlist_error=handler._on_filtered_playlist_error,
+        on_search_started=handler.on_media_nav_search_started,
+        on_search_result=handler.on_media_nav_search_result,
+        on_search_error=handler.on_media_nav_search_error,
+        on_playlist_result=handler.on_filtered_playlist_result,
+        on_playlist_error=handler.on_filtered_playlist_error,
         log_error=container.log_util.error,
         parent=container.window,
     )
@@ -55,7 +55,7 @@ def test_search_results_preserve_current_folder_when_present(qtbot):
         results_populated.set()
     )
 
-    container.interaction_handler._on_media_nav_search_requested(criteria)
+    container.interaction_handler.on_media_nav_search_requested(criteria)
     qtbot.waitUntil(results_populated.is_set)
 
     container.folder_list.populate_view.assert_called_once_with(items)
@@ -108,7 +108,7 @@ def test_enqueue_playlist_uses_filtered_video_results(configured_player, qtbot):
         playlist_enqueued.set()
     )
 
-    container.interaction_handler._enqueue_filtered_playlist()
+    container.interaction_handler.enqueue_filtered_playlist()
     qtbot.waitUntil(playlist_enqueued.is_set)
 
     filters = [
@@ -162,7 +162,7 @@ def test_enqueue_playlist_intersects_visible_folders_with_quick_search_matches(q
         playlist_enqueued.set()
     )
 
-    container.interaction_handler._enqueue_filtered_playlist()
+    container.interaction_handler.enqueue_filtered_playlist()
     qtbot.waitUntil(playlist_enqueued.is_set)
 
     container.media_nav_search_service.matching_file_paths.assert_called_once_with(
@@ -190,7 +190,7 @@ def test_enqueue_playlist_with_no_visible_results_uses_an_empty_list(qtbot):
         playlist_enqueued.set()
     )
 
-    container.interaction_handler._enqueue_filtered_playlist()
+    container.interaction_handler.enqueue_filtered_playlist()
     qtbot.waitUntil(playlist_enqueued.is_set)
 
     container.video_player.enqueue_video_paths.assert_called_once_with([])
@@ -249,7 +249,7 @@ def test_media_navigation_search_runs_database_query_off_ui_thread(qtbot):
     criteria = MediaNavSearchCriteria(query="movie")
 
     try:
-        container.interaction_handler._on_media_nav_search_requested(criteria)
+        container.interaction_handler.on_media_nav_search_requested(criteria)
         qtbot.waitUntil(lambda: bool(query_threads and ui_threads), timeout=3000)
         assert query_threads[0] != get_ident()
         assert ui_threads == [get_ident()]
@@ -277,7 +277,7 @@ def test_playlist_database_query_runs_off_ui_thread(qtbot):
     )
 
     try:
-        container.interaction_handler._enqueue_filtered_playlist()
+        container.interaction_handler.enqueue_filtered_playlist()
         qtbot.waitUntil(lambda: bool(query_threads and ui_threads), timeout=3000)
         assert query_threads[0] != get_ident()
         assert ui_threads == [get_ident()]
@@ -304,11 +304,11 @@ def test_stale_media_search_result_does_not_replace_newer_results(qtbot):
     container.media_nav_search_service.search.side_effect = search
 
     try:
-        container.interaction_handler._on_media_nav_search_requested(
+        container.interaction_handler.on_media_nav_search_requested(
             MediaNavSearchCriteria(query="old")
         )
         assert first_started.wait(1)
-        container.interaction_handler._on_media_nav_search_requested(
+        container.interaction_handler.on_media_nav_search_requested(
             MediaNavSearchCriteria(query="new")
         )
         qtbot.waitUntil(lambda: container.folder_list.populate_view.called)
@@ -340,12 +340,12 @@ def test_normal_filter_results_clear_superseded_search_status(qtbot):
     )
 
     try:
-        container.interaction_handler._on_media_nav_search_requested(
+        container.interaction_handler.on_media_nav_search_requested(
             MediaNavSearchCriteria(query="movie")
         )
         assert query_started.wait(1)
 
-        container.interaction_handler._on_filtered_items([])
+        container.interaction_handler.on_filtered_items([])
 
         container.folder_list.media_nav_search.show_error.assert_called_with("")
         assert container.interaction_handler._active_media_nav_search_criteria is None
@@ -382,9 +382,9 @@ def test_stale_playlist_query_does_not_enqueue_after_newer_request(qtbot):
     container.settings.settings_data_model.video_player_configs = []
 
     try:
-        container.interaction_handler._enqueue_filtered_playlist()
+        container.interaction_handler.enqueue_filtered_playlist()
         assert first_started.wait(1)
-        container.interaction_handler._enqueue_filtered_playlist()
+        container.interaction_handler.enqueue_filtered_playlist()
         qtbot.waitUntil(lambda: container.video_player.enqueue_video_paths.called)
         release_first.set()
         qtbot.waitUntil(
@@ -410,7 +410,7 @@ def test_operation_worker_errors_are_reported_on_ui_thread(qtbot):
     )
 
     try:
-        container.interaction_handler._on_media_nav_search_requested(
+        container.interaction_handler.on_media_nav_search_requested(
             MediaNavSearchCriteria(query="movie")
         )
         qtbot.waitUntil(lambda: bool(error_threads))
@@ -435,7 +435,7 @@ def test_shutdown_cancels_in_flight_search_without_updating_widgets(qtbot):
         )[-1]
     )
 
-    container.interaction_handler._on_media_nav_search_requested(
+    container.interaction_handler.on_media_nav_search_requested(
         MediaNavSearchCriteria(query="movie")
     )
     assert query_started.wait(1)
@@ -460,7 +460,7 @@ def test_shutdown_waits_for_worker_after_grace_timeout(monkeypatch):
             [],
         )[-1]
     )
-    container.interaction_handler._on_media_nav_search_requested(
+    container.interaction_handler.on_media_nav_search_requested(
         MediaNavSearchCriteria(query="movie")
     )
     assert query_started.wait(1)

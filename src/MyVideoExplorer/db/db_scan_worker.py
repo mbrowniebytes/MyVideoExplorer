@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-import re
 from pathlib import Path
 from time import sleep
 from typing import Any
@@ -13,6 +12,7 @@ from MyVideoExplorer.app.app_environment import IS_DEVELOPMENT
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_scan import DbScanUtil
 from MyVideoExplorer.lang.lang_loader import LangLoader
+from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
@@ -214,21 +214,11 @@ class ScanWorker(QThread):
         except InterruptedError:
             self.cancelled.emit()
             return
-        except Exception as exc:  # pragma: no cover - surfaced via UI dialog
+        except Exception as exc:  # noqa: BLE001 - worker boundary, surfaced via UI dialog
             self.error.emit(self._format_error(exc))
         finally:
             self.scan_completed.emit()
 
     def _get_db_path(self):
-        label = str(self.media_config.get("label", "")).strip()
-        if label == "":
-            label = "media"
-
-        safe_label = re.sub(r"[^a-zA-Z0-9_.\-\s]", "_", label)
-        safe_label = re.sub(r"\s+", " ", safe_label).strip()
-        safe_label = safe_label.strip(" ._-")
-        if safe_label in {"", ".", ".."}:
-            safe_label = "media"
-
-        # Return path using POSIX separator so DB filenames use '/' even on Windows
-        return f"db/media_{safe_label}.db"
+        # Single source of truth for media DB naming lives in the db domain layer.
+        return get_media_db_filename(self.media_config.get("label", ""))

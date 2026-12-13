@@ -39,17 +39,17 @@ htmlcov/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-test/log/*
-test/cfg/*
-test/tmp/*
+test/log/
+test/cfg/
+test/tmp/
 
 # ai
-.junie/*
-.lumo/*
-doc/reviews/folders
+.junie/
+.lumo/
+doc/reviews/
 
 # ci/cd
-.github/*
+.github/
 !.github/workflows/ci.yaml
 
 # local
@@ -65,5 +65,3 @@ utils/ffmpeg/
 cfg/settings*.json
 cfg/backups/settings*.json
 log/*.log
-
-

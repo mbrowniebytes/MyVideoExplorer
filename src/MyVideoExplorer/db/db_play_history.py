@@ -8,6 +8,7 @@ from typing import Any
 import duckdb
 
 from MyVideoExplorer.db.db_migrations import DbMigrations
+from MyVideoExplorer.db.db_transaction import transaction
 from MyVideoExplorer.db.models.play_history import PlayHistory
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
@@ -85,14 +86,11 @@ class DbPlayHistory:
             return False
 
         DbMigrations(db_path).run_migrations()
-        with duckdb.connect(self.path_utils.normalize_path(db_path)) as con:
-            con.begin()
-            try:
-                updated = con.execute(query, parameters).fetchone()
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+        with (
+            duckdb.connect(self.path_utils.normalize_path(db_path)) as con,
+            transaction(con),
+        ):
+            updated = con.execute(query, parameters).fetchone()
 
         return updated is not None
 

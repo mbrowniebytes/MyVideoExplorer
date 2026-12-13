@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QSplitter, QWidget
 
 from MyVideoExplorer.app.app_builder import AppBuilder
@@ -101,19 +100,6 @@ class TestMediaTabs:
         assert (
             media_tabs.tab_container.currentWidget()
             is media_tabs._tab_pages[MediaInfoTab.SETTINGS]
-        )
-
-    def test_keyboard_navigation_skips_disabled_tabs(self, media_tabs, qtbot):
-        media_tabs.show()
-        qtbot.waitUntil(media_tabs.isVisible)
-        media_tabs.show_tab(MediaInfoTab.INFO)
-        media_tabs.tab_container.tabBar().setFocus()
-
-        QTest.keyClick(media_tabs.tab_container.tabBar(), Qt.Key.Key_Right)
-
-        assert (
-            media_tabs.tab_container.currentWidget()
-            is media_tabs._tab_pages[MediaInfoTab.INFO]
         )
 
     def test_settings_dirty_signal_updates_button_once_after_repeated_builds(

@@ -43,7 +43,7 @@ class ComparePageWorker(QThread):
         if connection is not None:
             try:
                 connection.interrupt()
-            except Exception:
+            except Exception:  # noqa: BLE001 - best-effort interrupt on cancel
                 pass
 
     def run(self) -> None:
@@ -65,7 +65,7 @@ class ComparePageWorker(QThread):
             finally:
                 self._connection = None
                 connection.close()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - worker boundary, emits to UI
             if not self.isInterruptionRequested():
                 self.error = str(error)
                 self.page_failed.emit(self.request_id, self.error)
@@ -117,7 +117,7 @@ class CompareWorker(QThread):
                 self._compare_db_path,
             )
             self.progress.emit(1, 1, "Comparison complete.")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - worker boundary, reports to UI
             self.error = str(e)
         else:
             self.result_count = count

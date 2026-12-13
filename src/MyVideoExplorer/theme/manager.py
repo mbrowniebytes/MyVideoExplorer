@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextvars import ContextVar, Token
 from typing import Any
 
@@ -31,9 +32,57 @@ from MyVideoExplorer.theme.style.style_combo import StyleCombo
 from MyVideoExplorer.theme.style.style_list import StyleList
 from MyVideoExplorer.theme.style.style_tab import StyleTab
 
+_logger = logging.getLogger(__name__)
+
 _ACTIVE_THEME_MANAGER: ContextVar[ThemeManager | None] = ContextVar(
     "active_theme_manager", default=None
 )
+
+# Per-manager QSS caches, keyed by (factory name, config key).
+# A config key captures the dataclass values that drive QSS generation; widgets are
+# re-styled only when the config actually changes, so a refresh with an unchanged
+# config skips regenerating thousands of identical stylesheets.
+_QSS_CONFIG_FIELDS = (
+    "font_family_default",
+    "font_size_base",
+    "indent_indicator",
+    "color_background_main",
+    "color_background_section",
+    "color_background_gradient",
+    "color_surface_primary",
+    "color_surface_alternate",
+    "color_surface_disabled",
+    "color_text_primary",
+    "color_text_muted",
+    "color_text_secondary",
+    "color_text_field_value",
+    "color_border_default",
+    "color_border_highlight",
+    "color_border_icon",
+    "color_interaction_hover",
+    "color_interaction_pressed",
+    "color_interaction_selected",
+    "color_interaction_selected_text",
+    "color_interaction_pixmap",
+    "color_scrollbar_background",
+    "color_scrollbar_handle",
+    "color_scrollbar_handle_hover",
+    "color_section_divider",
+    "size_border_radius_standard",
+    "padding_list_item_vertical",
+    "padding_list_item_horizontal",
+    "margin_list_item_vertical",
+    "margin_list_item_horizontal",
+    "padding_button_small_v",
+    "padding_button_small_h",
+    "padding_button_standard_v",
+    "padding_button_standard_h",
+)
+
+
+def _config_qss_key(config: ThemeConfig) -> tuple:
+    """Hashable fingerprint of the config fields that drive QSS generation."""
+    return tuple(getattr(config, field) for field in _QSS_CONFIG_FIELDS)
 
 
 def get_active_theme_manager() -> ThemeManager | None:
@@ -52,6 +101,22 @@ class ThemeManager:
         self._current_hook_widget: QWidget | None = None
         self._last_font_size: int | None = None
         self._inherited_default_font: QFont | None = None
+        self._qss_cache: dict[tuple, str] = {}
+        self._qss_cache_key: tuple | None = None
+        self._config_fingerprint: tuple | None = None
+
+    def _cached_qss(self, factory_name: str, factory) -> str:
+        """Return QSS from cache for the current config, generating it once."""
+        key = _config_qss_key(self._context_config())
+        if key != self._qss_cache_key:
+            self._qss_cache.clear()
+            self._qss_cache_key = key
+        cache_key = (factory_name,)
+        cached = self._qss_cache.get(cache_key)
+        if cached is None:
+            cached = factory(self._context_config())
+            self._qss_cache[cache_key] = cached
+        return cached
 
     @property
     def is_refreshing(self) -> bool:
@@ -82,6 +147,12 @@ class ThemeManager:
         self._refreshed_widgets.clear()
         token: Token[ThemeManager | None] = _ACTIVE_THEME_MANAGER.set(self)
         try:
+            # Fingerprint of everything that drives styling: widgets stamped with
+            # this fingerprint are already correctly styled and may be skipped.
+            self._config_fingerprint = (
+                _config_qss_key(self.config),
+                self.config.font_size_base,
+            )
             app = self.app or QApplication.instance()
             self._inherited_default_font = (
                 app.font() if isinstance(app, QApplication) else None
@@ -95,7 +166,7 @@ class ThemeManager:
             if root_widget is None:
                 if self.app:
                     self.app.setFont(font)
-                    app_qss = StyleApp.get_app_qss(self.config)
+                    app_qss = self._cached_qss("app", StyleApp.get_app_qss)
                     self.app.setStyleSheet(app_qss)
                     for widget in self.app.topLevelWidgets():
                         widget.setStyleSheet(app_qss)
@@ -105,10 +176,11 @@ class ThemeManager:
                 # apply the FULL app QSS to it if it's already inherited,
                 # StyleApp.get_app_qss might be too heavy for small widgets.
                 # However, for now we keep existing behavior but optimized.
-                root_widget.setStyleSheet(StyleApp.get_app_qss(self.config))
+                root_widget.setStyleSheet(self._cached_qss("app", StyleApp.get_app_qss))
                 self._refresh_recursive(root_widget, font, is_root=True)
         except Exception as e:
-            raise RuntimeError(f"Error in refresh_theme: {e}")
+            _logger.exception("refresh_theme failed")
+            raise RuntimeError(f"Error in refresh_theme: {e}") from e
 
         finally:
             self._refreshing = False
@@ -123,7 +195,19 @@ class ThemeManager:
         if not widget or id(widget) in self._refreshed_widgets:
             return
 
+        # Fast path: a widget already styled with the current config fingerprint
+        # keeps its fonts/stylesheets — its whole subtree is up to date.
+        widget_fingerprint = widget.property("_theme_config_fingerprint")
+        if (
+            not is_root
+            and widget_fingerprint is not None
+            and tuple(widget_fingerprint) == self._config_fingerprint
+        ):
+            self._refreshed_widgets.add(id(widget))
+            return
+
         self._refreshed_widgets.add(id(widget))
+        widget.setProperty("_theme_config_fingerprint", self._config_fingerprint)
         self._apply_widget_font(widget, font, force_base=is_root)
         self.apply_standard_widget_styles(widget)
 
@@ -261,15 +345,15 @@ class ThemeManager:
         """Safely fetch icons with a fallback to a folder icon if the name is missing."""
         try:
             return qta.icon(name, **kwargs)
-        except Exception:
+        except Exception:  # noqa: BLE001 - qta raises varied errors for unknown names
             try:
                 return qta.icon("fa6s.folder", **kwargs)
-            except Exception:
+            except Exception:  # noqa: BLE001 - final fallback must not raise
                 return QIcon()
 
     # Focused Widget Setup Helpers
     def setup_list_widget(self, widget: QListWidget) -> None:
-        widget.setStyleSheet(StyleList.get_list_qss(self._context_config()))
+        widget.setStyleSheet(self._cached_qss("list", StyleList.get_list_qss))
         widget.setAlternatingRowColors(True)
 
         widget.setIconSize(
@@ -280,43 +364,50 @@ class ThemeManager:
         )
 
     def setup_combo_box(self, widget: QComboBox) -> None:
-        widget.setStyleSheet(StyleCombo.get_combo_qss(self._context_config()))
+        widget.setStyleSheet(self._cached_qss("combo", StyleCombo.get_combo_qss))
 
     def setup_checkbox(self, widget: QCheckBox) -> None:
-        widget.setStyleSheet(StyleCheckbox.get_checkbox_style(self._context_config()))
+        widget.setStyleSheet(
+            self._cached_qss("checkbox", StyleCheckbox.get_checkbox_style)
+        )
         widget.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def setup_tabs(self, widget: QTabBar) -> None:
-        widget.setStyleSheet(StyleTab.get_tabs_qss(self._context_config()))
+        widget.setStyleSheet(self._cached_qss("tabs", StyleTab.get_tabs_qss))
         widget.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def setup_tab_widget(self, widget: QTabWidget) -> None:
-        widget.setStyleSheet(StyleTab.get_tabs_qss(self._context_config()))
+        widget.setStyleSheet(self._cached_qss("tabs", StyleTab.get_tabs_qss))
 
     def setup_button(self, widget: QAbstractButton | QSpinBox) -> None:
-        config = self._context_config()
         widget.setCursor(Qt.CursorShape.PointingHandCursor)
         if isinstance(widget, (QPushButton, QToolButton)):
             if widget.property("preserve_custom_style"):
                 return
+            # Property-driven contract: widgets opt into a QSS role explicitly.
+            # objectName remains part of the QSS selector for toggle buttons.
+            role = widget.property("theme_button_role")
+            if role == "toggle":
+                widget.setStyleSheet(
+                    self._cached_qss(
+                        f"toggle:{widget.objectName()}",
+                        lambda c: StyleButton.get_toggle_button_qss(
+                            c, widget.objectName()
+                        ),
+                    )
+                )
+                return
+            if role == "small":
+                widget.setStyleSheet(
+                    self._cached_qss("small_button", StyleButton.get_small_button_qss)
+                )
+                return
             if widget.property("action_button"):
                 action_style_sheet = getattr(widget, "action_style_sheet", None)
                 if callable(action_style_sheet):
-                    widget.setStyleSheet(action_style_sheet(config))
+                    widget.setStyleSheet(action_style_sheet(self._context_config()))
                 return
-            object_name = widget.objectName()
-            if object_name in ("meta_column_toggle", "nfo_column_toggle"):
-                widget.setStyleSheet(
-                    StyleButton.get_toggle_button_qss(config, object_name)
-                )
-                return
-            if object_name in (
-                "media_info_toolbar_toggle_button",
-                "media_info_toolbar_play_button",
-            ):
-                widget.setStyleSheet(StyleButton.get_small_button_qss(config))
-            else:
-                widget.setStyleSheet(StyleButton.get_button_qss(config))
+            widget.setStyleSheet(self._cached_qss("button", StyleButton.get_button_qss))
 
     def setup_input_widget(self, widget: QPlainTextEdit | QLineEdit) -> None:
         if isinstance(widget, QPlainTextEdit):

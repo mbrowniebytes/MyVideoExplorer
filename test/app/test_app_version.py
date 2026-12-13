@@ -8,18 +8,13 @@ from MyVideoExplorer.app import app_version
 class TestAppVersion:
     """Verify that the version module reads and exposes the package version correctly."""
 
-    def test_version_should_not_be_empty(self) -> None:
-        assert app_version.__version__
-        assert app_version.__version__ != ""
-
-    def test_version_should_not_be_dev_when_installed(self) -> None:
-        # Since the package is installed in editable mode, version should resolve
-        assert app_version.__version__ != "dev"
-
     def test_metadata_should_contain_version(self) -> None:
         metadata = app_version.get_app_metadata()
         assert "app_version" in metadata
         assert metadata["app_version"] == app_version.__version__
+        # Editable install resolves a real version, not the fallback.
+        assert app_version.__version__
+        assert app_version.__version__ != "dev"
 
     def test_fallback_to_dev_when_package_not_found(self) -> None:
         # Simulate PackageNotFoundError to verify fallback behavior

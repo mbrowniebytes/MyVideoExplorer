@@ -24,6 +24,7 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     decode_tag_filter_value,
     parse_last_played_filter_value,
     parse_qty_filter_value,
+    sql_operator,
     tag_filter_requires_all_exact,
     validate_filter_criteria,
 )
@@ -82,7 +83,9 @@ class DbFilter:
             end = date(prev_year, 12, 31)
             return "last_played >= ? AND last_played <= ?", [start, end]
         if criterion.operator is not None and criterion.value is not None:
-            return f"last_played {criterion.operator} ?", [criterion.value]
+            return f"last_played {sql_operator(criterion.operator)} ?", [
+                criterion.value
+            ]
         return None
 
     @staticmethod
@@ -101,7 +104,7 @@ class DbFilter:
         if criterion is None:
             return None
         return (
-            f"coalesce(qty_played, 0) {criterion.operator} ?",
+            f"coalesce(qty_played, 0) {sql_operator(criterion.operator)} ?",
             [criterion.value],
         )
 
@@ -239,7 +242,7 @@ class DbFilter:
                                 op, year_int = "=", int(text)
                             else:
                                 continue
-                            type_conditions.append(f"year {op} ?")
+                            type_conditions.append(f"year {sql_operator(op)} ?")
                             parameters.append(year_int)
                         except ValueError:
                             continue

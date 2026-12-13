@@ -50,6 +50,7 @@ target-version = "py315"
 [tool.ruff.lint]
 # https://pydevtools.com/handbook/how-to/how-to-configure-recommended-ruff-defaults/
 extend-select = [
+    "BLE", # Blind excepts must be annotated with a justification (BLE001)
     "C4", # Catch incorrect use of comprehensions, dict, list, etc
     "E", # PyCodeStyle errors
     "F", # Pyflakes rules
@@ -69,7 +70,6 @@ extend-select = [
     # "TD", # Be diligent with TODO comments
 ]
 ignore = [
-    "BLE001", # Do not catch blind exception: `Exception`
     "E501", # line-too-long
     "PIE790", # Unnecessary `pass` statement
     "RET504", # Unnecessary assignment to `text` before `return` statement

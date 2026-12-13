@@ -24,6 +24,7 @@ from MyVideoExplorer.settings.settings_worker_lifecycle import (
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.layouts.right_aligned_tab_bar import RightAlignedTabBar
 
@@ -312,7 +313,7 @@ class Settings(QWidget, ThemableMixin):
             return False
         try:
             self.settings_data_model.save_settings()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - surface failure to user in UI
             self._app_settings_tab._show_save_failure(error)
             for tab in self.managed_tabs:
                 tab.highlight_save_button()
@@ -326,7 +327,7 @@ class Settings(QWidget, ThemableMixin):
         self._check_all_tabs_saved()
         return True
 
-    def open_add_filter(self, filters: list[dict[str, str]]) -> None:
+    def open_add_filter(self, filters: list[FilterCriterion]) -> None:
         """Open the filter editor without exposing the settings tab layout."""
         self._ensure_built()
         assert self._filter_settings_tab is not None

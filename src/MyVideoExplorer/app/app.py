@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -9,6 +11,8 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.app.app_builder import AppBuilder
 from MyVideoExplorer.app.app_container import AppContainer
 from MyVideoExplorer.app.app_state_handler import AppStateHandler
+
+_logger = logging.getLogger(__name__)
 
 
 class App:
@@ -39,7 +43,12 @@ class App:
         for close_action in (self.container.close, self.state_handler.close):
             try:
                 close_action()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - quit-path error collection
                 errors.append(error)
         if errors:
+            for err in errors:
+                try:
+                    _logger.error("Close step failed: %s: %s", type(err).__name__, err)
+                except Exception:  # noqa: BLE001 - quit-path logging must not raise
+                    pass
             raise ExceptionGroup("Failed to close application resources", errors)

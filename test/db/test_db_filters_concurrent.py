@@ -92,7 +92,7 @@ def test_concurrent_mark_manual_items_stale_should_not_raise_connection_error(
         try:
             result = store.mark_manual_items_stale(media_folder)
             results.append(result)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - concurrency test collects all errors
             errors.append(exc)
 
     threads = [

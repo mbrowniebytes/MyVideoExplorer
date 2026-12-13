@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 from PySide6.QtWidgets import QToolButton
 
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
@@ -64,21 +65,30 @@ def test_tag_picker_dialog_set_data_and_signals(qtbot, monkeypatch):
     tag_created.assert_called_with("SciFi")
 
 
-def test_tag_picker_dialog_allow_create_false(qtbot):
-    dialog = TagPickerDialog(allow_create=False)
+@pytest.mark.parametrize(
+    ("attr", "flag"),
+    [
+        ("new_tag_edit", "allow_create"),
+        ("create_button", "allow_create"),
+        ("allow_remove", "allow_delete"),
+    ],
+)
+def test_tag_picker_dialog_flags_disable_features(qtbot, attr, flag):
+    """Disabled features must not construct their widgets."""
+    if flag == "allow_create":
+        dialog = TagPickerDialog(allow_create=False)
+    else:
+        dialog = TagPickerDialog(allow_delete=False)
     qtbot.addWidget(dialog)
 
-    assert dialog.new_tag_edit is None
-    assert dialog.create_button is None
-    assert dialog.allow_create is False
+    assert getattr(dialog, flag) is False
+    if attr in ("new_tag_edit", "create_button"):
+        assert getattr(dialog, attr) is None
 
 
-def test_tag_picker_dialog_allow_delete_false(qtbot):
+def test_tag_picker_dialog_allow_delete_false_hides_remove_buttons(qtbot):
     dialog = TagPickerDialog(allow_delete=False)
     qtbot.addWidget(dialog)
-
-    assert dialog.allow_delete is False
-    assert dialog.allow_remove is False
 
     dialog.set_data(
         tags=["Action"],

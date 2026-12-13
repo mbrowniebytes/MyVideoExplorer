@@ -57,7 +57,7 @@ def test_controller_output_signals_should_reach_interaction_handler():
         "signals"
     ].selected_folder_changed.connect.call_args.args[0]
     selected_folder_slot(SimpleNamespace(data="/media/Movies"))
-    components["interaction_handler"]._on_folder_selected.assert_called_once_with(
+    components["interaction_handler"].on_folder_selected.assert_called_once_with(
         "/media/Movies"
     )
 
@@ -80,15 +80,15 @@ def test_component_signals_should_connect_to_interaction_handler():
     components[
         "folder_list"
     ].media_nav_search_requested.connect.assert_called_once_with(
-        handler._on_media_nav_search_requested
+        handler.on_media_nav_search_requested
     )
     components[
         "folder_list"
     ].enqueue_playlist_requested.connect.assert_called_once_with(
-        handler._enqueue_filtered_playlist
+        handler.enqueue_filtered_playlist
     )
     components["folder_nav"].enqueue_playlist_requested.connect.assert_called_once_with(
-        handler._enqueue_filtered_playlist
+        handler.enqueue_filtered_playlist
     )
     components[
         "image_list_view"
@@ -101,5 +101,5 @@ def test_video_launch_failure_should_route_to_interaction_handler():
     wiring.wire_all_signals()
 
     components["video_player"].video_launch_failed.connect.assert_called_once_with(
-        components["interaction_handler"]._on_video_launch_failed
+        components["interaction_handler"].on_video_launch_failed
     )

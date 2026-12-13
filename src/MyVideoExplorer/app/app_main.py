@@ -40,7 +40,7 @@ def _load_application_icon() -> QIcon | None:
         if icon.isNull():
             raise ValueError("unsupported or invalid image data")
         return icon
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - optional asset must not break startup
         _logger.warning(
             "Unable to load optional application icon %s: %s", icon_path, exc
         )
@@ -61,7 +61,7 @@ def _emergency_log(
             fallback_traceback = "".join(traceback.format_exception(error))
         elif exc_info:
             fallback_traceback = traceback.format_exc()
-    except Exception:
+    except Exception:  # noqa: BLE001 - emergency logging must never raise
         pass
 
     try:
@@ -73,7 +73,7 @@ def _emergency_log(
             if fallback_traceback:
                 f.write(fallback_traceback)
                 f.write("\n")
-    except Exception:
+    except Exception:  # noqa: BLE001 - emergency logging must never raise
         # Nothing we can reasonably do if emergency logging fails
         pass
 
@@ -84,8 +84,24 @@ def _emergency_log(
                 sys.stdout.write(fallback_traceback)
                 sys.stdout.write("\n")
             sys.stdout.flush()
-        except Exception:
+        except Exception:  # noqa: BLE001 - emergency logging must never raise
             pass
+
+
+def _summarize_cleanup_errors(errors: list[Exception]) -> str:
+    """Flatten (possibly nested) ExceptionGroups into one compact digest line."""
+    flat: list[str] = []
+
+    def walk(err: BaseException, prefix: str) -> None:
+        if isinstance(err, BaseExceptionGroup):
+            for sub in err.exceptions:
+                walk(sub, f"{prefix}{err.message}: ")
+        else:
+            flat.append(f"{prefix}{type(err).__name__}: {err}")
+
+    for err in errors:
+        walk(err, "")
+    return "; ".join(flat)
 
 
 def _report_startup_error(error: Exception, container: AppContainer | None) -> None:
@@ -106,7 +122,7 @@ def _report_startup_error(error: Exception, container: AppContainer | None) -> N
             },
         )
         container.log_util.error(formatted_traceback)
-    except Exception as logging_error:
+    except Exception as logging_error:  # noqa: BLE001 - fall back to emergency log
         _emergency_log(
             f"Logging during exception failed: {logging_error}",
             error=error,
@@ -186,7 +202,7 @@ def run() -> int:
 
         # Run the event loop integrated with asyncio
         exit_code = _run_event_loop()
-    except Exception as error:  # pragma: no cover - top-level guard
+    except Exception as error:  # noqa: BLE001 - top-level startup guard
         startup_error = error
         _report_startup_error(error, container)
 
@@ -194,7 +210,7 @@ def run() -> int:
         if app_instance is not None:
             try:
                 app_instance.close()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - quit-path error collection
                 cleanup_errors.append(error)
         else:
             for close_action in (
@@ -203,25 +219,25 @@ def run() -> int:
             ):
                 try:
                     close_action()
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - quit-path error collection
                     cleanup_errors.append(error)
     elif startup_log_util is not None:
         try:
             startup_log_util.close()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - quit-path error collection
             cleanup_errors.append(error)
 
     if loading_ctrl is not None and qapp is not None and not splash_removal_started:
         try:
             loading_ctrl.remove(None, qapp, duration=0)
             qapp.processEvents()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - quit-path error collection
             cleanup_errors.append(error)
 
     if updates_disabled and window is not None:
         try:
             window.setUpdatesEnabled(True)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - quit-path error collection
             cleanup_errors.append(error)
 
     if container is not None:
@@ -248,6 +264,8 @@ def run() -> int:
             if len(cleanup_errors) == 1
             else ExceptionGroup("Application cleanup failed", cleanup_errors)
         )
+        summary = _summarize_cleanup_errors(cleanup_errors)
+        _emergency_log(f"Application cleanup failed: {summary}", error=cleanup_error)
         _report_startup_error(cleanup_error, container)
         if IS_DEVELOPMENT:
             raise cleanup_error.with_traceback(cleanup_error.__traceback__)

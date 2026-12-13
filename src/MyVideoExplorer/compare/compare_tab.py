@@ -321,7 +321,7 @@ class CompareTab(SettingsBaseTab):
             self._query_error_label.setVisible(False)
             if self.log_util:
                 self.log_util.info(f"Imported compare database: {dest}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - user-triggered import, surfaces in UI
             if self.log_util:
                 self.log_util.error(f"Failed to import database: {e}")
             self._query_error_label.setText(

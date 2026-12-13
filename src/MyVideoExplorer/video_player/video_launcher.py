@@ -16,8 +16,17 @@ from pathlib import Path
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 
-CAPTURE_PLAYER_OUTPUT = False
+# Debug aid: capture player stdout/stderr and the exit code, and wait for the
+# player to exit before returning. Disabled by default because waiting blocks the
+# launch coroutine until the user closes the player. Override without a code edit
+# by setting MYVIDEOEXPLORER_CAPTURE_PLAYER_OUTPUT=1 in the environment.
+CAPTURE_PLAYER_OUTPUT = os.environ.get(
+    "MYVIDEOEXPLORER_CAPTURE_PLAYER_OUTPUT", ""
+).lower() in ("1", "true", "yes")
 IS_WINDOWS = os.name == "nt"
+# GUI apps on Windows get a console attached to console-based players unless
+# CREATE_NO_WINDOW suppresses it; GUI players are unaffected by this flag.
+WINDOWS_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PLAYLIST_RETENTION_SECONDS = 30 * 24 * 60 * 60
 WINDOWS_COMMAND_LIMIT = 30_000
 POSIX_COMMAND_LIMIT = 128 * 1024
@@ -201,7 +210,7 @@ class VideoLauncher:
                 clean_environment=True,
                 capture_output=CAPTURE_PLAYER_OUTPUT,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - launch must not crash caller, returns outcome
             self.log_util.error(
                 f"Failed to launch configured player '{executable}': {e}"
             )
@@ -328,7 +337,7 @@ class VideoLauncher:
             if not outcome.started:
                 self._remove_playlist(playlist_path)
             return outcome
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - launch must not crash caller, returns outcome
             self.log_util.error(f"Failed to launch player with playlist: {e}")
             if playlist_path is not None:
                 self._remove_playlist(playlist_path)
@@ -405,7 +414,7 @@ class VideoLauncher:
             if error is not None:
                 self.log_util.error(error)
             return LaunchOutcome(started, error, return_code)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - subprocess spawning raises varied errors
             self.log_util.error(f"Failed to launch process '{command[0]}': {e}")
             return LaunchOutcome(started, str(e), return_code)
 
@@ -427,5 +436,10 @@ class VideoLauncher:
             output, _ = process.communicate()
             return output, process.returncode
 
-        subprocess.Popen(command, env=process_env, cwd=cwd)
+        subprocess.Popen(
+            command,
+            env=process_env,
+            cwd=cwd,
+            creationflags=WINDOWS_CREATE_NO_WINDOW,
+        )
         return None, None

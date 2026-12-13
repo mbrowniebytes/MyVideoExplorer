@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import shutil
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -17,13 +16,43 @@ from MyVideoExplorer.db.db_filters import (
     _UnsetValue,
 )
 from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
+from MyVideoExplorer.settings import settings_state_helpers
 from MyVideoExplorer.settings.settings_filter_import import (
     load_playlists_from_json,
     migrate_legacy_filters,
 )
 from MyVideoExplorer.settings.settings_media_db import (
-    rename_media_database_file,
-    same_media_database_path,
+    get_db_path,
+    rename_db_for_media_config,
+    sanitize_media_label,
+    sync_db_file_names,
+    validate_media_label,
+)
+from MyVideoExplorer.settings.settings_media_state import (  # noqa: F401 - re-export
+    DEFAULT_SCAN_MEDIA_OPTION,
+    DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS,
+    DEFAULT_SCAN_META_OPTION,
+    DEFAULTS_MEDIA_FILE,
+    SCAN_MEDIA_OPTION_NEW_ONLY,
+    SCAN_MEDIA_OPTION_RESCAN_ALL,
+    SCAN_MEDIA_TIMEOUT_OPTIONS,
+    SCAN_META_OPTION_NEW_ONLY,
+    SCAN_META_OPTION_RESCAN_ALL,
+    SETTINGS_MEDIA_FILE,
+    ensure_media_icons,
+    load_media_settings,
+    media_settings_payload,
+    normalize_media_config_paths,
+    validate_media_configs_slice,
+    validated_scan_media_option,
+    validated_scan_media_timeout,
+    validated_scan_meta_option,
+)
+from MyVideoExplorer.settings.settings_state_helpers import (
+    default_video_player_configs,
+    is_valid_tag_name,
+    normalize_tags,
+    normalize_video_player_configs,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
@@ -34,46 +63,23 @@ from MyVideoExplorer.utils.serialization.json_util import JsonUtil
 # the application instead of living only at the repo root. Runtime user settings
 # still live in the working-directory cfg folder for easy local editing.
 PACKAGE_CFG_DIR = Path(__file__).resolve().parent / "cfg"
-CFG_DIR = Path("cfg")
+CFG_DIR = Path("cfg")  # runtime CWD config dir
 SETTINGS_STATE_FILE = CFG_DIR / "settings_state.json"
 SETTINGS_APP_FILE = CFG_DIR / "settings_app.json"
 SETTINGS_PLAYER_FILE = CFG_DIR / "settings_player.json"
 SETTINGS_UI_FILE = CFG_DIR / "settings_ui.json"
-SETTINGS_MEDIA_FILE = CFG_DIR / "settings_media.json"
 SETTINGS_FILTER_FILE = CFG_DIR / "settings_filter.json"
 
 DEFAULTS_STATE_FILE = PACKAGE_CFG_DIR / "defaults_state.json"
 DEFAULTS_APP_FILE = PACKAGE_CFG_DIR / "defaults_app.json"
 DEFAULTS_PLAYER_FILE = PACKAGE_CFG_DIR / "defaults_player.json"
 DEFAULTS_UI_FILE = PACKAGE_CFG_DIR / "defaults_ui.json"
-DEFAULTS_MEDIA_FILE = PACKAGE_CFG_DIR / "defaults_media.json"
 DEFAULTS_FILTER_FILE = PACKAGE_CFG_DIR / "defaults_filter.json"
-SCAN_MEDIA_TIMEOUT_OPTIONS = (30, 60, 120, 300, 600)
-DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS = 120
-SCAN_MEDIA_OPTION_NEW_ONLY = "new_only"
-SCAN_MEDIA_OPTION_RESCAN_ALL = "rescan_all"
-SCAN_MEDIA_OPTION_VALUES = (
-    SCAN_MEDIA_OPTION_NEW_ONLY,
-    SCAN_MEDIA_OPTION_RESCAN_ALL,
-)
-DEFAULT_SCAN_MEDIA_OPTION = SCAN_MEDIA_OPTION_RESCAN_ALL
-SCAN_META_OPTION_NEW_ONLY = SCAN_MEDIA_OPTION_NEW_ONLY
-SCAN_META_OPTION_RESCAN_ALL = SCAN_MEDIA_OPTION_RESCAN_ALL
-SCAN_META_OPTION_VALUES = (
-    SCAN_META_OPTION_NEW_ONLY,
-    SCAN_META_OPTION_RESCAN_ALL,
-)
-DEFAULT_SCAN_META_OPTION = SCAN_META_OPTION_RESCAN_ALL
 DEFAULT_SHOW_LOADING_SCREEN = True
 FONT_SIZE_OPTIONS = tuple(range(15, 26))
 DEFAULT_FONT_SIZE = 18
 
-VIDEO_PLAYER_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
-    ("os_default", "OS default", True),
-    ("vlc", "VLC", False),
-    ("mpc_qt", "MPC-QT", False),
-    ("custom", "Custom", False),
-)
+VIDEO_PLAYER_DEFAULTS = settings_state_helpers.VIDEO_PLAYER_DEFAULTS
 
 
 class SettingsState(QObject):
@@ -274,24 +280,19 @@ class SettingsState(QObject):
         self._apply_ui_settings(ui_data)
 
         # Load Media Settings
-        media_data = self.json_util.load_json(DEFAULTS_MEDIA_FILE)
-        if SETTINGS_MEDIA_FILE.exists():
-            media_data.update(self.json_util.load_json(SETTINGS_MEDIA_FILE))
-        self.media_configs = media_data.get("media_configs", self.media_configs)
-        self._normalize_media_config_paths()
-        self._db_enabled = media_data.get("db_enabled", self._db_enabled)
-        self.ffmpeg_path = media_data.get("ffmpeg_path", "")
-        self.scan_media_option = self._validated_scan_media_option(
-            media_data.get("scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
+        media = load_media_settings(
+            self.json_util,
+            current_configs=self.media_configs,
+            current_db_enabled=self._db_enabled,
+            settings_file=SETTINGS_MEDIA_FILE,
+            defaults_file=DEFAULTS_MEDIA_FILE,
         )
-        self.scan_meta_option = self._validated_scan_meta_option(
-            media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
-        )
-
-        # Ensure each folder config has an icon
-        for config in self.media_configs:
-            if "icon" not in config:
-                config["icon"] = "fa6s.folder"
+        self.media_configs = media["media_configs"]
+        self._db_enabled = media["db_enabled"]
+        self.ffmpeg_path = media["ffmpeg_path"]
+        self.scan_media_option = media["scan_media_option"]
+        self.scan_meta_option = media["scan_meta_option"]
+        ensure_media_icons(self.media_configs)
 
         # Load Filter Settings
         filter_data = self.json_util.load_json(DEFAULTS_FILTER_FILE)
@@ -366,18 +367,8 @@ class SettingsState(QObject):
         """Save only Media tab settings."""
         self._ensure_defaults()
         self._normalize_media_config_paths()
-        self.scan_media_option = self._validated_scan_media_option(
-            self.scan_media_option
-        )
-        self.scan_meta_option = self._validated_scan_meta_option(self.scan_meta_option)
 
-        media_settings: dict[str, Any] = {
-            "media_configs": self.media_configs,
-            "db_enabled": self._db_enabled,
-            "ffmpeg_path": self.ffmpeg_path,
-            "scan_media_option": self.scan_media_option,
-            "scan_meta_option": self.scan_meta_option,
-        }
+        media_settings = media_settings_payload(self)
 
         self.log_util.info(f"Saving media_settings: {media_settings}")
         # Backup then save
@@ -426,32 +417,11 @@ class SettingsState(QObject):
     @staticmethod
     def is_valid_tag_name(tag: str) -> bool:
         """Check if a tag name matches the shared name validation pattern."""
-        from MyVideoExplorer.tag_cloud.tag_util import VALID_NAME_PATTERN
-
-        return bool(VALID_NAME_PATTERN.fullmatch(tag.strip()))
+        return is_valid_tag_name(tag)
 
     @staticmethod
     def normalize_tags(tags: Any) -> list[dict[str, str]]:
-        if not isinstance(tags, list):
-            return []
-        normalized: list[dict[str, str]] = []
-        seen: set[str] = set()
-        for item in tags:
-            if not isinstance(item, dict):
-                continue
-            tag = str(item.get("tag", "")).strip()
-            if (
-                not tag
-                or not SettingsState.is_valid_tag_name(tag)
-                or tag.casefold() in seen
-            ):
-                continue
-            seen.add(tag.casefold())
-            color = str(item.get("color", "#808080")).strip()
-            if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-                color = "#808080"
-            normalized.append({"tag": tag, "color": color})
-        return normalized
+        return normalize_tags(tags)
 
     def add_tag(self, tag: str, color: str = "#808080") -> bool:
         clean_tag = tag.strip()
@@ -524,110 +494,43 @@ class SettingsState(QObject):
 
     @staticmethod
     def _default_video_player_configs() -> list[dict[str, Any]]:
-        return [
-            {
-                "id": player_id,
-                "label": label,
-                "executable": {
-                    "vlc": "C:/Program Files/VideoLAN/VLC/vlc.exe",
-                    "mpc_qt": "C:/Program Files/MPC-QT/mpc-qt.exe",
-                }.get(player_id, ""),
-                "arguments": "",
-                "is_default": is_default,
-                "show_icon": is_default,
-            }
-            for player_id, label, is_default in VIDEO_PLAYER_DEFAULTS
-        ]
+        return default_video_player_configs()
 
     @classmethod
     def _normalize_video_player_configs(cls, value: Any) -> list[dict[str, Any]]:
-        stored = (
-            {
-                entry.get("id"): entry
-                for entry in value
-                if isinstance(entry, dict) and isinstance(entry.get("id"), str)
-            }
-            if isinstance(value, list)
-            else {}
-        )
-        selected_id = next(
-            (
-                entry["id"]
-                for entry in (value if isinstance(value, list) else [])
-                if isinstance(entry, dict)
-                and isinstance(entry.get("id"), str)
-                and entry.get("is_default") is True
-            ),
-            None,
-        )
-        configs = cls._default_video_player_configs()
-        for config in configs:
-            saved = stored.get(config["id"], {})
-            executable = saved.get("executable", config["executable"])
-            if isinstance(executable, str):
-                config["executable"] = executable
-            arguments = saved.get("arguments", config["arguments"])
-            if isinstance(arguments, str):
-                config["arguments"] = arguments
-            config["show_icon"] = (
-                True
-                if config["id"] == "os_default"
-                else bool(saved.get("show_icon", config["show_icon"]))
-            )
-            config["is_default"] = (
-                config["id"] == selected_id
-                if selected_id is not None
-                else bool(saved.get("is_default", config["is_default"]))
-            )
-        if not any(config["is_default"] for config in configs):
-            configs[0]["is_default"] = True
-        return configs
+        return normalize_video_player_configs(value)
 
     @staticmethod
     def _validated_scan_media_timeout(value: Any) -> int:
-        try:
-            timeout = int(value)
-        except TypeError, ValueError:
-            return DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS
-        return (
-            timeout
-            if timeout in SCAN_MEDIA_TIMEOUT_OPTIONS
-            else DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS
-        )
+        return validated_scan_media_timeout(value)
 
     @staticmethod
     def _validated_scan_media_option(value: Any) -> str:
-        return value if value in SCAN_MEDIA_OPTION_VALUES else DEFAULT_SCAN_MEDIA_OPTION
+        return validated_scan_media_option(value)
 
     @staticmethod
     def _validated_scan_meta_option(value: Any) -> str:
-        return value if value in SCAN_META_OPTION_VALUES else DEFAULT_SCAN_META_OPTION
+        return validated_scan_meta_option(value)
 
     def load_media(self) -> None:
         """Reload Media settings from file."""
-        media_data = self.json_util.load_json(DEFAULTS_MEDIA_FILE)
-        if SETTINGS_MEDIA_FILE.exists():
-            media_data.update(self.json_util.load_json(SETTINGS_MEDIA_FILE))
-        self.media_configs = media_data.get("media_configs", self.media_configs)
-        self._normalize_media_config_paths()
+        media = load_media_settings(
+            self.json_util,
+            current_configs=self.media_configs,
+            current_db_enabled=True,
+            settings_file=SETTINGS_MEDIA_FILE,
+            defaults_file=DEFAULTS_MEDIA_FILE,
+        )
+        self.media_configs = media["media_configs"]
         self.log_util.info(f"Loaded media_configs: {self.media_configs}")
-        self._db_enabled = media_data.get("db_enabled", True)
-        self.ffmpeg_path = media_data.get("ffmpeg_path", "")
-        self.scan_media_option = self._validated_scan_media_option(
-            media_data.get("scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
-        )
-        self.scan_meta_option = self._validated_scan_meta_option(
-            media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
-        )
-        # Ensure each folder config has an icon
-        for config in self.media_configs:
-            if "icon" not in config:
-                config["icon"] = "fa6s.folder"
+        self._db_enabled = media["db_enabled"]
+        self.ffmpeg_path = media["ffmpeg_path"]
+        self.scan_media_option = media["scan_media_option"]
+        self.scan_meta_option = media["scan_meta_option"]
+        ensure_media_icons(self.media_configs)
 
     def _normalize_media_config_paths(self) -> None:
-        for config in self.media_configs:
-            if isinstance(config, dict) and config.get("path"):
-                config["path"] = FileUtils.normalize_path(str(config["path"]))
+        normalize_media_config_paths(self.media_configs)
 
     def load_filters(self) -> None:
         """Reload saved filters from the database-backed catalog."""
@@ -707,176 +610,28 @@ class SettingsState(QObject):
 
     @staticmethod
     def sanitize_media_label(label: Any) -> str:
-        """Sanitize a media folder label for use in database file names.
-
-        This method replaces characters that are invalid for file names
-        (slashes, wildcards, etc.) and collapses whitespace. It does not
-        enforce the shared name validation pattern — use validate_name()
-        for that. The result is safe for constructing DB file paths.
-        """
-        text = str(label).strip()
-        if not text:
-            return ""
-        text = re.sub(r"[\\/:*?\"<>|]", "_", text)
-        text = re.sub(r"[^a-zA-Z0-9_.\-\s]", "_", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        text = text.strip(" ._-")
-        return text
+        """Sanitize a media folder label for use in database file names."""
+        return sanitize_media_label(label)
 
     @staticmethod
     def validate_media_label(label: str) -> tuple[bool, str]:
-        """Validate a media folder label using the shared name validation.
-
-        Args:
-            label: The media folder label to validate.
-
-        Returns:
-            A tuple of (is_valid, error_message). If valid, error_message is empty.
-        """
-        from MyVideoExplorer.tag_cloud.tag_util import validate_name
-
-        return validate_name(label)
+        """Validate a media folder label using the shared name validation."""
+        return validate_media_label(label)
 
     def get_db_path(
         self, folder_config: dict[str, Any], label_override: str | None = None
     ) -> str:
-        label = self.sanitize_media_label(
-            label_override
-            if label_override is not None
-            else folder_config.get("label", "media")
-        )
-        if not label:
-            label = "media"
-        if label in {".", ".."}:
-            label = "media"
-        # Store DB path using POSIX separator to keep file naming consistent across platforms
-        return f"db/media_{label}.db"
+        return get_db_path(folder_config, label_override)
 
     def validate_media_configs(self, media_configs: list[dict[str, Any]]) -> list[str]:
-        errors: list[str] = []
-        seen_names: set[str] = set()
-        seen_paths: set[str] = set()
-
-        for idx, config in enumerate(media_configs, start=1):
-            label = str(config.get("label", "")).strip()
-            path_value = config.get("path", "")
-            path = str(path_value) if path_value is not None else ""
-            safe_label = self.sanitize_media_label(label)
-
-            # Validate label characters using shared validation
-            if label:
-                is_valid, error_msg = self.validate_media_label(label)
-                if not is_valid:
-                    errors.append(
-                        f"Media config '{label}' has an invalid name. {error_msg}"
-                    )
-
-            if not label:
-                errors.append(f"Media config #{idx} is missing a name.")
-            elif not safe_label:
-                errors.append(f"Media config #{idx} has an invalid name: '{label}'")
-
-            if not path:
-                errors.append(
-                    f"Media config '{label or f'#{idx}'}' is missing a folder path."
-                )
-            else:
-                # Validate path characters
-                from MyVideoExplorer.utils.filesystem.file_util import validate_path
-
-                is_valid_path, path_error = validate_path(path)
-                if not is_valid_path:
-                    errors.append(
-                        f"Media config '{label or f'#{idx}'}' has an invalid path. {path_error}"
-                    )
-                elif not Path(path).is_dir():
-                    errors.append(
-                        f"Media config '{label or f'#{idx}'}' path does not exist: {path}"
-                    )
-
-            # Check for duplicate paths (normalized and case-insensitive on Windows)
-            if path:
-                normalized_path = FileUtils.path_identity(
-                    FileUtils.normalize_path(path)
-                )
-                if normalized_path in seen_paths:
-                    errors.append(
-                        f"Media folder path '{path}' is already registered. "
-                        "Each path must be unique."
-                    )
-                seen_paths.add(normalized_path)
-
-            if safe_label:
-                normalized_name = safe_label.casefold()
-                if normalized_name in seen_names:
-                    errors.append(
-                        f"Media names must be unique. '{safe_label}' is used more than once."
-                    )
-                seen_names.add(normalized_name)
-
-        return errors
+        """Validate media folder configs; returns human-readable errors."""
+        return validate_media_configs_slice(media_configs)
 
     def rename_db_for_media_config(self, media_config: dict[str, Any]) -> None:
-        previous_label = str(media_config.get("_previous_label", "")).strip()
-        current_label = str(media_config.get("label", "")).strip()
-        if not previous_label or previous_label == current_label:
-            return
-
-        old_db = Path(self.get_db_path({"label": previous_label}, previous_label))
-        new_db = Path(self.get_db_path({"label": current_label}, current_label))
-        rename_media_database_file(old_db, new_db)
-        media_config["_previous_label"] = current_label
+        rename_db_for_media_config(media_config)
 
     def sync_db_file_names(self, media_configs: list[dict[str, Any]]) -> None:
-        plans: list[tuple[dict[str, Any], str, Path, Path]] = []
-        destinations: set[str] = set()
-        for config in media_configs:
-            if not isinstance(config, dict):
-                continue
-            previous_label = str(config.get("_previous_label", "")).strip()
-            current_label = str(config.get("label", "")).strip()
-            if not previous_label or previous_label == current_label:
-                continue
-
-            old_db = Path(self.get_db_path({"label": previous_label}, previous_label))
-            new_db = Path(self.get_db_path({"label": current_label}, current_label))
-            if not same_media_database_path(old_db, new_db):
-                destination = str(new_db.resolve()).casefold()
-                if destination in destinations:
-                    raise ValueError(
-                        f"More than one media configuration targets '{new_db.name}'."
-                    )
-                destinations.add(destination)
-                if new_db.exists():
-                    raise ValueError(
-                        f"The database file '{new_db.name}' already exists. "
-                        "Please choose a unique media name."
-                    )
-            plans.append((config, current_label, old_db, new_db))
-
-        renamed: list[tuple[Path, Path]] = []
-        try:
-            for _config, _label, old_db, new_db in plans:
-                if rename_media_database_file(old_db, new_db):
-                    renamed.append((old_db, new_db))
-        except (OSError, ValueError) as error:
-            rollback_errors: list[str] = []
-            for old_db, new_db in reversed(renamed):
-                try:
-                    if old_db.exists():
-                        raise OSError(f"Cannot restore occupied path '{old_db}'.")
-                    new_db.replace(old_db)
-                except OSError as rollback_error:
-                    rollback_errors.append(str(rollback_error))
-            if rollback_errors:
-                raise OSError(
-                    f"Media database rename failed: {error}. Rollback failed: "
-                    + "; ".join(rollback_errors)
-                ) from error
-            raise
-
-        for config, current_label, _old_db, _new_db in plans:
-            config["_previous_label"] = current_label
+        sync_db_file_names(media_configs)
 
     def db_enabled(self) -> bool:
         # Check if the setting is 'Yes' (True)
@@ -889,6 +644,10 @@ class SettingsState(QObject):
             if Path(db_path).exists():
                 return True
         return False
+
+    def set_db_enabled(self, enabled: bool) -> None:
+        """Set the persisted db_enabled preference (independent of DB existence)."""
+        self._db_enabled = bool(enabled)
 
     def save_settings(self) -> None:
         """Save all tabs' settings"""

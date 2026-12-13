@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
+import pytest
 
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
@@ -346,3 +347,85 @@ def test_non_manual_refresh_does_not_change_persisted_manual_rows(tmp_path):
 
     assert refreshed["sort_option"] == "a_z"
     assert store.get_manual_items("Changed Mode") == before
+
+
+def test_mark_manual_items_stale_should_raise_for_unknown_folder(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+
+    with pytest.raises(ValueError, match="No configured media folder matches"):
+        store.mark_manual_items_stale("/media/does-not-exist")
+
+
+def test_mark_manual_items_stale_should_raise_when_media_db_is_missing(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    media_db = Path(store.settings_state.media_configs[0]["db"])
+    media_db.unlink()
+
+    with pytest.raises(FileNotFoundError, match="manual_media.db"):
+        store.mark_manual_items_stale("/media/a")
+
+
+def test_mark_manual_items_stale_should_be_idempotent_for_already_missing(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    store.save_filter(
+        "Playlist",
+        [],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 101,
+                "rel_path": "Group/Alpha.mp4",
+            },
+            {
+                "media_folder": "/media/a",
+                "media_id": 999,
+                "rel_path": "Group/Ghost.mp4",
+            },
+        ],
+    )
+    media_db = store.settings_state.media_configs[0]["db"]
+    with duckdb.connect(media_db) as con:
+        con.execute("DELETE FROM media_file WHERE id = 999")
+
+    # 999 never resolves (file gone, id absent): marked missing first time...
+    assert store.mark_manual_items_stale("/media/a") == ["Playlist"]
+    assert [item["status"] for item in store.get_manual_items("Playlist")] == [
+        "exists",
+        "missing",
+    ]
+    # ...and the second run reports nothing (no-op), leaving rows untouched.
+    assert store.mark_manual_items_stale("/media/a") == []
+    assert [item["status"] for item in store.get_manual_items("Playlist")] == [
+        "exists",
+        "missing",
+    ]
+
+
+def test_mark_manual_items_stale_should_report_every_affected_filter(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    for name in ("First", "Second"):
+        store.save_filter(
+            name,
+            [],
+            sort_option="manual",
+            manual_items=[
+                {
+                    "media_folder": "/media/a",
+                    "media_id": 102,
+                    "rel_path": "Group/Beta.mp4",
+                }
+            ],
+        )
+    media_db = store.settings_state.media_configs[0]["db"]
+    with duckdb.connect(media_db) as con:
+        con.execute("DELETE FROM media_file WHERE id = 102")
+
+    affected = store.mark_manual_items_stale("/media/a")
+
+    assert sorted(affected) == ["First", "Second"]
+    for name in ("First", "Second"):
+        rebuilt = store.get_filter(name)
+        assert rebuilt is not None
+        assert rebuilt["needs_rebuild"] is True
+        assert all(item["status"] == "missing" for item in store.get_manual_items(name))

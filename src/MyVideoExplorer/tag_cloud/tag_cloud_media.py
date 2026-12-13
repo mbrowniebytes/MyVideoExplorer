@@ -226,7 +226,7 @@ class TagCloudMedia(QWidget):
         if self.tag_store is not None:
             try:
                 self._tag_counts = dict(self.tag_store.get_tag_counts())
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - UI must survive DB failures
                 self._report_operation_error(str(error))
                 return
         self._count_refresh_timer.start(0)
@@ -342,7 +342,7 @@ class TagCloudMedia(QWidget):
             return
         try:
             self._reload_catalog_snapshot()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self._report_operation_error(str(error))
             return
         self._render_presentations()
@@ -422,7 +422,7 @@ class TagCloudMedia(QWidget):
         self._suspend_catalog_refresh += 1
         try:
             saved = operation()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive persist failures
             self._report_operation_error(str(error))
             return False
         finally:
@@ -434,7 +434,7 @@ class TagCloudMedia(QWidget):
             on_success()
         try:
             self._reload_catalog_snapshot()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self._report_operation_error(str(error))
             return True
         self._render_presentations()

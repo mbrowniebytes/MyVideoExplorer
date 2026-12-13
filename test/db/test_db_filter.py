@@ -14,6 +14,7 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     encode_custom_filter_value,
     parse_last_played_filter_value,
     parse_qty_filter_value,
+    sql_operator,
 )
 
 
@@ -61,6 +62,20 @@ def test_custom_filter_value_round_trips_supported_operators(operator):
 )
 def test_custom_filter_value_rejects_malformed_values(serialized):
     assert decode_custom_filter_value(serialized) is None
+
+
+@pytest.mark.parametrize("operator", ["=", "!=", ">", ">=", "<", "<="])
+def test_sql_operator_passes_allowlisted_operators(operator):
+    assert sql_operator(operator) == operator
+
+
+@pytest.mark.parametrize(
+    "forged",
+    ["DROP", "'; --", "1=1; DROP TABLE", ">= OR", None, "", "IS"],
+)
+def test_sql_operator_rejects_forged_operators(forged):
+    with pytest.raises(FilterCriteriaValidationError):
+        sql_operator(forged)
 
 
 def test_qty_filter_value_normalizes_presets_custom_and_malformed_values():

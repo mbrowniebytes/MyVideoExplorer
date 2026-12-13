@@ -24,9 +24,9 @@ from MyVideoExplorer.compare.compare_result_schema import (
 from MyVideoExplorer.compare.compare_service import CompareService
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def compared_db(local_test_db, compare_test_db):
-    """Run comparison and return the compare database path."""
+    """Run comparison once per module and return the compare database path."""
     service = CompareService()
     service.run_comparison(Path(local_test_db), Path(compare_test_db))
 
@@ -41,12 +41,26 @@ def compared_db(local_test_db, compare_test_db):
     return compare_test_db
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def compare_model(compared_db):
     """Create a CompareTableModel from the compared database."""
     model = CompareTableModel(Path(compared_db))
     model.wait_for_page()
-    return model
+    yield model
+    model.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def compare_model_reset(request, compare_model):
+    """Reset sorting/filter state mutated by earlier tests in the module."""
+    if "compare_model" in request.fixturenames:
+        compare_model.set_status_filters([])
+        compare_model.set_status_filter("")
+        compare_model.set_show_missing(True)
+        compare_model.set_search_query("")
+        compare_model.sort(4, Qt.SortOrder.DescendingOrder)
+        compare_model.wait_for_page()
+    yield
 
 
 class TestCompareTableModelBasic:
@@ -507,12 +521,15 @@ class TestCompareTableModelFiltering:
         assert compare_model.rowCount() == 0
         assert compare_model.query_error == ""
 
-    def test_model_should_cancel_page_when_shutdown(self, compare_model):
-        compare_model.set_search_query("Inception")
-        compare_model.shutdown()
-        compare_model.wait_for_page()
+    def test_model_should_cancel_page_when_shutdown(self, compared_db):
+        # Own instance: shutdown() permanently closes the model.
+        model = CompareTableModel(Path(compared_db))
+        model.wait_for_page()
+        model.set_search_query("Inception")
+        model.shutdown()
+        model.wait_for_page()
 
-        assert compare_model._active_page_worker is None
+        assert model._active_page_worker is None
 
     def test_model_should_filter_by_status(self, compare_model, compared_db):
         total_before = compare_model.rowCount()
@@ -553,12 +570,12 @@ class TestCompareTableModelFiltering:
         compare_model.set_search_query("Inception")
         compare_model.wait_for_page()
         inception_count = compare_model.rowCount()
-        assert inception_count >= 0
+        assert inception_count > 0
 
         compare_model.set_search_query("")
         compare_model.wait_for_page()
         all_count = compare_model.rowCount()
-        assert all_count >= inception_count
+        assert all_count > inception_count
 
     def test_model_should_search_case_insensitive(self, compare_model):
         """Verify search is case-insensitive."""
@@ -579,13 +596,17 @@ class TestCompareTableModelFiltering:
         compare_model.set_search_query("h264")
         compare_model.wait_for_page()
         codec_count = compare_model.rowCount()
-        assert codec_count >= 0
+        assert codec_count > 0
 
         compare_model.set_search_query("")
         compare_model.wait_for_page()
 
     def test_model_should_filter_by_multiple_statuses(self, compare_model):
         """Verify multi-status filtering works."""
+        compare_model.set_status_filters([])
+        compare_model.wait_for_page()
+        all_count = compare_model.rowCount()
+
         compare_model.set_status_filters(["missing"])
         compare_model.wait_for_page()
         missing_count = compare_model.rowCount()
@@ -594,26 +615,20 @@ class TestCompareTableModelFiltering:
         compare_model.wait_for_page()
         matched_count = compare_model.rowCount()
 
-        compare_model.set_status_filters([])
-        compare_model.wait_for_page()
-        all_count = compare_model.rowCount()
-
-        assert all_count >= missing_count
-        assert all_count >= matched_count
+        assert 0 < missing_count < all_count
+        assert 0 < matched_count <= all_count
 
     def test_model_should_combine_filters(self, compare_model):
         compare_model.set_status_filter("missing")
         compare_model.set_show_missing(False)
         compare_model.wait_for_page()
         # Show missing = False should override status filter for missing
-        compare_model.rowCount()
+        assert compare_model.rowCount() == 0
 
         compare_model.set_show_missing(True)
-        compare_model.set_status_filter("missing")
         compare_model.wait_for_page()
         missing_count = compare_model.rowCount()
-
-        assert missing_count >= 0
+        assert missing_count > 0
 
     def test_model_should_format_score(self, compare_model):
         """Verify score is formatted as an integer string with optional arrow."""
@@ -633,14 +648,13 @@ class TestCompareTableModelSorting:
     def test_model_should_sort_by_match_score_desc(self, compare_model):
         # Default sort is match_score DESC
         # Columns: 0=row_number, 1=title, 2=file_size, 3=status, 4=match_score, ...
-        scores = []
-        for row in range(compare_model.rowCount()):
-            index = compare_model.index(row, 4)  # match_score column (Score)
-            score = compare_model.data(index)
-            scores.append(score if score is not None else "0")
-
+        assert compare_model.rowCount() > 0
+        scores = [
+            compare_model.data(compare_model.index(row, 4))
+            for row in range(min(10, compare_model.rowCount()))
+        ]
         # Scores are formatted as "score (confidence)", check they are present
-        assert len(scores) == compare_model.rowCount()
+        assert all(isinstance(score, str) and score for score in scores)
 
     def test_model_should_sort_by_status_ascending(self, compare_model):
         # Sort by status ascending (column 3)
@@ -683,14 +697,16 @@ class TestCompareTableModelSorting:
         compare_model.sort(1, Qt.SortOrder.AscendingOrder)
         compare_model.wait_for_page()
 
-        titles = []
-        for row in range(compare_model.rowCount()):
-            index = compare_model.index(row, 1)
-            title = compare_model.data(index)
-            titles.append(title if title is not None else "")
-
-        # Titles should be sorted (Local: and Compare: prefixes will sort together)
-        assert len(titles) == compare_model.rowCount()
+        titles = [
+            compare_model.data(compare_model.index(row, 1)) or ""
+            for row in range(min(40, compare_model.rowCount()))
+        ]
+        # Sorting is by local_title; compare-side rows of each pair may differ,
+        # so check the order of the local (even-indexed) rows only.
+        local_titles = [t for i, t in enumerate(titles) if i % 2 == 0 and t.strip()]
+        assert local_titles == sorted(local_titles, key=str.casefold)
+        compare_model.sort(4, Qt.SortOrder.DescendingOrder)
+        compare_model.wait_for_page()
 
 
 class TestCompareTableModelColumnInfo:

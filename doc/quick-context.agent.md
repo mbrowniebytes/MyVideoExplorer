@@ -24,6 +24,7 @@ Python 3.15 · PySide6 6.12 · DuckDB · pytest/pytest-qt · Ruff · ty
 
 - `app/`, `app_loading/`: lifecycle, composition, state, startup.
 - `compare/`: comparison models, services, worker, schema, tab.
+- `reports/`: CSV compare-report export (`write_media_compare_report` atomic via temp file + replace, batched `fetchmany`) and `MediaCompareReportWorker` (`QThread`) to generate it off the GUI thread.
 - `file_list/`, `image_list/`: table and poster/thumbnail views.
 - `folder_filter/`, `folder_list/`, `folder_nav/`: folder filtering and navigation.
 - `media_info/`, `media_info_section/`, `media_info_side/`, `media_info_tabs/`: metadata workspace.

@@ -5,6 +5,7 @@ import os
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
@@ -261,6 +262,19 @@ class SettingsMetaTab(SettingsBaseTab):
         self._validate_ffmpeg_path()
         self._on_setting_changed()
 
+    def _selected_scan_configs(self, *, deep_copy: bool) -> list[dict[str, Any]]:
+        """Media configs matching the scan-target combo ('All' or one label)."""
+        target = self.scan_target_combo.currentText()
+        if target == self.lang.ui.settings.meta.scan_all:
+            configs = self.state.media_configs
+        else:
+            configs = [
+                config
+                for config in self.state.media_configs
+                if config.get("label") == target
+            ]
+        return deepcopy(configs) if deep_copy else list(configs)
+
     def _on_scan_clicked(self) -> None:
         if self._closing or self._scan_active:
             return
@@ -274,10 +288,7 @@ class SettingsMetaTab(SettingsBaseTab):
             return
 
         # Determine which media configs to scan
-        if target == self.lang.ui.settings.meta.scan_all:
-            configs = list(self.state.media_configs)
-        else:
-            configs = [c for c in self.state.media_configs if c.get("label") == target]
+        configs = self._selected_scan_configs(deep_copy=False)
 
         if not configs:
             return
@@ -359,50 +370,57 @@ class SettingsMetaTab(SettingsBaseTab):
             logger.exception("Error starting ffprobe worker")
             self._on_scan_finished()
 
-    def _on_worker_progress_init(self, total: int) -> None:
+    def _safe_slot(self, action, log_context: str) -> None:
+        """Run a worker-signal slot body; UI/worker failures must not propagate."""
         try:
+            action()
+        except Exception as exc:  # noqa: BLE001 - slot must not break worker flow
+            logger.error("Error in %s handler: %s", log_context, exc)
+
+    def _on_worker_progress_init(self, total: int) -> None:
+        def apply() -> None:
             self.progress_bar.setMaximum(total)
             self.progress_bar.setValue(0)
-        except Exception as exc:
-            logger.error("Error in progress_init handler: %s", exc)
+
+        self._safe_slot(apply, "progress_init")
 
     def _on_worker_progress_updated(self, current: int, file_name: str) -> None:
-        try:
+        def apply() -> None:
             self.progress_bar.setValue(current)
             self.stage_label.setText(
                 self.lang.ui.settings.meta.progress.format(
                     current=current, total=self.progress_bar.maximum(), file=file_name
                 )
             )
-        except Exception as exc:
-            logger.error("Error in progress_updated handler: %s", exc)
+
+        self._safe_slot(apply, "progress_updated")
 
     def _on_worker_stage(self, stage: str) -> None:
-        try:
+        def apply() -> None:
             self.stage_label.setText(stage)
-        except Exception as exc:
-            logger.error("Error in stage handler: %s", exc)
+
+        self._safe_slot(apply, "stage")
 
     def _on_worker_scan_summary(
         self, successful: int, skipped: int, failed: int
     ) -> None:
-        try:
+        def apply() -> None:
             self.stage_label.setText(
                 self.lang.ui.settings.meta.scan_summary.format(
                     successful=successful, skipped=skipped, failed=failed
                 )
             )
-        except Exception as exc:
-            logger.error("Error in scan summary handler: %s", exc)
+
+        self._safe_slot(apply, "scan summary")
 
     def _on_worker_error(self, message: str) -> None:
-        try:
+        def apply() -> None:
             error = self.lang.ui.settings.meta.error.format(message=message)
             self._scan_errors.append(error)
             self.stage_label.setText(error)
             self.stage_label.show()
-        except Exception as exc:
-            logger.error("Error in error handler: %s", exc)
+
+        self._safe_slot(apply, "error")
 
     def _on_worker_finished(self) -> None:
         try:
@@ -558,15 +576,7 @@ class SettingsMetaTab(SettingsBaseTab):
             if worker.isRunning():
                 worker.requestInterruption()
 
-        target = self.scan_target_combo.currentText()
-        if target == self.lang.ui.settings.meta.scan_all:
-            configs = deepcopy(self.state.media_configs)
-        else:
-            configs = [
-                deepcopy(config)
-                for config in self.state.media_configs
-                if config.get("label") == target
-            ]
+        configs = self._selected_scan_configs(deep_copy=True)
 
         if not configs:
             self._clear_stats_layout()

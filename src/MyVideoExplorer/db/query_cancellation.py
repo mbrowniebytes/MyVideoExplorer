@@ -37,7 +37,7 @@ class QueryCancellation:
             for connection in self._connections.values():
                 try:
                     connection.interrupt()
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - collect per-connection
                     errors.append(error)
         if errors:
             raise ExceptionGroup("Unable to interrupt active queries", errors)

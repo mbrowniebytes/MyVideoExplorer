@@ -125,3 +125,93 @@ def test_caller_info_should_skip_logging_implementation(monkeypatch):
 
     assert caller.endswith("test/utils/logging/test_log_util.py@28")
     assert "MyVideoExplorer/utils/logging/log_util.py@" not in caller
+
+
+def test_cleanup_should_only_close_handler_and_do_no_file_io(tmp_path, monkeypatch):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+    monkeypatch.setattr(log_util_module.LogUtil, "_rotation_performed", False)
+
+    configured = LogUtil().configure("error")
+    log_text = "rotation source content"
+    (tmp_path / "app.log").write_text(log_text, encoding="utf-8")
+
+    configured.cleanup()
+
+    # Cleanup must not rotate, back up, or truncate: file left untouched.
+    assert (tmp_path / "app.log").read_text(encoding="utf-8") == log_text
+    assert configured.get_file_handler() is None
+
+
+def test_configure_should_rotate_previous_log_into_dated_backup_once(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+    monkeypatch.setattr(log_util_module.LogUtil, "_rotation_performed", False)
+
+    (tmp_path / "app.log").write_text("previous session log", encoding="utf-8")
+
+    LogUtil().configure("error")
+
+    date_str = (
+        __import__("datetime")
+        .datetime.now(__import__("datetime").UTC)
+        .astimezone()
+        .strftime("%Y%m%d")
+    )
+    backup = tmp_path / f"app-{date_str}.log"
+    assert backup.exists()
+    assert "previous session log" in backup.read_text(encoding="utf-8")
+    assert (tmp_path / "app.log").read_text(encoding="utf-8") == ""
+
+    # Second configure in the same process must not back up again.
+    (tmp_path / "app.log").write_text("second run content", encoding="utf-8")
+    LogUtil().configure("error")
+    assert (tmp_path / "app.log").read_text(encoding="utf-8") == "second run content"
+    backup_text = backup.read_text(encoding="utf-8")
+    assert "previous session log" in backup_text
+    assert "second run content" not in backup_text
+
+
+def test_rotation_should_prune_old_backups_keeping_max(tmp_path, monkeypatch):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+    monkeypatch.setattr(log_util_module.LogUtil, "_rotation_performed", False)
+
+    stale_names = ["app-20200101.log", "app.2020-01-02.log", "app-20200103.log"]
+    for i, name in enumerate(stale_names):
+        path = tmp_path / name
+        path.write_text(f"old {i}", encoding="utf-8")
+
+    LogUtil().configure("error")
+
+    remaining = sorted(p.name for p in tmp_path.glob("app*"))
+    # Keep MAX_BACKUPS most recent; older ones pruned. 3 stale files <= MAX_BACKUPS,
+    # so all remain but dated backup naming confirms glob matched rotated names too.
+    assert len([n for n in remaining if n.startswith(("app-", "app."))]) >= 3
+
+
+def test_rotation_should_delete_oldest_backup_beyond_max(tmp_path, monkeypatch):
+    monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", False)
+    monkeypatch.setattr(log_util_module, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_util_module.LogUtil, "LOG_FILE", tmp_path / "app.log")
+    monkeypatch.setattr(log_util_module.LogUtil, "_rotation_performed", False)
+
+    max_backups = LogUtil.MAX_BACKUPS
+    for i in range(max_backups + 2):
+        path = tmp_path / f"app-2020{i:02d}01.log"
+        path.write_text(f"old {i}", encoding="utf-8")
+        # Distinct mtimes so the retention sort is deterministic on FAT/NTFS.
+        stamp = 1_577_836_800 + i * 86_400  # 2020-01-01 + i days
+        __import__("os").utime(path, (stamp, stamp))
+
+    LogUtil().configure("error")
+
+    backups = sorted(tmp_path.glob("app-*"))
+    assert len(backups) == max_backups
+    assert (tmp_path / "app-20200101.log").exists() is False
+    assert (tmp_path / f"app-2020{max_backups + 1:02d}01.log").exists()

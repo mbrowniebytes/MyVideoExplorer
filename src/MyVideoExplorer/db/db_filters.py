@@ -14,6 +14,7 @@ from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.db_transaction import transaction
 from MyVideoExplorer.db.models.saved_filter import (
     ManualFilterItem,
     SavedFilterRecord,
@@ -354,14 +355,8 @@ class DbFilters:
 
     def replace_all(self, records: list[SavedFilterRecord]) -> None:
         backup_database(str(self.db_path))
-        with self._connect() as con:
-            con.begin()
-            try:
-                self._replace_all(con, records)
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+        with self._connect() as con, transaction(con):
+            self._replace_all(con, records)
 
     def save_filter(
         self,
@@ -381,184 +376,186 @@ class DbFilters:
 
         serialized = self._serialize_criteria(criteria)
 
-        with self._connect() as con:
-            con.begin()
-            try:
-                old_name = original_name or name
-                old = con.execute(
-                    "SELECT filter_id, criteria, group_id, is_system, is_visible "
-                    "FROM media_filters WHERE lower(name) = lower(?)",
-                    (old_name,),
-                ).fetchone()
-                exact_match = con.execute(
-                    "SELECT 1 FROM media_filters WHERE name = ?",
-                    (name,),
-                ).fetchone()
-                if old is not None and exact_match is None and original_name is None:
-                    raise ValueError(
-                        f"A filter with the name '{name}' already exists. "
-                        "Filter names must be unique (case-insensitive)."
-                    )
+        with self._connect() as con, transaction(con):
+            self._save_filter_inner(
+                con,
+                name,
+                criteria,
+                original_name,
+                sort_option,
+                manual_items,
+                group_id,
+                is_system,
+                is_visible,
+                serialized,
+            )
 
-                # Check for case-insensitive duplicate names
-                existing_names = con.execute(
-                    "SELECT name FROM media_filters"
-                ).fetchall()
-                existing_lower = {row[0].casefold() for row in existing_names}
-                # Exclude the original name if this is a rename operation
-                if original_name is not None:
-                    existing_lower.discard(original_name.casefold())
-                # Exclude the current name if the filter already exists with this name
-                # (e.g. during import, or when saving without a rename)
-                if old is not None:
-                    existing_lower.discard(old_name.casefold())
-                if name.casefold() in existing_lower:
-                    raise ValueError(
-                        f"A filter with the name '{name}' already exists. "
-                        "Filter names must be unique (case-insensitive)."
-                    )
+    def _save_filter_inner(
+        self,
+        con: duckdb.DuckDBPyConnection,
+        name: str,
+        criteria: Sequence[FilterCriterion],
+        original_name: str | None,
+        sort_option: str,
+        manual_items: list[dict[str, Any]] | None,
+        group_id: int | None | _UnsetValue,
+        is_system: bool,
+        is_visible: bool,
+        serialized: str,
+    ) -> None:
+        old_name = original_name or name
+        old = con.execute(
+            "SELECT filter_id, criteria, group_id, is_system, is_visible "
+            "FROM media_filters WHERE lower(name) = lower(?)",
+            (old_name,),
+        ).fetchone()
+        exact_match = con.execute(
+            "SELECT 1 FROM media_filters WHERE name = ?",
+            (name,),
+        ).fetchone()
+        if old is not None and exact_match is None and original_name is None:
+            raise ValueError(
+                f"A filter with the name '{name}' already exists. "
+                "Filter names must be unique (case-insensitive)."
+            )
 
-                conflict = con.execute(
-                    "SELECT filter_id FROM media_filters WHERE name = ?",
-                    (name,),
-                ).fetchone()
-                if conflict and (old is None or conflict[0] != old[0]):
-                    con.execute("DELETE FROM media_filters WHERE name = ?", (name,))
+        # Check for case-insensitive duplicate names
+        existing_names = con.execute("SELECT name FROM media_filters").fetchall()
+        existing_lower = {row[0].casefold() for row in existing_names}
+        # Exclude the original name if this is a rename operation
+        if original_name is not None:
+            existing_lower.discard(original_name.casefold())
+        # Exclude the current name if the filter already exists with this name
+        # (e.g. during import, or when saving without a rename)
+        if old is not None:
+            existing_lower.discard(old_name.casefold())
+        if name.casefold() in existing_lower:
+            raise ValueError(
+                f"A filter with the name '{name}' already exists. "
+                "Filter names must be unique (case-insensitive)."
+            )
 
-                if old:
-                    old_filter_id = old[0]
-                    old_group_id = old[2] if len(old) > 2 else None
-                    stored_group_id = (
-                        old_group_id if group_id is GROUP_ID_UNSET else group_id
-                    )
-                    same_criteria = json.loads(old[1]) == criteria
-                    if same_criteria:
-                        con.execute(
-                            "UPDATE media_filters SET name = ?, sort_option = ?, "
-                            "group_id = ?, is_visible = ?, last_modified = now() "
-                            "WHERE filter_id = ?",
-                            (
-                                name,
-                                sort_option,
-                                stored_group_id,
-                                is_visible,
-                                old_filter_id,
-                            ),
-                        )
-                    else:
-                        con.execute(
-                            """
-                            UPDATE media_filters
-                            SET name = ?, criteria = ?::JSON,
-                                folder_counts = map(?::VARCHAR[], ?::BIGINT[]),
-                                total_count = NULL, sort_option = ?,
-                                needs_rebuild = ?,
-                                group_id = ?, is_visible = ?,
-                                last_modified = now()
-                            WHERE filter_id = ?
-                            """,
-                            (
-                                name,
-                                serialized,
-                                [],
-                                [],
-                                sort_option,
-                                sort_option == "manual",
-                                stored_group_id,
-                                is_visible,
-                                old_filter_id,
-                            ),
-                        )
-                    # Always update manual_items when provided for manual sort filters,
-                    # even if criteria are unchanged (e.g. during import)
-                    if manual_items is not None and sort_option == "manual":
-                        normalized_items = self._replace_manual_list(
-                            con, int(old_filter_id), manual_items
-                        )
-                        con.execute(
-                            "UPDATE media_filters SET needs_rebuild = ? "
-                            "WHERE filter_id = ?",
-                            (
-                                any(
-                                    item["status"] == "missing"
-                                    for item in normalized_items
-                                ),
-                                old_filter_id,
-                            ),
-                        )
-                else:
-                    order_row = con.execute(
-                        "SELECT coalesce(max(sort_order), -1) + 1 FROM media_filters"
-                    ).fetchone()
-                    if order_row is None:
-                        raise RuntimeError("Unable to determine saved-filter ordering.")
-                    next_order = order_row[0]
-                    filter_id = SnowflakeIdGenerator().generate()
-                    stored_group_id = None if group_id is GROUP_ID_UNSET else group_id
-                    con.execute(
-                        """
-                        INSERT INTO media_filters
-                            (filter_id, name, criteria, folder_counts, total_count,
-                             sort_order, sort_option, needs_rebuild, group_id, is_system,
-                             is_visible, last_modified)
-                        VALUES (?, ?, ?::JSON, map(?::VARCHAR[], ?::BIGINT[]), NULL,
-                                ?, ?, ?, ?, ?, ?, now())
-                        """,
-                        (
-                            filter_id,
-                            name,
-                            serialized,
-                            [],
-                            [],
-                            next_order,
-                            sort_option,
-                            sort_option == "manual" and manual_items is None,
-                            stored_group_id,
-                            is_system,
-                            is_visible,
-                        ),
-                    )
-                    if manual_items is not None and sort_option == "manual":
-                        normalized_items = self._replace_manual_list(
-                            con, filter_id, manual_items
-                        )
-                        con.execute(
-                            "UPDATE media_filters SET needs_rebuild = ? "
-                            "WHERE filter_id = ?",
-                            (
-                                any(
-                                    item["status"] == "missing"
-                                    for item in normalized_items
-                                ),
-                                filter_id,
-                            ),
-                        )
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+        conflict = con.execute(
+            "SELECT filter_id FROM media_filters WHERE name = ?",
+            (name,),
+        ).fetchone()
+        if conflict and (old is None or conflict[0] != old[0]):
+            con.execute("DELETE FROM media_filters WHERE name = ?", (name,))
+
+        if old:
+            old_filter_id = old[0]
+            old_group_id = old[2] if len(old) > 2 else None
+            stored_group_id = old_group_id if group_id is GROUP_ID_UNSET else group_id
+            same_criteria = json.loads(old[1]) == criteria
+            if same_criteria:
+                con.execute(
+                    "UPDATE media_filters SET name = ?, sort_option = ?, "
+                    "group_id = ?, is_visible = ?, last_modified = now() "
+                    "WHERE filter_id = ?",
+                    (
+                        name,
+                        sort_option,
+                        stored_group_id,
+                        is_visible,
+                        old_filter_id,
+                    ),
+                )
+            else:
+                con.execute(
+                    """
+                    UPDATE media_filters
+                    SET name = ?, criteria = ?::JSON,
+                        folder_counts = map(?::VARCHAR[], ?::BIGINT[]),
+                        total_count = NULL, sort_option = ?,
+                        needs_rebuild = ?,
+                        group_id = ?, is_visible = ?,
+                        last_modified = now()
+                    WHERE filter_id = ?
+                    """,
+                    (
+                        name,
+                        serialized,
+                        [],
+                        [],
+                        sort_option,
+                        sort_option == "manual",
+                        stored_group_id,
+                        is_visible,
+                        old_filter_id,
+                    ),
+                )
+            # Always update manual_items when provided for manual sort filters,
+            # even if criteria are unchanged (e.g. during import)
+            if manual_items is not None and sort_option == "manual":
+                normalized_items = self._replace_manual_list(
+                    con, int(old_filter_id), manual_items
+                )
+                con.execute(
+                    "UPDATE media_filters SET needs_rebuild = ? WHERE filter_id = ?",
+                    (
+                        any(item["status"] == "missing" for item in normalized_items),
+                        old_filter_id,
+                    ),
+                )
+        else:
+            order_row = con.execute(
+                "SELECT coalesce(max(sort_order), -1) + 1 FROM media_filters"
+            ).fetchone()
+            if order_row is None:
+                raise RuntimeError("Unable to determine saved-filter ordering.")
+            next_order = order_row[0]
+            filter_id = SnowflakeIdGenerator().generate()
+            stored_group_id = None if group_id is GROUP_ID_UNSET else group_id
+            con.execute(
+                """
+                INSERT INTO media_filters
+                    (filter_id, name, criteria, folder_counts, total_count,
+                     sort_order, sort_option, needs_rebuild, group_id, is_system,
+                     is_visible, last_modified)
+                VALUES (?, ?, ?::JSON, map(?::VARCHAR[], ?::BIGINT[]), NULL,
+                        ?, ?, ?, ?, ?, ?, now())
+                """,
+                (
+                    filter_id,
+                    name,
+                    serialized,
+                    [],
+                    [],
+                    next_order,
+                    sort_option,
+                    sort_option == "manual" and manual_items is None,
+                    stored_group_id,
+                    is_system,
+                    is_visible,
+                ),
+            )
+            if manual_items is not None and sort_option == "manual":
+                normalized_items = self._replace_manual_list(
+                    con, filter_id, manual_items
+                )
+                con.execute(
+                    "UPDATE media_filters SET needs_rebuild = ? WHERE filter_id = ?",
+                    (
+                        any(item["status"] == "missing" for item in normalized_items),
+                        filter_id,
+                    ),
+                )
 
     def delete_filter(self, name: str) -> None:
         backup_database(str(self.db_path))
-        with self._connect() as con:
-            con.begin()
-            try:
-                filter_row = con.execute(
-                    "SELECT filter_id FROM media_filters WHERE name = ?", (name,)
-                ).fetchone()
-                if filter_row is not None:
-                    con.execute(
-                        "DELETE FROM filter_manual_list WHERE filter_id = ?",
-                        (filter_row[0],),
-                    )
-                deleted = con.execute(
-                    "DELETE FROM media_filters WHERE name = ? RETURNING name",
-                    (name,),
-                ).fetchone()
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+        with self._connect() as con, transaction(con):
+            filter_row = con.execute(
+                "SELECT filter_id FROM media_filters WHERE name = ?", (name,)
+            ).fetchone()
+            if filter_row is not None:
+                con.execute(
+                    "DELETE FROM filter_manual_list WHERE filter_id = ?",
+                    (filter_row[0],),
+                )
+            deleted = con.execute(
+                "DELETE FROM media_filters WHERE name = ? RETURNING name",
+                (name,),
+            ).fetchone()
         if deleted is None:
             raise KeyError(f"Saved filter does not exist: {name}")
 
@@ -783,37 +780,31 @@ class DbFilters:
                 return []
             stale_filter_ids = sorted({filter_id for filter_id, _ in stale_rows})
 
-            with self._connect() as con:
-                con.begin()
-                try:
-                    for filter_id, media_id in stale_rows:
-                        con.execute(
-                            f"""
-                            UPDATE filter_manual_list
-                            SET status = 'missing'
-                            WHERE filter_id = ? AND media_id = ?
-                              AND {self._path_match_sql("media_folder")}
-                            """,
-                            (filter_id, media_id, root),
-                        )
-                    rows = con.execute(
-                        "SELECT name FROM media_filters "
-                        "WHERE filter_id IN (SELECT unnest(?::BIGINT[]))",
-                        (stale_filter_ids,),
-                    ).fetchall()
-                    names = [str(row[0]) for row in rows]
+            with self._connect() as con, transaction(con):
+                for filter_id, media_id in stale_rows:
                     con.execute(
-                        """
-                        UPDATE media_filters
-                        SET needs_rebuild = TRUE
-                        WHERE filter_id IN (SELECT unnest(?::BIGINT[]))
+                        f"""
+                        UPDATE filter_manual_list
+                        SET status = 'missing'
+                        WHERE filter_id = ? AND media_id = ?
+                          AND {self._path_match_sql("media_folder")}
                         """,
-                        (stale_filter_ids,),
+                        (filter_id, media_id, root),
                     )
-                    con.commit()
-                except Exception:
-                    con.rollback()
-                    raise
+                rows = con.execute(
+                    "SELECT name FROM media_filters "
+                    "WHERE filter_id IN (SELECT unnest(?::BIGINT[]))",
+                    (stale_filter_ids,),
+                ).fetchall()
+                names = [str(row[0]) for row in rows]
+                con.execute(
+                    """
+                    UPDATE media_filters
+                    SET needs_rebuild = TRUE
+                    WHERE filter_id IN (SELECT unnest(?::BIGINT[]))
+                    """,
+                    (stale_filter_ids,),
+                )
             return names
 
     def get_display_count(
@@ -867,9 +858,21 @@ class DbFilters:
                 if row is None:
                     raise KeyError(f"Saved filter does not exist: {name}")
 
-                filter_id = int(row[0])
-                filters_criteria = json.loads(row[2])
-                sort_option = row[5]
+                snapshot = {
+                    "filter_id": int(row[0]),
+                    "name": row[1],
+                    "criteria": json.loads(row[2]),
+                    "sort_option": row[5],
+                    "needs_rebuild": bool(row[6]),
+                    "group_id": row[7],
+                    "group_name": row[11],
+                    "is_system": bool(row[8]),
+                    "is_visible": bool(row[9]),
+                    "last_modified": row[10],
+                }
+                filter_id = snapshot["filter_id"]
+                filters_criteria = snapshot["criteria"]
+                sort_option = snapshot["sort_option"]
 
                 # Read manual items inline if this is a manual-sorted filter
                 existing_manual: list[dict[str, Any]] | None = None
@@ -940,13 +943,19 @@ class DbFilters:
                         "last_modified FROM media_filters WHERE filter_id = ?",
                         (filter_id,),
                     ).fetchone()
+                    if current is None:
+                        raise RuntimeError(
+                            f"Saved filter changed during refresh: {name}"
+                        )
+                    # Compare the write-time state against the read-time snapshot
+                    # by name instead of positional indices, so column-order
+                    # drift cannot silently disable the guard.
                     if (
-                        current is None
-                        or current[0] != row[1]
+                        current[0] != snapshot["name"]
                         or json.loads(current[1]) != filters_criteria
                         or current[2] != sort_option
-                        or bool(current[3]) != bool(row[6])
-                        or current[4] != row[10]
+                        or bool(current[3]) != snapshot["needs_rebuild"]
+                        or current[4] != snapshot["last_modified"]
                     ):
                         raise RuntimeError(
                             f"Saved filter changed during refresh: {name}"
@@ -1006,12 +1015,14 @@ class DbFilters:
             "folder_counts": folder_counts,
             "total_count": total,
             "sort_option": sort_option,
-            "needs_rebuild": False if sort_option == "manual" else bool(row[6]),
-            "group_id": row[7],
-            "group_name": row[11],
-            "is_system": bool(row[8]),
-            "is_visible": bool(row[9]),
-            "last_modified": row[10],
+            "needs_rebuild": (
+                False if sort_option == "manual" else snapshot["needs_rebuild"]
+            ),
+            "group_id": snapshot["group_id"],
+            "group_name": snapshot["group_name"],
+            "is_system": snapshot["is_system"],
+            "is_visible": snapshot["is_visible"],
+            "last_modified": snapshot["last_modified"],
         }
 
     # ---- Filter Group management ----
@@ -1045,29 +1056,23 @@ class DbFilters:
         name = name.strip()
         if not name:
             raise ValueError("Group name cannot be empty.")
-        with self._connect() as con:
-            con.begin()
-            try:
-                # Check for case-insensitive duplicate
-                existing = con.execute(
-                    "SELECT group_id FROM filter_groups WHERE lower(name) = lower(?)",
-                    (name,),
-                ).fetchone()
-                if existing is not None:
-                    raise ValueError(
-                        f"A filter group with the name '{name}' already exists. "
-                        "Group names must be unique (case-insensitive)."
-                    )
-                group_id = SnowflakeIdGenerator().generate()
-                con.execute(
-                    "INSERT INTO filter_groups (group_id, name, is_system) VALUES (?, ?, FALSE)",
-                    (group_id, name),
+        with self._connect() as con, transaction(con):
+            # Check for case-insensitive duplicate
+            existing = con.execute(
+                "SELECT group_id FROM filter_groups WHERE lower(name) = lower(?)",
+                (name,),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError(
+                    f"A filter group with the name '{name}' already exists. "
+                    "Group names must be unique (case-insensitive)."
                 )
-                con.commit()
-                return int(group_id)
-            except Exception:
-                con.rollback()
-                raise
+            group_id = SnowflakeIdGenerator().generate()
+            con.execute(
+                "INSERT INTO filter_groups (group_id, name, is_system) VALUES (?, ?, FALSE)",
+                (group_id, name),
+            )
+            return int(group_id)
 
     def rename_group(self, group_id: int, new_name: str) -> None:
         """Rename a filter group.
@@ -1077,65 +1082,53 @@ class DbFilters:
         new_name = new_name.strip()
         if not new_name:
             raise ValueError("Group name cannot be empty.")
-        with self._connect() as con:
-            con.begin()
-            try:
-                group = con.execute(
-                    "SELECT name, is_system FROM filter_groups WHERE group_id = ?",
-                    (group_id,),
-                ).fetchone()
-                if group is None:
-                    raise KeyError(f"Filter group not found: {group_id}")
-                if group[1]:
-                    raise ValueError("System filter groups cannot be renamed.")
-                # Check for case-insensitive duplicate
-                existing = con.execute(
-                    "SELECT group_id FROM filter_groups "
-                    "WHERE lower(name) = lower(?) AND group_id != ?",
-                    (new_name, group_id),
-                ).fetchone()
-                if existing is not None:
-                    raise ValueError(
-                        f"A filter group with the name '{new_name}' already exists."
-                    )
-                con.execute(
-                    "UPDATE filter_groups SET name = ? WHERE group_id = ?",
-                    (new_name, group_id),
+        with self._connect() as con, transaction(con):
+            group = con.execute(
+                "SELECT name, is_system FROM filter_groups WHERE group_id = ?",
+                (group_id,),
+            ).fetchone()
+            if group is None:
+                raise KeyError(f"Filter group not found: {group_id}")
+            if group[1]:
+                raise ValueError("System filter groups cannot be renamed.")
+            # Check for case-insensitive duplicate
+            existing = con.execute(
+                "SELECT group_id FROM filter_groups "
+                "WHERE lower(name) = lower(?) AND group_id != ?",
+                (new_name, group_id),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError(
+                    f"A filter group with the name '{new_name}' already exists."
                 )
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+            con.execute(
+                "UPDATE filter_groups SET name = ? WHERE group_id = ?",
+                (new_name, group_id),
+            )
 
     def delete_group(self, group_id: int) -> None:
         """Delete a user-created filter group and ungroup its filters.
 
         Raises ValueError if the group is system-defined.
         """
-        with self._connect() as con:
-            con.begin()
-            try:
-                group = con.execute(
-                    "SELECT is_system FROM filter_groups WHERE group_id = ?",
-                    (group_id,),
-                ).fetchone()
-                if group is None:
-                    raise KeyError(f"Filter group not found: {group_id}")
-                if group[0]:
-                    raise ValueError("System filter groups cannot be deleted.")
-                # Ungroup all filters in this group
-                con.execute(
-                    "UPDATE media_filters SET group_id = NULL WHERE group_id = ?",
-                    (group_id,),
-                )
-                con.execute(
-                    "DELETE FROM filter_groups WHERE group_id = ?",
-                    (group_id,),
-                )
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+        with self._connect() as con, transaction(con):
+            group = con.execute(
+                "SELECT is_system FROM filter_groups WHERE group_id = ?",
+                (group_id,),
+            ).fetchone()
+            if group is None:
+                raise KeyError(f"Filter group not found: {group_id}")
+            if group[0]:
+                raise ValueError("System filter groups cannot be deleted.")
+            # Ungroup all filters in this group
+            con.execute(
+                "UPDATE media_filters SET group_id = NULL WHERE group_id = ?",
+                (group_id,),
+            )
+            con.execute(
+                "DELETE FROM filter_groups WHERE group_id = ?",
+                (group_id,),
+            )
 
     def set_filter_visibility(self, name: str, is_visible: bool) -> None:
         """Update the visibility flag for a saved filter."""

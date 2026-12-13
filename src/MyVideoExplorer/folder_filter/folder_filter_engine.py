@@ -237,7 +237,8 @@ class FolderFilterEngine:
                                     """,
                                     path_params,
                                 ).fetchone()
-                            except Exception:
+                            except duckdb.Error:
+                                # Older schema without the newer columns - use legacy query
                                 res = con.execute(
                                     db_query.DbQuery.MediaFile.SELECT_METADATA,
                                     (item_path,),

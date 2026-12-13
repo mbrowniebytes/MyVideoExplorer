@@ -8,6 +8,8 @@ if TYPE_CHECKING:
     from MyVideoExplorer.db.db_tags import DbTags
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
+    QAbstractItemView,
     QComboBox,
     QDateEdit,
     QLabel,
@@ -138,6 +140,10 @@ class FolderFilterTable(QTableWidget):
         super().resizeEvent(event)
         self._update_height()
 
+    def check_empty_state(self) -> None:
+        """Public wrapper: ensure the placeholder span row exists when empty."""
+        self._check_empty_state()
+
     def _check_empty_state(self) -> None:
         if self.rowCount() == 0:
             self.insertRow(0)
@@ -227,6 +233,31 @@ class FolderFilterTable(QTableWidget):
             if isinstance(widget, FilterTagValueWidget):
                 widget.open_picker()
 
+    def add_filter_and_start_edit(self, filter_type: str) -> None:
+        """Add a criterion row and start editing its value cell (inline add).
+
+        Handles the empty-state placeholder transition internally so callers
+        don't reach into `_check_empty_state`.
+        """
+        self.add_filter(filter_type, "")
+        self._check_empty_state()
+        # Start editing the new value cell so the user can type right away
+        row = self.rowCount() - 1
+        item = self.item(row, 1)
+        if item is not None and item.flags() & Qt.ItemFlag.ItemIsEditable:
+            self.setCurrentCell(row, 1)
+            self.editItem(item)
+
+    def commit_pending_edit(self) -> None:
+        """Commit an open cell editor; tool buttons don't take focus, so it would be lost."""
+        if self.state() != QAbstractItemView.State.EditingState:
+            return
+        # indexWidget() also returns the active delegate editor for the index
+        editor = self.indexWidget(self.currentIndex())
+        if editor is not None:
+            self.commitData(editor)
+            self.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+
     def _wire_value_change(self, row: int) -> None:
         widget = self.cellWidget(row, 1)
         if widget is None:
@@ -287,7 +318,8 @@ class FolderFilterTable(QTableWidget):
             getattr(self._state, "tag_store", None) if self._state else None
         )
 
-    def _get_tag_info(self, tag_name: str) -> tuple[str, int]:
+    def _get_tag_catalog(self) -> tuple[list[Any], dict[str, str], dict[str, int]]:
+        """Resolve catalog tags, their casefolded colors and counts in one place."""
         tag_store = self._get_tag_store()
         catalog_tags = (
             tag_store.list_tags()
@@ -306,6 +338,10 @@ class FolderFilterTable(QTableWidget):
             if tag_store and hasattr(tag_store, "get_tag_counts")
             else {}
         ) or {}
+        return catalog_tags, tag_colors, counts
+
+    def _get_tag_info(self, tag_name: str) -> tuple[str, int]:
+        _catalog_tags, tag_colors, counts = self._get_tag_catalog()
         color = tag_colors.get(tag_name.casefold(), "#808080")
         count = counts.get(tag_name.casefold(), 0)
         return color, count
@@ -710,24 +746,7 @@ class FolderFilterTable(QTableWidget):
         from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 
         popup = TagPickerDialog(self.window(), allow_create=False, allow_delete=False)
-        tag_store = self._get_tag_store()
-        catalog_tags = (
-            tag_store.list_tags()
-            if tag_store and hasattr(tag_store, "list_tags")
-            else (
-                getattr(self._state, "tags", None) if self._state else (self.tags or [])
-            )
-        ) or []
-        tag_colors = {
-            t["tag"].casefold(): t.get("color", "#808080")
-            for t in catalog_tags
-            if isinstance(t, dict) and "tag" in t
-        }
-        counts = (
-            tag_store.get_tag_counts()
-            if tag_store and hasattr(tag_store, "get_tag_counts")
-            else {}
-        ) or {}
+        catalog_tags, tag_colors, counts = self._get_tag_catalog()
         current_tags = list(tag_cloud.get_tags())
         popup.set_data(current_tags, tag_colors, catalog_tags, counts)
 

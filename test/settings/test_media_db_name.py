@@ -8,16 +8,15 @@ from MyVideoExplorer.settings.settings_media_folder_browser_section import (
     SettingsMediaFolderBrowserSection,
 )
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 def test_same_media_database_path_should_use_shared_path_identity(tmp_path):
     first = tmp_path / "Movies.db"
     second = tmp_path / "movies.db"
+    distinct = tmp_path / "other.db"
 
-    assert same_media_database_path(first, second) is (
-        FileUtils.path_identity(first) == FileUtils.path_identity(second)
-    )
+    assert same_media_database_path(first, second)
+    assert not same_media_database_path(first, distinct)
 
 
 def test_settings_state_get_db_path(tmp_path):
@@ -35,6 +34,16 @@ def test_settings_state_get_db_path(tmp_path):
                 state.get_db_path({"label": "TV Shows"}, "Anime") == "db/media_Anime.db"
             )
             assert state.get_db_path({"label": ".."}) == "db/media_media.db"
+
+
+def test_get_media_db_filename_matches_state_and_workers():
+    from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
+
+    assert get_media_db_filename("Documentaries") == "db/media_Documentaries.db"
+    assert get_media_db_filename("") == "db/media_media.db"
+    assert get_media_db_filename(None) == "db/media_media.db"
+    assert get_media_db_filename("..") == "db/media_media.db"
+    assert get_media_db_filename("Sci-Fi / Fantasy") == "db/media_Sci-Fi _ Fantasy.db"
 
 
 def test_scan_worker_get_db_path():

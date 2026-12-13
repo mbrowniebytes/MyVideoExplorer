@@ -49,7 +49,7 @@ class AppLoadingWidget(QWidget):
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - optional asset must not break startup
             _logger.warning(
                 "Unable to load optional splash image %s: %s", path_to_icon, exc
             )

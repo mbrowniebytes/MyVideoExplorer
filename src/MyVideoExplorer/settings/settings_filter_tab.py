@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import duckdb
 from PySide6.QtCore import QModelIndex, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QFont, QStandardItemModel
 from PySide6.QtWidgets import (
@@ -26,6 +27,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.app.app_signals_model import (
+    FilterSavePayload,
+    SignalPayload,
+)
 from MyVideoExplorer.app.app_version import (
     __version__ as app_version,
 )
@@ -55,6 +60,7 @@ from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.media_constants import DEFAULT_GENRES
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
@@ -434,12 +440,13 @@ class SettingsFilterTab(SettingsBaseTab):
         try:
             groups = self.state.list_filter_groups()
             for grp in groups:
-                # Exclude "Edited Recently" — already added as special item
+                # Exclude "Edited Recently" - already added as special item
                 if grp.get("name") == self.lang.ui.settings.filter.edited_recently:
                     continue
                 combo.addItem(grp["name"], userData=grp["group_id"])
-        except Exception:
-            pass
+        except duckdb.Error:
+            # DB unavailable - leave the combo with just the special items
+            logger.warning("Could not list filter groups", exc_info=True)
         combo.blockSignals(False)
 
     def _on_sort_changed(self, column: int, order: Qt.SortOrder) -> None:
@@ -1116,7 +1123,7 @@ class SettingsFilterTab(SettingsBaseTab):
         dialog.deleted.connect(self._on_dialog_delete)
         self._show_dialog(dialog)
 
-    def open_add_filter(self, filters: list[dict[str, str]] | None = None) -> None:
+    def open_add_filter(self, filters: list[FilterCriterion] | None = None) -> None:
         """Open dialog to add a new filter, optionally pre-filled with criteria."""
         dialog = self._make_dialog(
             filter_name="", filters=filters or [], edit_mode=False
@@ -1134,7 +1141,7 @@ class SettingsFilterTab(SettingsBaseTab):
     def _make_dialog(
         self,
         filter_name: str,
-        filters: list[dict[str, str]],
+        filters: list[FilterCriterion],
         edit_mode: bool,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,
@@ -1214,50 +1221,41 @@ class SettingsFilterTab(SettingsBaseTab):
     def _on_dialog_save(
         self,
         original_name: str,
-        name: str,
-        filters: list[dict[str, str]],
-        sort_option: str,
-        manual_items: list[dict[str, Any]],
-        group_id: int | None = None,
-        is_visible: bool = True,
+        payload: SignalPayload,
     ) -> None:
+        save = payload.data
+        if not isinstance(save, FilterSavePayload):
+            logger.error("Unexpected payload on filter save signal: %r", payload.data)
+            return
         """Defer persistence until the dialog has fully closed."""
         QTimer.singleShot(
             0,
             partial(
                 self._persist_save,
                 original_name,
-                name,
-                filters,
-                sort_option,
-                manual_items,
-                group_id,
-                is_visible,
+                save,
             ),
         )
 
     def _persist_save(
         self,
         original_name: str,
-        name: str,
-        filters: list[dict[str, str]],
-        sort_option: str,
-        manual_items: list[dict[str, Any]],
-        group_id: int | None = None,
-        is_visible: bool = True,
+        save: FilterSavePayload,
     ) -> None:
         try:
             self.state.save_filter(
-                name,
-                filters,
+                save.name,
+                save.filters,
                 original_name=original_name or None,
-                sort_option=sort_option,
-                manual_items=manual_items if sort_option == "manual" else None,
-                group_id=group_id,
-                is_visible=is_visible,
+                sort_option=save.sort_option,
+                manual_items=save.manual_items
+                if save.sort_option == "manual"
+                else None,
+                group_id=save.group_id,
+                is_visible=save.is_visible,
             )
         except Exception as error:
-            logger.exception("Unable to persist filter '%s'", name)
+            logger.exception("Unable to persist filter '%s'", save.name)
             QMessageBox.warning(
                 self,
                 self.lang.ui.filter_criteria.save_failed_title,
@@ -1265,26 +1263,16 @@ class SettingsFilterTab(SettingsBaseTab):
             )
             self._restore_failed_save_editor(
                 original_name,
-                name,
-                filters,
-                sort_option,
-                manual_items,
-                group_id,
-                is_visible,
+                save,
             )
             return
         self._refresh_filter_list()
-        self._refresh_one_filter(name)
+        self._refresh_one_filter(save.name)
 
     def _restore_failed_save_editor(
         self,
         original_name: str,
-        name: str,
-        filters: list[dict[str, str]],
-        sort_option: str,
-        manual_items: list[dict[str, Any]],
-        group_id: int | None,
-        is_visible: bool,
+        save: FilterSavePayload,
     ) -> None:
         original_filter = next(
             (
@@ -1295,17 +1283,17 @@ class SettingsFilterTab(SettingsBaseTab):
             {},
         )
         dialog = self._make_dialog(
-            filter_name=original_name or name,
-            filters=filters,
-            sort_option=sort_option,
-            manual_items=manual_items,
+            filter_name=original_name or save.name,
+            filters=save.filters,
+            sort_option=save.sort_option,
+            manual_items=save.manual_items,
             edit_mode=bool(original_name),
-            group_id=group_id,
+            group_id=save.group_id,
             is_system=bool(original_filter.get("is_system", False)),
-            is_visible=is_visible,
+            is_visible=save.is_visible,
         )
         if dialog._name_edit is not None:
-            dialog._name_edit.setText(name)
+            dialog._name_edit.setText(save.name)
         dialog.saved.connect(partial(self._on_dialog_save, original_name))
         dialog.copy_requested.connect(partial(self._on_dialog_save, ""))
         if original_name:

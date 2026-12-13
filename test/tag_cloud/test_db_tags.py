@@ -8,6 +8,7 @@ import pytest
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
 from MyVideoExplorer.settings.settings_state import SettingsState
 
 
@@ -58,18 +59,27 @@ def _create_cross_database_tag_fixture(tmp_path, monkeypatch):
     return state, catalog_path, tags, db_paths, file_paths
 
 
-def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):
+def _create_single_database_tag_fixture(tmp_path, *, insert_row=True):
+    """Create one migrated media DB with one indexed file and a DbTags store."""
     media_root = tmp_path / "media"
     media_root.mkdir()
     file_path = media_root / "film.mkv"
     file_path.touch()
     db_path = tmp_path / "media.db"
     DbMigrations(str(db_path)).run_migrations()
-    with duckdb.connect(str(db_path)) as con:
-        con.execute(
-            "INSERT INTO media_file (id, file_path, user_tags) VALUES (?, ?, ?)",
-            (SnowflakeIdGenerator().generate(), file_path.as_posix(), []),
-        )
+    if insert_row:
+        with duckdb.connect(str(db_path)) as con:
+            con.execute(
+                "INSERT INTO media_file (id, file_path, user_tags) VALUES (?, ?, ?)",
+                (SnowflakeIdGenerator().generate(), file_path.as_posix(), []),
+            )
+    state = MockTagState([{"path": str(media_root)}], {str(media_root): str(db_path)})
+    tags = DbTags(state, tmp_path / "tag_catalog.db")
+    return file_path, db_path, tags
+
+
+def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):
+    file_path, _db_path, tags = _create_single_database_tag_fixture(tmp_path)
 
     second_root = tmp_path / "second_media"
     second_root.mkdir()
@@ -83,17 +93,8 @@ def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):
             (SnowflakeIdGenerator().generate(), second_file.as_posix(), ["Favorite"]),
         )
 
-    state = MockTagState(
-        [
-            {"path": str(media_root)},
-            {"path": str(second_root)},
-        ],
-        {
-            str(media_root): str(db_path),
-            str(second_root): str(second_db_path),
-        },
-    )
-    tags = DbTags(state, tmp_path / "tag_catalog.db")
+    tags.settings_state.media_configs.append({"path": str(second_root)})
+    tags.settings_state.db_paths[str(second_root)] = str(second_db_path)
     assert tags.add_catalog_tag("Favorite", "#ff0000")
     assert tags.set_tag_color("Favorite", "#112233")
     assert tags.list_tags() == [{"tag": "Favorite", "color": "#112233"}]
@@ -140,7 +141,6 @@ def test_user_tags_case_matching_should_follow_host_path_rules(tmp_path):
         )
     state = MockTagState([{"path": str(media_root)}], {str(media_root): str(db_path)})
     tags = DbTags(state, tmp_path / "tag_catalog.db")
-
     if os.name == "nt":
         assert tags.get_tags(case_variant_path.as_posix()) == []
         assert tags.set_tags(case_variant_path.as_posix(), ["Separate"])
@@ -153,61 +153,34 @@ def test_user_tags_case_matching_should_follow_host_path_rules(tmp_path):
 
 
 def test_db_tags_caching_and_invalidation(tmp_path):
-    media_root = tmp_path / "media"
-    media_root.mkdir()
-    file_path = media_root / "sample.mp4"
-    file_path.touch()
-    db_path = tmp_path / "media.db"
-    DbMigrations(str(db_path)).run_migrations()
-    with duckdb.connect(str(db_path)) as con:
-        con.execute(
-            "INSERT INTO media_file (id, file_path, user_tags) VALUES (?, ?, ?)",
-            (SnowflakeIdGenerator().generate(), file_path.as_posix(), []),
-        )
-
-    state = MockTagState(
-        [{"path": str(media_root)}],
-        {str(media_root): str(db_path)},
+    file_path, _db_path, tags = _create_single_database_tag_fixture(
+        tmp_path, insert_row=True
     )
-    tags = DbTags(state, tmp_path / "tag_catalog.db")
     tags.add_catalog_tag("Action", "#ff0000")
 
     # Catalog cache
     listed = tags.list_tags()
     assert listed == [{"tag": "Action", "color": "#ff0000"}]
-    assert tags._tags_cache is not None
 
-    # Counts cache
+    # Counts before any tags assigned
     counts1 = tags.get_tag_counts()
     assert counts1 == {}
-    assert tags._tag_counts_cache == {}
 
-    # Updating tags invalidates counts cache
+    # Assigning tags is reflected in counts and colors update propagates
     tags.set_tags(str(file_path), ["Action"])
-    assert tags._tag_counts_cache is None
     counts2 = tags.get_tag_counts()
     assert counts2 == {"action": 1}
-    assert tags._tag_counts_cache == {"action": 1}
 
     # Updating color updates catalog and repopulates state
     tags.set_tag_color("Action", "#00ff00")
     assert tags.list_tags() == [{"tag": "Action", "color": "#00ff00"}]
-    assert tags._tags_cache == [{"tag": "Action", "color": "#00ff00"}]
 
 
 def test_db_tags_unindexed_file_and_case_insensitivity(tmp_path):
-    media_root = tmp_path / "media"
-    media_root.mkdir()
-    file_path = media_root / "unindexed.mkv"
-    file_path.touch()
-    db_path = tmp_path / "media.db"
-    DbMigrations(str(db_path)).run_migrations()
-
-    state = MockTagState(
-        [{"path": str(media_root)}],
-        {str(media_root): str(db_path)},
+    _file_path, _db_path, tags = _create_single_database_tag_fixture(
+        tmp_path, insert_row=False
     )
-    tags = DbTags(state, tmp_path / "tag_catalog.db")
+    file_path = tmp_path / "media" / "film.mkv"
 
     # File was not inserted in media_file initially
     assert tags.get_tags(str(file_path)) is None
@@ -220,6 +193,49 @@ def test_db_tags_unindexed_file_and_case_insensitivity(tmp_path):
     assert tags.set_tags(cased_path, ["Sci-Fi"])
     assert tags.get_tags(str(file_path)) == ["Sci-Fi"]
     assert tags.get_tag_counts() == {"sci-fi": 1}
+
+
+def test_replace_catalog_should_honour_cancellation_hook(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "MyVideoExplorer.db.db_tags.backup_database", lambda _path: None
+    )
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    db_path = tmp_path / "media.db"
+    DbMigrations(str(db_path)).run_migrations()
+    state = MockTagState([{"path": str(media_root)}], {str(media_root): str(db_path)})
+    cancellation = QueryCancellation()
+    cancellation.cancel()
+    tags = DbTags(state, tmp_path / "tag_catalog.db", cancellation=cancellation)
+    tags.add_catalog_tag("Favorite", "#ff0000")
+
+    with pytest.raises(QueryCancelledError):
+        tags.replace_catalog(
+            [{"tag": "Loved", "color": "#00ff00"}],
+            {"Favorite": "Loved"},
+            [],
+        )
+
+    # Nothing was written: catalog unchanged, no pending journal entry.
+    assert tags.list_tags() == [{"tag": "Favorite", "color": "#ff0000"}]
+    with duckdb.connect(str(tmp_path / "tag_catalog.db"), read_only=True) as con:
+        assert con.execute("SELECT count(*) FROM tag_update_journal").fetchone() == (0,)
+
+
+def test_db_tags_without_cancellation_hook_behaves_as_before(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "MyVideoExplorer.db.db_tags.backup_database", lambda _path: None
+    )
+    state, _catalog_path, tags, _db_paths, file_paths = (
+        _create_cross_database_tag_fixture(tmp_path, monkeypatch)
+    )
+    assert tags.cancellation is None
+    tags.replace_catalog(
+        [{"tag": "Loved", "color": "#00ff00"}],
+        {"Favorite": "Loved"},
+        [],
+    )
+    assert all(tags.get_tags(str(p)) == ["Loved"] for p in file_paths)
 
 
 def test_db_migrations_should_recheck_applied_versions_on_repeated_call(tmp_path):

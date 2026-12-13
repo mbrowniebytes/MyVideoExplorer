@@ -27,6 +27,7 @@ from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.video_player.video_player import VideoPlayer
 
@@ -72,32 +73,32 @@ class AppInteractionHandler:
     def set_operation_coordinator(self, coordinator: AppOperationCoordinator) -> None:
         self.operation_coordinator = coordinator
 
-    def _on_filter_sort_option_changed(self, _sort_option: str) -> None:
+    def on_filter_sort_option_changed(self, _sort_option: str) -> None:
         """Keep the folder sort control aligned with the selected filter."""
         self.folder_list.select_filter_sort_mode()
 
-    def _on_tag_clicked_for_filter(self, tag: str) -> None:
+    def on_tag_clicked_for_filter(self, tag: str) -> None:
         """Replace search tags and query when a media-info tag is selected."""
         self.folder_nav.clear_saved_filter()
         self.folder_list.search_for_tag(
             tag, replace_selected_tags=True, clear_query=True
         )
 
-    def _on_tag_search_requested(self, tag: str) -> None:
+    def on_tag_search_requested(self, tag: str) -> None:
         """Add a tag to the existing search criteria."""
         self.folder_list.search_for_tag(tag)
 
-    def _on_create_filter_from_search(self, filters: list[dict[str, str]]) -> None:
+    def on_create_filter_from_search(self, filters: list[FilterCriterion]) -> None:
         """Open filter settings with the criteria from the current search."""
         self.media_info_tabs.show_settings_tab()
         self.settings.open_add_filter(filters)
 
-    def _on_media_nav_search_requested(self, criteria: MediaNavSearchCriteria) -> None:
+    def on_media_nav_search_requested(self, criteria: MediaNavSearchCriteria) -> None:
         coordinator = self.operation_coordinator
         if coordinator is not None:
             coordinator.request_search(criteria, self.media_nav_search_service)
 
-    def _on_media_nav_clear_search_requested(self) -> None:
+    def on_media_nav_clear_search_requested(self) -> None:
         coordinator = self.operation_coordinator
         if coordinator is not None:
             coordinator.invalidate_search()
@@ -106,17 +107,17 @@ class AppInteractionHandler:
         self.folder_list.media_nav_search.show_error("")
         self.folder_nav.apply_filters()
 
-    def _on_tab_changed(self, tab_id: MediaInfoTab) -> None:
+    def on_tab_changed(self, tab_id: MediaInfoTab) -> None:
         """Refresh media information when the selected tab changes."""
         self.media_info.refresh(self.controller.state.current_folder, tab_id)
 
-    def _play_video_from_current_folder(self) -> None:
+    def play_video_from_current_folder(self) -> None:
         folder_path = self.controller.state.current_folder
         if not folder_path:
             return
         self.video_player.play_folder_with_external_app(folder_path)
 
-    def _play_video_with_default_player(self) -> None:
+    def play_video_with_default_player(self) -> None:
         config = next(
             (
                 player
@@ -126,13 +127,13 @@ class AppInteractionHandler:
             None,
         )
         if config is None or config["id"] == "os_default":
-            self._play_video_from_current_folder()
+            self.play_video_from_current_folder()
             return
-        self._play_video_with_configured_player(config["id"])
+        self.play_video_with_configured_player(config["id"])
 
-    def _play_video_with_configured_player(self, player_id: str) -> None:
+    def play_video_with_configured_player(self, player_id: str) -> None:
         if player_id == "os_default":
-            self._play_video_from_current_folder()
+            self.play_video_from_current_folder()
             return
 
         folder_path = self.controller.state.current_folder
@@ -159,7 +160,7 @@ class AppInteractionHandler:
             config.get("arguments", ""),
         )
 
-    def _enqueue_filtered_playlist(self) -> None:
+    def enqueue_filtered_playlist(self) -> None:
         """Request a playlist for videos visible in the navigation list."""
         coordinator = self.operation_coordinator
         if coordinator is None:
@@ -200,26 +201,26 @@ class AppInteractionHandler:
             player_config=player_config,
         )
 
-    def _on_media_nav_search_started(self) -> None:
+    def on_media_nav_search_started(self) -> None:
         self.folder_list.media_nav_search.show_searching()
 
-    def _on_media_nav_search_result(
+    def on_media_nav_search_result(
         self,
         criteria: MediaNavSearchCriteria,
         item_snapshots: tuple[SearchItemSnapshot, ...],
     ) -> None:
         items = [FileUtilModel(*item) for item in item_snapshots]
         self.folder_list.media_nav_search.show_error("")
-        self._on_filtered_items(items, search_criteria=criteria)
+        self.on_filtered_items(items, search_criteria=criteria)
 
-    def _on_media_nav_search_error(self, request_id: int, error: str) -> None:
+    def on_media_nav_search_error(self, request_id: int, error: str) -> None:
         self.log_util.error(
             f"Media navigation search failed: {error}",
             extra_info={"request_id": request_id},
         )
         self.folder_list.media_nav_search.show_error(f"Search failed: {error}")
 
-    def _on_filtered_playlist_result(
+    def on_filtered_playlist_result(
         self, video_paths: tuple[str, ...], config: PlaylistPlayerConfig
     ) -> None:
         paths = list(video_paths)
@@ -229,10 +230,17 @@ class AppInteractionHandler:
         else:
             self.video_player.enqueue_video_paths(paths, config[1], config[2])
 
-    def _on_filtered_playlist_error(self, _request_id: int, error: str) -> None:
+    def on_filtered_playlist_error(self, _request_id: int, error: str) -> None:
         self.log_util.error(f"Filtered playlist query failed: {error}")
 
-    def _record_video_launch_started(self, file_path: str) -> None:
+    # Backward-compatible aliases (kept until callers migrate fully).
+    _on_media_nav_search_started = on_media_nav_search_started
+    _on_media_nav_search_result = on_media_nav_search_result
+    _on_media_nav_search_error = on_media_nav_search_error
+    _on_filtered_playlist_result = on_filtered_playlist_result
+    _on_filtered_playlist_error = on_filtered_playlist_error
+
+    def record_video_launch_started(self, file_path: str) -> None:
         """Record that the OS created a player process; playback is unobservable."""
         if not self.db_play_history.record_playback(file_path):
             self.log_util.warning(f"Could not record playback for {file_path}")
@@ -240,7 +248,7 @@ class AppInteractionHandler:
         if self.media_info_side_view.media_file_path == file_path:
             self.media_info_side_view.refresh_play_history()
 
-    def _on_video_launch_failed(self, request_path: str, error: str) -> None:
+    def on_video_launch_failed(self, request_path: str, error: str) -> None:
         """Show a short, non-modal playback outcome in the main window."""
         target = Path(request_path).name or request_path
         if error.startswith("No video file found"):
@@ -254,7 +262,7 @@ class AppInteractionHandler:
         if callable(status_bar):
             status_bar().showMessage(message, duration_ms)
 
-    def _on_filtered_items(
+    def on_filtered_items(
         self,
         items: list[FileUtilModel],
         *,
@@ -304,14 +312,14 @@ class AppInteractionHandler:
         elif current_folder:
             self.controller.set_current_folder("", force=True)
 
-    def _on_file_changed(self, file_path: str) -> None:
+    def on_file_changed(self, file_path: str) -> None:
         self.file_list.set_selected_file(file_path)
         self.media_info.set_image_path(file_path)
         self.image_list.update_image_from_item(file_path)
         video_path = self.video_player.video_finder.find_associated_video(file_path)
         self.media_info_side_view.set_media_file_path(video_path or file_path)
 
-    def _on_folder_selected(self, folder_path: str) -> None:
+    def on_folder_selected(self, folder_path: str) -> None:
         if (
             self.controller.state.current_folder == folder_path
             and self.media_info.folder_path == folder_path

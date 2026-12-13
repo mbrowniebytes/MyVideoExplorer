@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -11,13 +12,17 @@ import duckdb
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.db_transaction import transaction
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 DEFAULT_TAG_DB_PATH = Path("db") / "tag_catalog.db"
 
 
 class DbTags:
-    _tag_update_locks: dict[str, threading.RLock] = {}
+    # Per-database-path locks, kept bounded by discarding entries whose lock is
+    # no longer referenced outside the registry (weakref finalize callback).
+    _tag_update_locks: dict[str, weakref.ReferenceType[threading.RLock]] = {}
     _tag_update_locks_guard = threading.Lock()
 
     def __init__(
@@ -25,8 +30,10 @@ class DbTags:
         settings_state: Any,
         db_path: Path | str = DEFAULT_TAG_DB_PATH,
         path_utils: FileUtils | None = None,
+        cancellation: QueryCancellation | None = None,
     ) -> None:
         self.settings_state = settings_state
+        self.cancellation = cancellation
         self.path_utils = path_utils or FileUtils()
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,6 +176,11 @@ class DbTags:
             self.replace_catalog(remaining, {}, [matching["tag"]])
             return True
 
+    def _check_cancelled(self) -> None:
+        """Raise via the shared cancellation hook, when one is installed."""
+        if self.cancellation is not None:
+            self.cancellation.raise_if_cancelled()
+
     def replace_catalog(
         self,
         tags: list[dict[str, str]],
@@ -180,10 +192,12 @@ class DbTags:
             raise ValueError("Tag names must be unique and colors must be valid.")
 
         with self._get_tag_update_lock():
+            self._check_cancelled()
             self._recover_pending_tag_update_locked()
             media_db_paths = self._existing_media_db_paths()
             backup_database(self.path_utils.normalize_path(self.db_path))
             for db_path in media_db_paths:
+                self._check_cancelled()
                 backup_database(db_path)
 
             payload = {
@@ -192,18 +206,15 @@ class DbTags:
                 "deleted": deleted,
                 "media_db_paths": media_db_paths,
             }
-            with duckdb.connect(self.path_utils.normalize_path(self.db_path)) as con:
-                con.begin()
-                try:
-                    con.execute(
-                        "INSERT INTO tag_update_journal (operation_id, payload) "
-                        "VALUES (?, ?)",
-                        ["pending", json.dumps(payload)],
-                    )
-                    con.commit()
-                except Exception:
-                    con.rollback()
-                    raise
+            with (
+                duckdb.connect(self.path_utils.normalize_path(self.db_path)) as con,
+                transaction(con),
+            ):
+                con.execute(
+                    "INSERT INTO tag_update_journal (operation_id, payload) "
+                    "VALUES (?, ?)",
+                    ["pending", json.dumps(payload)],
+                )
 
             self._recover_pending_tag_update_locked()
             self._sync_state()
@@ -340,40 +351,35 @@ class DbTags:
         )
         for db_path in database_paths:
             normalized_db_path = self.path_utils.normalize_path(db_path)
+            self._check_cancelled()
             if not Path(normalized_db_path).exists():
                 raise FileNotFoundError(
                     f"Cannot complete tag update; media database is missing: {db_path}"
                 )
             DbMigrations(db_path).run_migrations()
-            with duckdb.connect(normalized_db_path) as con:
-                con.begin()
-                try:
-                    media_rows = con.execute(
-                        "SELECT file_path, user_tags FROM media_file "
-                        "WHERE user_tags IS NOT NULL"
-                    ).fetchall()
-                    updates: list[tuple[list[str], str]] = []
-                    for file_path, tags in media_rows:
-                        updated: list[str] = []
-                        seen: set[str] = set()
-                        for tag in tags or []:
-                            normalized_tag = rename_map.get(tag.casefold(), tag)
-                            if normalized_tag.casefold() in deleted_tags:
-                                continue
-                            if normalized_tag.casefold() not in seen:
-                                updated.append(normalized_tag)
-                                seen.add(normalized_tag.casefold())
-                        if updated != list(tags or []):
-                            updates.append((updated, file_path))
-                    if updates:
-                        con.executemany(
-                            "UPDATE media_file SET user_tags = ? WHERE file_path = ?",
-                            updates,
-                        )
-                    con.commit()
-                except Exception:
-                    con.rollback()
-                    raise
+            with duckdb.connect(normalized_db_path) as con, transaction(con):
+                media_rows = con.execute(
+                    "SELECT file_path, user_tags FROM media_file "
+                    "WHERE user_tags IS NOT NULL"
+                ).fetchall()
+                updates: list[tuple[list[str], str]] = []
+                for file_path, tags in media_rows:
+                    updated: list[str] = []
+                    seen: set[str] = set()
+                    for tag in tags or []:
+                        normalized_tag = rename_map.get(tag.casefold(), tag)
+                        if normalized_tag.casefold() in deleted_tags:
+                            continue
+                        if normalized_tag.casefold() not in seen:
+                            updated.append(normalized_tag)
+                            seen.add(normalized_tag.casefold())
+                    if updated != list(tags or []):
+                        updates.append((updated, file_path))
+                if updates:
+                    con.executemany(
+                        "UPDATE media_file SET user_tags = ? WHERE file_path = ?",
+                        updates,
+                    )
         self.invalidate_tag_counts()
 
     def _existing_media_db_paths(self) -> list[str]:
@@ -400,8 +406,23 @@ class DbTags:
         resolved_path = self.path_utils.path_identity(
             self.path_utils.resolve_path(str(self.db_path))
         )
-        with self._tag_update_locks_guard:
-            return self._tag_update_locks.setdefault(resolved_path, threading.RLock())
+        locks = type(self)._tag_update_locks
+        with type(self)._tag_update_locks_guard:
+            reference = locks.get(resolved_path)
+            lock = reference() if reference is not None else None
+            if lock is None:
+                lock = threading.RLock()
+
+                def discard(
+                    _reference: weakref.ReferenceType[threading.RLock],
+                    _path: str = resolved_path,
+                ) -> None:
+                    with type(self)._tag_update_locks_guard:
+                        if locks.get(_path) is _reference:
+                            del locks[_path]
+
+                locks[resolved_path] = weakref.ref(lock, discard)
+            return lock
 
     def _recover_pending_tag_update(self) -> None:
         with self._get_tag_update_lock():
@@ -416,6 +437,7 @@ class DbTags:
         if pending is None:
             return
 
+        self._check_cancelled()
         try:
             payload = json.loads(pending[0])
             tags = payload["tags"]
@@ -429,23 +451,20 @@ class DbTags:
         self._publish_tag_catalog(tags)
 
     def _publish_tag_catalog(self, tags: list[dict[str, str]]) -> None:
-        with duckdb.connect(self.path_utils.normalize_path(self.db_path)) as con:
-            con.begin()
-            try:
-                con.execute("DELETE FROM tags")
-                if tags:
-                    con.executemany(
-                        "INSERT INTO tags (tag, color) VALUES (?, ?)",
-                        [(item["tag"], item["color"]) for item in tags],
-                    )
-                con.execute(
-                    "DELETE FROM tag_update_journal WHERE operation_id = ?",
-                    ["pending"],
+        with (
+            duckdb.connect(self.path_utils.normalize_path(self.db_path)) as con,
+            transaction(con),
+        ):
+            con.execute("DELETE FROM tags")
+            if tags:
+                con.executemany(
+                    "INSERT INTO tags (tag, color) VALUES (?, ?)",
+                    [(item["tag"], item["color"]) for item in tags],
                 )
-                con.commit()
-            except Exception:
-                con.rollback()
-                raise
+            con.execute(
+                "DELETE FROM tag_update_journal WHERE operation_id = ?",
+                ["pending"],
+            )
         self._tags_cache = None
         self.invalidate_tag_counts()
 

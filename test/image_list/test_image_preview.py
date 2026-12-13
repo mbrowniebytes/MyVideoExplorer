@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QApplication
 
 from MyVideoExplorer.image_list.image_preview_widget import ImagePreviewWidget
 from MyVideoExplorer.theme.theme import APP_THEME
-from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class TestImagePreviewWidget:
@@ -24,21 +23,14 @@ class TestImagePreviewWidget:
         assert widget.image_label.wordWrap()
         assert widget.image_label.font().pointSize() < APP_THEME.font_size
 
-    def test_load_pixmap_crash_logging(self, app):
-        log_util = LogUtil().configure("debug")
-        widget = ImagePreviewWidget(log_util)
+    def test_load_pixmap_with_missing_or_none_input_should_not_crash(self, qtbot):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
 
-        # Test loading a non-existent file or invalid pixmap
-        # This might trigger a crash if not handled
+        # Neither a missing file nor None should raise or corrupt state.
         widget.load_pixmap("non_existent_file.jpg")
-
-        # We don't expect a crash here, as we added exception handling.
-        # If it crashes, the test will fail.
-
-        # Test with None, should not crash
         widget.load_pixmap(None)
-
-        # Check if logging happened? Hard to check without file access
+        assert widget._pixmap is None
 
     def test_show_loading_state(self, app):
         log_util = MagicMock()
@@ -66,9 +58,8 @@ class TestImagePreviewWidget:
             widget.load_pixmap(None)
             expected_text = "No image found."
 
-        qtbot.wait(150)
+        qtbot.waitUntil(lambda: not widget.timer.isActive())
 
-        assert not widget.timer.isActive()
         assert expected_text in widget.image_label.text()
 
     def test_load_pixmap_before_timer_timeout_should_show_scaled_image(
@@ -104,7 +95,7 @@ class TestImagePreviewWidget:
         widget.show_empty_state("Folder is unavailable")
 
         widget.resize_pixmap()
-        qtbot.wait(150)
+        qtbot.waitUntil(lambda: not widget.timer.isActive())
 
         assert widget.image_label.text() == "Folder is unavailable"
 

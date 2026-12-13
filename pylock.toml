@@ -3,25 +3,25 @@ created-by = "pip"
 
 [[packages]]
 name = "duckdb"
-version = "2.0.0"
+version = "2.0.1"
 
 [[packages.wheels]]
-name = "duckdb-2.0.0-cp312-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/09/d3/9e8ca1242b98f04041bef09686ecfe098b41f820aa23240f63f360b64eaf/duckdb-2.0.0-cp312-abi3-win_amd64.whl"
+name = "duckdb-2.0.1-cp312-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/64/24/ef16dd65e70af5d8f8ea23a948f69354a86a13f47b8727a9c1d084e1fd67/duckdb-2.0.1-cp312-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "f61c96547ed432f54dae42a717fd88563eda55cb47549715fac9f61f770c205a"
+sha256 = "67a7dab509897ec1f1d46283783edb8fdc005f02fde6e263fb77a8a3bf7f1b85"
 
 [[packages]]
 name = "msgspec"
-version = "0.22.0"
+version = "0.23.0"
 
 [[packages.wheels]]
-name = "msgspec-0.22.0-cp315-cp315-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/bb/37/9cf650779c8c1e53291ef184c838703930a4cabb1fb37e222c85a7d49fa9/msgspec-0.22.0-cp315-cp315-win_amd64.whl"
+name = "msgspec-0.23.0-cp315-cp315-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/b9/59/1029072e0307604b9c77c5170d2f83b4a8d5aa3e2fbbe7d2d50320ac3ff4/msgspec-0.23.0-cp315-cp315-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "0067057df265795f742658b15dbe53f3b6f21d19dcfa53676db11088cfa41e0a"
+sha256 = "492870aa884ca02361a35f7f8d4bb6c31b38ed69ea91dadbf676e24176ec2aa4"
 
 [[packages]]
 name = "myvideoexplorer"
@@ -32,14 +32,14 @@ editable = true
 
 [[packages]]
 name = "packaging"
-version = "26.3"
+version = "26.4"
 
 [[packages.wheels]]
-name = "packaging-26.3-py3-none-any.whl"
-url = "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl"
+name = "packaging-26.4-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
 
 [packages.wheels.hashes]
-sha256 = "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c"
+sha256 = "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
 
 [[packages]]
 name = "psutil"
@@ -54,69 +54,58 @@ sha256 = "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988"
 
 [[packages]]
 name = "pyside6"
-version = "6.12.0"
+version = "6.12.1"
 
 [[packages.wheels]]
-name = "pyside6-6.12.0-cp310-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/a1/da/8e8514fc29ea916c3cd71a524480b77409e19ed12d709e8a5d73be089b81/pyside6-6.12.0-cp310-abi3-win_amd64.whl"
+name = "pyside6-6.12.1-cp310-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/82/1f/fba083bb3863b45492da1a639313bf2c50136fab08e7cfdc9597fa48fc3d/pyside6-6.12.1-cp310-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "31a8d2893f2f28ab483b1534dde0438f27af6e234593de30425cb4729052d8f8"
+sha256 = "16e83d63c1d859e028c0073459119afeed041fd37d6d3bd04915460e1bdfedc6"
 
 [[packages]]
 name = "pyside6-addons"
-version = "6.12.0"
+version = "6.12.1"
 
 [[packages.wheels]]
-name = "pyside6_addons-6.12.0-cp310-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/02/41/ba3d52fe2acd942ebf71eb02b3bdf0897f7f6f4ce8f52289cb50228e48d3/pyside6_addons-6.12.0-cp310-abi3-win_amd64.whl"
+name = "pyside6_addons-6.12.1-cp310-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/0a/26/fcf4afdbba5c9594b3dab24891363561ef1aafbcbd966914ab834923315e/pyside6_addons-6.12.1-cp310-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "98d8d62010da6605344cee83e5c96fb846170a1f2d924523f10f5d92078b02b0"
+sha256 = "14c5264550e47d0a0647cee989bb1568021c37c8cec976c39a492a14e9ca2bb7"
 
 [[packages]]
 name = "pyside6-essentials"
-version = "6.12.0"
+version = "6.12.1"
 
 [[packages.wheels]]
-name = "pyside6_essentials-6.12.0-cp310-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/03/61/9a7e32a37b224f68506785bfb0f288d516098ec71681782d72b695a6c95d/pyside6_essentials-6.12.0-cp310-abi3-win_amd64.whl"
+name = "pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/6f/f0/8db372b4730d9a847edd7c1007f23a468e5ee529a322a2e7d26fc788186f/pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "c9a95102aa23c1f86516a30d5a9be37552d324eee7e567eb7508973f1218cb42"
+sha256 = "b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea"
 
 [[packages]]
 name = "pyside6-pdf"
-version = "6.12.0.140"
+version = "6.12.1.140"
 
 [[packages.wheels]]
-name = "pyside6_pdf-6.12.0.140-cp310-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/0e/8a/3f5eab9eb9e6486f0334b100322bbd0aff432dd90ad7977a3910979a163f/pyside6_pdf-6.12.0.140-cp310-abi3-win_amd64.whl"
+name = "pyside6_pdf-6.12.1.140-cp310-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/b3/f1/51187623a8d9d226e720f44577cca2319a02dbee69677275c863185b7dde/pyside6_pdf-6.12.1.140-cp310-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "4971ba1a0ca15e7c29cfd808e9600aeb46b2305dad01456eb09fa3197166268e"
+sha256 = "e52e2bdac52639e09ad5067ef7b1e91f3a1dc992107658e1f500ff2b35bd4f75"
 
 [[packages]]
 name = "pyside6-webengine"
-version = "6.12.0.140"
+version = "6.12.1.140"
 
 [[packages.wheels]]
-name = "pyside6_webengine-6.12.0.140-cp310-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/21/0d/260c7c286f2d4e8a49c099152a385414a872f022117f937824ca0a3f38e5/pyside6_webengine-6.12.0.140-cp310-abi3-win_amd64.whl"
+name = "pyside6_webengine-6.12.1.140-cp310-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/ee/09/342258fc4f1aa13ac3e7052a83d5ad92fdc2bbbceca6a7f47963efee08f8/pyside6_webengine-6.12.1.140-cp310-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "f9b61b1d457a591ee590a6b80515f25a3e61e2576a2a0a70566380f9d9de4ab0"
-
-[[packages]]
-name = "pytz"
-version = "2026.6"
-
-[[packages.wheels]]
-name = "pytz-2026.6-py2.py3-none-any.whl"
-url = "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl"
-
-[packages.wheels.hashes]
-sha256 = "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3"
+sha256 = "53e48784eb270d75e2f6551bcb7285a9774f2a645c75d9be1f001d45caea65b6"
 
 [[packages]]
 name = "qtawesome"
@@ -142,22 +131,33 @@ sha256 = "72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1"
 
 [[packages]]
 name = "rapidfuzz"
-version = "3.14.6"
+version = "3.14.7"
 
 [[packages.wheels]]
-name = "rapidfuzz-3.14.6-cp315-cp315-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/51/42/640e1bd16422392fbb6394def1f7dfd4d05bd13c986016ce4b3f91295430/rapidfuzz-3.14.6-cp315-cp315-win_amd64.whl"
+name = "rapidfuzz-3.14.7-cp315-cp315-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/0e/8d/219575508d8d3a46a447b41c1f127f07f40a126ba500eddbcd34130ead89/rapidfuzz-3.14.7-cp315-cp315-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "d4c5adb921b67dd79ffc0a14f92b9f8df3d012e66aab340b154ed87014229d93"
+sha256 = "14fd86a8dae0c4e4253c0b3fbf3da7a0988b5246d705fb26b2c9515b783e027c"
 
 [[packages]]
 name = "shiboken6"
-version = "6.12.0"
+version = "6.12.1"
 
 [[packages.wheels]]
-name = "shiboken6-6.12.0-cp310-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/2a/b6/bee97e7a2edeab72aafabb46ee5adc939790a638d107860b4cad7a20e407/shiboken6-6.12.0-cp310-abi3-win_amd64.whl"
+name = "shiboken6-6.12.1-cp310-abi3-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/d7/6e/afda9ab9c5a148af65ac154815b1a857407e35c3b9a629bf08bceb308ff2/shiboken6-6.12.1-cp310-abi3-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "a1906cb8116869178c64b6bab52623bbc8b4ceed7b30bfc3c9aa0f6e67f6438e"
+sha256 = "2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff"
+
+[[packages]]
+name = "tzdata"
+version = "2026.6"
+
+[[packages.wheels]]
+name = "tzdata-2026.6-py2.py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl"
+
+[packages.wheels.hashes]
+sha256 = "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec"

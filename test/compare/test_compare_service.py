@@ -49,13 +49,13 @@ class TestCompareServiceCodecRank:
 
 
 class TestCompareServiceQualityScore:
-    """Test _quality_score method."""
+    """Test _quality_comparison method (direction)."""
 
     @pytest.fixture
     def service(self, tmp_path):
         return CompareService()
 
-    def test_quality_score_higher_resolution_should_be_better(self, service):
+    def test_quality_comparison_higher_resolution_should_be_better(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -82,9 +82,9 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "better"
+        assert service._quality_comparison(local, compare).direction == "local"
 
-    def test_quality_score_lower_resolution_should_be_worse(self, service):
+    def test_quality_comparison_lower_resolution_should_be_worse(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -111,9 +111,9 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "worse"
+        assert service._quality_comparison(local, compare).direction == "compare"
 
-    def test_quality_score_larger_file_size_should_be_better(self, service):
+    def test_quality_comparison_larger_file_size_should_be_better(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -140,9 +140,9 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "better"
+        assert service._quality_comparison(local, compare).direction == "local"
 
-    def test_quality_score_small_file_size_diff_should_be_match(self, service):
+    def test_quality_comparison_small_file_size_diff_should_be_match(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -170,9 +170,9 @@ class TestCompareServiceQualityScore:
             has_subtitles=False,
         )
         # 10% difference is within threshold, should be match
-        assert service._quality_score(local, compare) == "match"
+        assert service._quality_comparison(local, compare).direction == "equal"
 
-    def test_quality_score_better_codec_should_be_better(self, service):
+    def test_quality_comparison_better_codec_should_be_better(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -199,9 +199,9 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "better"
+        assert service._quality_comparison(local, compare).direction == "local"
 
-    def test_quality_score_more_audio_channels_should_be_better(self, service):
+    def test_quality_comparison_more_audio_channels_should_be_better(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -228,9 +228,9 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "better"
+        assert service._quality_comparison(local, compare).direction == "local"
 
-    def test_quality_score_subtitles_should_be_better(self, service):
+    def test_quality_comparison_subtitles_should_be_better(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -257,9 +257,9 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "better"
+        assert service._quality_comparison(local, compare).direction == "local"
 
-    def test_quality_score_identical_should_be_match(self, service):
+    def test_quality_comparison_identical_should_be_match(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -286,7 +286,7 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        assert service._quality_score(local, compare) == "match"
+        assert service._quality_comparison(local, compare).direction == "equal"
 
     def test_quality_comparison_returns_direction_and_points_should_preserve_contract(
         self,

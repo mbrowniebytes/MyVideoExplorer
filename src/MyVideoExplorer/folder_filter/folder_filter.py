@@ -787,7 +787,7 @@ class FolderFilters(QWidget, ThemableMixin):
         # Determine current filter name and criteria
         index = self.saved_filters_combo.currentIndex()
         filter_name = ""
-        filters: list[dict[str, str]] = []
+        filters: list[FilterCriterion] = []
         sort_option = "default"
         group_id: int | None = None
         is_visible = True
@@ -890,21 +890,30 @@ class FolderFilters(QWidget, ThemableMixin):
 
         items: list[FileUtilModel] = []
 
-        # Sequential processing helper
+        # Off-GUI-thread final pass: the scan callbacks collect `items`, then the
+        # engine's filter/sort work (DuckDB reads and NFO parsing) runs in a
+        # worker like the DB-enabled path, keeping the GUI thread responsive.
         def run_scan(index: int):
             if not shiboken6.isValid(self) or request_id != self._filter_request_id:
                 return
             if index >= len(folder_paths):
-                if on_complete:
-                    results = self._apply_filters_internal(items, filters)
-                    if (
-                        not shiboken6.isValid(self)
-                        or request_id != self._filter_request_id
-                    ):
-                        return
-                    on_complete(
-                        self._apply_saved_filter_sort(results, filters, sort_context)
-                    )
+                if not shiboken6.isValid(self) or request_id != self._filter_request_id:
+                    return
+                worker = DbFilterWorker(
+                    request_id,
+                    lambda cancellation: self._apply_saved_filter_sort(
+                        self._apply_filters_internal(list(items), filters),
+                        filters,
+                        sort_context,
+                        cancellation,
+                    ),
+                )
+                self._active_filter_worker = worker
+                self._active_filter_callback = on_complete
+                worker.completed.connect(self._on_filter_query_completed)
+                worker.failed.connect(self._on_filter_query_failed)
+                retain_db_filter_worker(worker)
+                worker.start()
                 return
 
             folder_path = folder_paths[index]
@@ -929,14 +938,16 @@ class FolderFilters(QWidget, ThemableMixin):
                 items.extend(path_items)
                 try:
                     run_scan(index + 1)
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - continuation chain guard
                     if (
                         not shiboken6.isValid(self)
                         or request_id != self._filter_request_id
                     ):
                         return
                     self.log_util.error(
-                        f"Failed to process folder scan results: {error}"
+                        self.lang.ui.folder_filter.folder_scan_results_error.format(
+                            error=error
+                        )
                     )
                     self.scan_failed.emit(str(error))
 

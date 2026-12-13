@@ -127,7 +127,7 @@ class SettingsFilterGroupsDialog(QDialog):
         table.setRowCount(0)
         try:
             groups = self.state.list_filter_groups()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - UI must survive DB failures
             self.log_util.error(f"Failed to load filter groups: {e}")
             return
 
@@ -282,7 +282,7 @@ class SettingsFilterGroupsDialog(QDialog):
                 QMessageBox.warning(
                     self, self.lang.ui.settings.filter_groups.create_failed, str(e)
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - surface failure to user in UI
                 self.log_util.error(f"Failed to create group: {e}")
                 QMessageBox.critical(self, "Error", str(e))
             self._restore_footer()
@@ -451,7 +451,7 @@ class SettingsFilterGroupsDialog(QDialog):
                 QMessageBox.warning(
                     self, self.lang.ui.settings.filter_groups.rename_failed, str(e)
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - surface failure to user in UI
                 self.log_util.error(f"Failed to rename group: {e}")
                 QMessageBox.critical(self, "Error", str(e))
         else:
@@ -472,7 +472,7 @@ class SettingsFilterGroupsDialog(QDialog):
             QMessageBox.warning(
                 self, self.lang.ui.settings.filter_groups.delete_failed, str(e)
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - surface failure to user in UI
             self.log_util.error(f"Failed to delete group: {e}")
             QMessageBox.critical(self, "Error", str(e))
 

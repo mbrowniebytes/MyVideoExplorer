@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
+from rapidfuzz import fuzz
 
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_VALUE_COLUMNS,
@@ -71,6 +72,42 @@ class CompareResult:
 _MediaFileSortKey = tuple[str, str, str, str, int, int]
 _MatchPriority = tuple[float, int, int, _MediaFileSortKey, _MediaFileSortKey]
 _MatchCandidate = tuple[_MatchPriority, int, int, float]
+
+
+def build_compare_result(
+    *,
+    local: MediaFileMeta | None,
+    compare: MediaFileMeta | None,
+    match_score: int,
+    status: str,
+    confidence: float,
+) -> CompareResult:
+    """Single factory for CompareResult rows, including unmatched 'missing' rows."""
+    return CompareResult(
+        local_title=local.title if local else "",
+        compare_title=compare.title if compare else "",
+        local_file_path=local.file_path if local else "",
+        compare_file_path=compare.file_path if compare else "",
+        match_score=match_score,
+        status=status,
+        confidence=confidence,
+        local_width=local.width if local else None,
+        local_height=local.height if local else None,
+        local_codec=local.codec if local else None,
+        local_bitrate=local.bitrate if local else None,
+        local_audio_channels=local.audio_channels if local else None,
+        local_audio_bitrate=local.audio_bitrate if local else None,
+        local_has_subtitles=local.has_subtitles if local else False,
+        local_file_size=local.file_size if local else None,
+        compare_width=compare.width if compare else None,
+        compare_height=compare.height if compare else None,
+        compare_codec=compare.codec if compare else None,
+        compare_bitrate=compare.bitrate if compare else None,
+        compare_audio_channels=compare.audio_channels if compare else None,
+        compare_audio_bitrate=compare.audio_bitrate if compare else None,
+        compare_has_subtitles=compare.has_subtitles if compare else False,
+        compare_file_size=compare.file_size if compare else None,
+    )
 
 
 class CompareService:
@@ -208,7 +245,6 @@ class CompareService:
         Returns:
             List of comparison results.
         """
-        from rapidfuzz import fuzz
 
         def file_sort_key(media: MediaFileMeta) -> _MediaFileSortKey:
             return (
@@ -283,30 +319,12 @@ class CompareService:
             status = self._determine_status(score, local, compare)
             confidence = score / 100.0
             results.append(
-                CompareResult(
-                    local_title=local.title,
-                    compare_title=compare.title,
-                    local_file_path=local.file_path,
-                    compare_file_path=compare.file_path,
+                build_compare_result(
+                    local=local,
+                    compare=compare,
                     match_score=int(score),
                     status=status,
                     confidence=confidence,
-                    local_width=local.width,
-                    local_height=local.height,
-                    local_codec=local.codec,
-                    local_bitrate=local.bitrate,
-                    local_audio_channels=local.audio_channels,
-                    local_audio_bitrate=local.audio_bitrate,
-                    local_has_subtitles=local.has_subtitles,
-                    local_file_size=local.file_size,
-                    compare_width=compare.width,
-                    compare_height=compare.height,
-                    compare_codec=compare.codec,
-                    compare_bitrate=compare.bitrate,
-                    compare_audio_channels=compare.audio_channels,
-                    compare_audio_bitrate=compare.audio_bitrate,
-                    compare_has_subtitles=compare.has_subtitles,
-                    compare_file_size=compare.file_size,
                 )
             )
 
@@ -314,30 +332,12 @@ class CompareService:
         for li, local in enumerate(local_files):
             if li not in matched_local_indices:
                 results.append(
-                    CompareResult(
-                        local_title=local.title,
-                        compare_title="",
-                        local_file_path=local.file_path,
-                        compare_file_path="",
+                    build_compare_result(
+                        local=local,
+                        compare=None,
                         match_score=0,
                         status="missing",
                         confidence=0.0,
-                        local_width=local.width,
-                        local_height=local.height,
-                        local_codec=local.codec,
-                        local_bitrate=local.bitrate,
-                        local_audio_channels=local.audio_channels,
-                        local_audio_bitrate=local.audio_bitrate,
-                        local_has_subtitles=local.has_subtitles,
-                        local_file_size=local.file_size,
-                        compare_width=None,
-                        compare_height=None,
-                        compare_codec=None,
-                        compare_bitrate=None,
-                        compare_audio_channels=None,
-                        compare_audio_bitrate=None,
-                        compare_has_subtitles=False,
-                        compare_file_size=None,
                     )
                 )
 
@@ -345,30 +345,12 @@ class CompareService:
         for ci, compare in enumerate(compare_files):
             if ci not in matched_compare_indices:
                 results.append(
-                    CompareResult(
-                        local_title="",
-                        compare_title=compare.title,
-                        local_file_path="",
-                        compare_file_path=compare.file_path,
+                    build_compare_result(
+                        local=None,
+                        compare=compare,
                         match_score=0,
                         status="missing",
                         confidence=0.0,
-                        local_width=None,
-                        local_height=None,
-                        local_codec=None,
-                        local_bitrate=None,
-                        local_audio_channels=None,
-                        local_audio_bitrate=None,
-                        local_has_subtitles=False,
-                        local_file_size=None,
-                        compare_width=compare.width,
-                        compare_height=compare.height,
-                        compare_codec=compare.codec,
-                        compare_bitrate=compare.bitrate,
-                        compare_audio_channels=compare.audio_channels,
-                        compare_audio_bitrate=compare.audio_bitrate,
-                        compare_has_subtitles=compare.has_subtitles,
-                        compare_file_size=compare.file_size,
                     )
                 )
 
@@ -419,37 +401,6 @@ class CompareService:
             and (local.audio_bitrate or 0) == (compare.audio_bitrate or 0)
             and local.has_subtitles == compare.has_subtitles
         )
-
-    def _quality_score(self, local: MediaFileMeta, compare: MediaFileMeta) -> str:
-        """Compare quality between local and compare files.
-
-        Args:
-            local: Local media file metadata.
-            compare: Compare media file metadata.
-
-        Returns:
-            Quality comparison: 'better', 'worse', or 'match'.
-        """
-        direction = self._quality_comparison(local, compare).direction
-        if direction == "local":
-            return "better"
-        if direction == "compare":
-            return "worse"
-        return "match"
-
-    def _compare_quality_side(
-        self, local: MediaFileMeta, compare: MediaFileMeta
-    ) -> str:
-        """Return the side with better quality as a compatibility wrapper.
-
-        Args:
-            local: Local media file metadata.
-            compare: Compare media file metadata.
-
-        Returns:
-            'local' if Local quality is better, 'compare' if Compare is better, 'equal' if tied.
-        """
-        return self._quality_comparison(local, compare).direction
 
     @staticmethod
     def _quality_comparison(

@@ -264,7 +264,7 @@ class FileUtil:
         target = Path(path)
         try:
             entries = self._scan_directory(target)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - scan must survive bad directory
             issues.append(FileScanIssue(str(target), str(error)))
             if callback:
                 callback([])
@@ -295,7 +295,7 @@ class FileUtil:
                 issues.append(FileScanIssue(entry.path, str(error)))
                 if self.log_util:
                     self.log_util.error(f"Failed to inspect {entry.path}: {error}")
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - scan must survive bad entry
                 issues.append(FileScanIssue(entry.path, str(error)))
                 if self.log_util:
                     self.log_util.error(f"Failed to inspect {entry.path}: {error}")

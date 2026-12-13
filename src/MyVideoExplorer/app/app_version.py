@@ -19,7 +19,7 @@ def _read_version() -> str:
     """Return the package version or a development fallback."""
     try:
         return version("MyVideoExplorer")
-    except Exception:
+    except Exception:  # noqa: BLE001 - metadata lookup must not break startup
         return "dev"
 
 

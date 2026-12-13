@@ -393,6 +393,71 @@ async def test_stale_playlists_should_be_pruned_by_age(tmp_path, monkeypatch):
     assert not stale_playlist.exists()
 
 
+@patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
+def test_windows_launch_without_capture_sets_create_no_window():
+    from MyVideoExplorer.video_player import video_launcher as vl
+
+    with patch("MyVideoExplorer.video_player.video_launcher.subprocess.Popen") as popen:
+        output, return_code = VideoLauncher._launch_windows_process(
+            ["player.exe"], None, None, False
+        )
+
+    _args, kwargs = popen.call_args
+    assert kwargs["creationflags"] == vl.WINDOWS_CREATE_NO_WINDOW
+    assert kwargs["creationflags"] == getattr(
+        __import__("subprocess"), "CREATE_NO_WINDOW", 0
+    )
+    assert output is None
+    assert return_code is None
+
+
+@patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
+def test_windows_capture_launch_pipes_output():
+    process = MagicMock()
+    process.communicate.return_value = (b"output", None)
+    process.returncode = 0
+    with patch(
+        "MyVideoExplorer.video_player.video_launcher.subprocess.Popen",
+        return_value=process,
+    ) as popen:
+        output, return_code = VideoLauncher._launch_windows_process(
+            ["player.exe"], None, None, True
+        )
+
+    _args, kwargs = popen.call_args
+    assert kwargs["stdout"] == __import__("subprocess").PIPE
+    assert kwargs["stderr"] == __import__("subprocess").STDOUT
+    assert output == b"output"
+    assert return_code == 0
+
+
+@pytest.mark.parametrize(
+    ("env_value", "expected"),
+    [
+        ("1", True),
+        ("true", True),
+        ("YES", True),
+        ("", False),
+        ("0", False),
+        (None, False),
+    ],
+)
+def test_capture_player_output_switch_reads_environment(
+    monkeypatch, env_value, expected
+):
+    import importlib
+
+    from MyVideoExplorer.video_player import video_launcher as vl
+
+    if env_value is None:
+        monkeypatch.delenv("MYVIDEOEXPLORER_CAPTURE_PLAYER_OUTPUT", raising=False)
+    else:
+        monkeypatch.setenv("MYVIDEOEXPLORER_CAPTURE_PLAYER_OUTPUT", env_value)
+
+    importlib.reload(vl)
+    assert vl.CAPTURE_PLAYER_OUTPUT is expected
+
+
 @pytest.mark.asyncio
 @patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
 async def test_malformed_player_arguments_should_fail_before_process_creation():

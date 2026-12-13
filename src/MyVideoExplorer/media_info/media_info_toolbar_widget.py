@@ -53,6 +53,7 @@ class MediaInfoToolbarWidget(QWidget):
     ) -> QPushButton:
         section_toggle_button = QPushButton(section_label, parent=self)
         section_toggle_button.setObjectName("media_info_toolbar_toggle_button")
+        section_toggle_button.setProperty("theme_button_role", "small")
         section_toggle_button.setCheckable(True)
         section_toggle_button.setChecked(True)
         # section_toggle_button.setFixedSize(100, 25)
@@ -87,6 +88,7 @@ class MediaInfoToolbarWidget(QWidget):
     def _add_play_button(self) -> QPushButton:
         play_video_button = QPushButton("▶", parent=self)
         play_video_button.setObjectName("media_info_toolbar_play_button")
+        play_video_button.setProperty("theme_button_role", "small")
         play_video_button.setMinimumWidth(40)
         play_video_button.clicked.connect(
             lambda: self.play_video_requested.emit(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -22,7 +23,9 @@ _SUPPORTED_DB_TYPES: frozenset[DbType] = frozenset(
 
 
 class DbMigrations:
-    _migration_locks: dict[str, threading.Lock] = {}
+    # Per-database-path locks, kept bounded by discarding entries whose lock is
+    # no longer referenced outside the registry (weakref finalize callback).
+    _migration_locks: dict[str, weakref.ReferenceType[threading.Lock]] = {}
     _migration_locks_guard = threading.Lock()
 
     def __init__(self, db_path: str, db_type: DbType = "media"):
@@ -118,7 +121,21 @@ class DbMigrations:
     @classmethod
     def _get_migration_lock(cls, resolved_path: str) -> threading.Lock:
         with cls._migration_locks_guard:
-            return cls._migration_locks.setdefault(resolved_path, threading.Lock())
+            reference = cls._migration_locks.get(resolved_path)
+            lock = reference() if reference is not None else None
+            if lock is None:
+                lock = threading.Lock()
+
+                def discard(
+                    _reference: weakref.ReferenceType[threading.Lock],
+                    _path: str = resolved_path,
+                ) -> None:
+                    with cls._migration_locks_guard:
+                        if cls._migration_locks.get(_path) is _reference:
+                            del cls._migration_locks[_path]
+
+                cls._migration_locks[resolved_path] = weakref.ref(lock, discard)
+            return lock
 
     def _run_migrations_locked(self) -> None:
         database_existed = Path(self.db_path).is_file()
@@ -136,8 +153,12 @@ class DbMigrations:
                 ).fetchone()
                 if res:
                     table_exists = True
-            except Exception:
-                pass
+            except duckdb.Error:
+                # Table listing itself failed - treat as fresh/not-migrated DB
+                _logger.debug(
+                    "schema_migrations lookup failed; treating as absent",
+                    exc_info=True,
+                )
 
             applied = []
             if table_exists:

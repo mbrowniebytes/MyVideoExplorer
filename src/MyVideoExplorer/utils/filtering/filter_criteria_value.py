@@ -38,6 +38,20 @@ class FilterCriteriaValidationError(ValueError):
     """Raised when saved or active filter criteria cannot be interpreted safely."""
 
 
+def sql_operator(operator: Any) -> ComparisonOperator:
+    """Coerce a decoded operator to the allowlist before SQL interpolation.
+
+    Decoders normally reject unknown operators, but this boundary guard makes
+    it impossible for a forged or legacy-persisted value to reach SQL text.
+    Raises FilterCriteriaValidationError for anything outside the allowlist.
+    """
+    if operator in COMPARISON_OPERATORS:
+        return cast(ComparisonOperator, operator)
+    raise FilterCriteriaValidationError(
+        f"Unsupported comparison operator: {operator!r}"
+    )
+
+
 def validate_filter_criteria(filters: Sequence[FilterCriterion]) -> None:
     """Reject criteria that either backend would otherwise ignore or misread."""
     for index, criterion in enumerate(filters, start=1):

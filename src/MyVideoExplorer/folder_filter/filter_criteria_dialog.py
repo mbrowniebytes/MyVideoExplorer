@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QStandardItemModel
 from PySide6.QtWidgets import (
-    QAbstractItemDelegate,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
@@ -26,6 +25,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.app.app_signals_model import (
+    FilterSavePayload,
+    SignalFlow,
+    SignalPayload,
+)
 from MyVideoExplorer.db.db_filter_worker import (
     DbFilterWorker,
     retain_db_filter_worker,
@@ -64,13 +68,9 @@ class FilterCriteriaDialog(QDialog):
     the matched videos with ordering controls. Readonly mode is for display-only use.
     """
 
-    # Emitted when the user saves the filter
-    saved = Signal(
-        str, list, str, list, int, bool
-    )  # name, criteria, sort option, manual order, group_id, is_visible
-    copy_requested = Signal(
-        str, list, str, list, int, bool
-    )  # name, criteria, sort option, manual order, group_id, is_visible
+    # Emitted when the user saves the filter (FilterSavePayload)
+    saved = Signal(object)
+    copy_requested = Signal(object)
     # Emitted when the user deletes the filter
     deleted = Signal(str)  # filter_name
     # Emitted when the user clicks Edit in readonly mode
@@ -84,7 +84,7 @@ class FilterCriteriaDialog(QDialog):
         tag_store: DbTags | None = None,
         state: object | None = None,
         filter_name: str = "",
-        filters: list[dict[str, Any]] | None = None,
+        filters: list[FilterCriterion] | None = None,
         sort_option: str = "default",
         manual_items: list[dict[str, Any]] | None = None,
         edit_mode: bool = True,
@@ -211,14 +211,19 @@ class FilterCriteriaDialog(QDialog):
 
         self._name_edit = NameWidget(self)
         self._name_edit.setText(self._filter_name)
-        self._name_edit.setPlaceholderText("Enter filter name")
+        self._name_edit.setPlaceholderText(
+            self.lang.ui.filter_criteria.name_placeholder
+        )
         if self._readonly or self._is_system:
             self._name_edit.setReadOnly(True)
         name_layout.addWidget(self._name_edit)
 
         # Copy button - only shown in edit mode for non-system filters
         self._copy_button = ActionButton(
-            self, icon_name="fa6s.copy", tooltip="Copy filter", icon_size=14
+            self,
+            icon_name="fa6s.copy",
+            tooltip=self.lang.ui.filter_criteria.copy_tooltip,
+            icon_size=14,
         )
         self._copy_button.setFixedSize(22, 22)
         self._copy_button.clicked.connect(self._on_copy_filter)
@@ -458,35 +463,21 @@ class FilterCriteriaDialog(QDialog):
         combo = self._criteria_type_combo
         if table is None or combo is None:
             return
-        table.add_filter(combo.currentText(), "")
-        table._check_empty_state()
-        # Start editing the new value cell so the user can type right away
-        row = table.rowCount() - 1
-        item = table.item(row, 1)
-        if item is not None and item.flags() & Qt.ItemFlag.ItemIsEditable:
-            table.setCurrentCell(row, 1)
-            table.editItem(item)
+        table.add_filter_and_start_edit(combo.currentText())
 
     def _commit_pending_edit(self) -> None:
-        """Commit an open cell editor; tool buttons don't take focus, so it would be lost."""
+        """Commit an open cell editor via the table's public API."""
         table = self._filter_table
-        if table is None:
-            return
-        if table.state() != QAbstractItemView.State.EditingState:
-            return
-        # indexWidget() also returns the active delegate editor for the index
-        editor = table.indexWidget(table.currentIndex())
-        if editor is not None:
-            table.commitData(editor)
-            table.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        if table is not None:
+            table.commit_pending_edit()
 
     def _populate(self) -> None:
         """Populate the filter table with initial criteria."""
         table = self._filter_table
         if table is not None:
             for filter_item in self._initial_filters:
-                table.add_filter(filter_item["filter"], filter_item["value"])
-            table._check_empty_state()
+                table.add_filter(str(filter_item["filter"]), filter_item["value"])
+            table.check_empty_state()
             table.cellChanged.connect(self._schedule_results_refresh)
             table.model().rowsInserted.connect(self._schedule_results_refresh)
             table.model().rowsRemoved.connect(self._schedule_results_refresh)
@@ -633,20 +624,11 @@ class FilterCriteriaDialog(QDialog):
             self._results_error_label.hide()
 
         if self._sort_option == "manual":
-            current_by_identity = {
-                (
-                    FileUtils.path_identity(str(item["media_folder"])),
-                    int(item["media_id"]),
-                ): item
-                for item in matches
-            }
+            current_by_identity = {self._identity_of(item): item for item in matches}
             ordered: list[dict[str, Any]] = []
             seen: set[tuple[str, int]] = set()
             for old_item in self._initial_manual_items:
-                identity = (
-                    FileUtils.path_identity(str(old_item["media_folder"])),
-                    int(old_item["media_id"]),
-                )
+                identity = self._identity_of(old_item)
                 match = current_by_identity.get(identity)
                 item = dict(match or old_item)
                 if match is None:
@@ -717,6 +699,14 @@ class FilterCriteriaDialog(QDialog):
     def _join_path(root: str, relative_path: str) -> str:
         return f"{root.rstrip('/')}/{relative_path.lstrip('/')}"
 
+    @staticmethod
+    def _identity_of(item: dict[str, Any]) -> tuple[str, int]:
+        """Stable identity for a manual-order result row (path-normalized folder + id)."""
+        return (
+            FileUtils.path_identity(str(item["media_folder"])),
+            int(item["media_id"]),
+        )
+
     def _populate_results_tree(self) -> None:
         tree = self._results_tree
         if tree is None:
@@ -776,14 +766,14 @@ class FilterCriteriaDialog(QDialog):
                 spin = QSpinBox(controls)
                 spin.setRange(1, max(len(self._result_items), 1))
                 spin.setValue(position)
-                spin.setToolTip("Sort position")
+                spin.setToolTip(self.lang.ui.filter_criteria.sort_position_tooltip)
                 spin.valueChanged.connect(
                     lambda value, row=result: self._move_to_position(row, value)
                 )
                 up_button = QPushButton("↑", controls)
                 down_button = QPushButton("↓", controls)
-                up_button.setToolTip("Move up")
-                down_button.setToolTip("Move down")
+                up_button.setToolTip(self.lang.ui.filter_criteria.move_up_tooltip)
+                down_button.setToolTip(self.lang.ui.filter_criteria.move_down_tooltip)
                 up_button.setEnabled(position > 1)
                 down_button.setEnabled(position < len(self._result_items))
                 up_button.clicked.connect(
@@ -853,23 +843,14 @@ class FilterCriteriaDialog(QDialog):
         if tree is None:
             return
 
-        expected = {
-            (
-                FileUtils.path_identity(str(item["media_folder"])),
-                int(item["media_id"]),
-            ): item
-            for item in self._result_items
-        }
+        expected = {self._identity_of(item): item for item in self._result_items}
         ordered: list[dict[str, Any]] = []
         seen: set[tuple[str, int]] = set()
 
         def append_subtree(item: QTreeWidgetItem) -> None:
             result = item.data(0, Qt.ItemDataRole.UserRole)
             if isinstance(result, dict):
-                identity = (
-                    FileUtils.path_identity(str(result["media_folder"])),
-                    int(result["media_id"]),
-                )
+                identity = self._identity_of(result)
                 if identity in expected and identity not in seen:
                     ordered.append(expected[identity])
                     seen.add(identity)
@@ -914,21 +895,20 @@ class FilterCriteriaDialog(QDialog):
             table.setRowCount(0)
             for filter_item in filters:
                 table.add_filter(filter_item["filter"], filter_item["value"])
-            table._check_empty_state()
+            table.check_empty_state()
         self._results_timer.stop()
         self._refresh_results()
 
-    def _on_save(self) -> None:
-        self._commit_pending_edit()
-        name = self._name_edit.text().strip() if self._name_edit is not None else ""
+    def _validate_before_emit(
+        self, name: str
+    ) -> tuple[str, list[FilterCriterion], int | None, bool] | None:
+        """Shared save/copy validation; emits error UI and returns None when invalid."""
         if not name:
             if self._name_edit is not None:
                 self._name_edit.setFocus()
-            return
-
+            return None
         if not self._is_valid_name(name):
-            return
-
+            return None
         try:
             group_id = self._get_selected_group_id()
         except ValueError as error:
@@ -937,81 +917,75 @@ class FilterCriteriaDialog(QDialog):
                 self._group_error_label.show()
             if self._group_combo is not None:
                 self._group_combo.setFocus()
-            return
-
+            return None
         filters = (
             self._filter_table.collect_filters()
             if self._filter_table is not None
             else []
         )
         if not self._criteria_are_valid(filters):
-            return
-        self._results_timer.stop()
-        if self._results_stale:
-            self._refresh_results()
-        if self._sort_option == "manual" and not self._results_complete:
-            return
-        # Close first so listeners never rebuild UI while this dialog is still active
-        self.accept()
+            return None
         is_visible = (
             self._visible_checkbox.isChecked()
             if self._visible_checkbox is not None
             else True
         )
-        self.saved.emit(
-            name,
-            filters,
-            self._sort_option,
-            list(self._result_items),
-            group_id,
-            is_visible,
+        return name, filters, group_id, is_visible
+
+    def _prepare_emit(self) -> bool:
+        """Stop pending refreshes; refuse while stale manual results are loading."""
+        self._results_timer.stop()
+        if self._results_stale:
+            self._refresh_results()
+        return not (self._sort_option == "manual" and not self._results_complete)
+
+    def _emit_saved_or_copied(
+        self,
+        signal,
+        name: str,
+        filters: list[FilterCriterion],
+        group_id: int | None,
+        is_visible: bool,
+    ) -> None:
+        # Close first so listeners never rebuild UI while this dialog is still active
+        self.accept()
+        signal.emit(
+            SignalPayload(
+                data=FilterSavePayload(
+                    name=name,
+                    filters=list(filters),
+                    sort_option=self._sort_option,
+                    manual_items=list(self._result_items),
+                    group_id=group_id,
+                    is_visible=is_visible,
+                ),
+                sender=self.__class__.__name__,
+                name="filter_save",
+                description="Filter saved/copied from FilterCriteriaDialog",
+                flow=SignalFlow.USER_INPUT,
+            )
         )
+
+    def _on_save(self) -> None:
+        self._commit_pending_edit()
+        name = self._name_edit.text().strip() if self._name_edit is not None else ""
+        validated = self._validate_before_emit(name)
+        if validated is None or not self._prepare_emit():
+            return
+        name, filters, group_id, is_visible = validated
+        self._emit_saved_or_copied(self.saved, name, filters, group_id, is_visible)
 
     def _on_copy_filter(self) -> None:
         """Copy the current filter with the same criteria but a new name."""
         self._commit_pending_edit()
         name = self._name_edit.text().strip() if self._name_edit is not None else ""
-        if not name:
-            return
-
         copy_name = name + " - Copy"
-        if not self._is_valid_name(copy_name):
+        validated = self._validate_before_emit(copy_name)
+        if validated is None or not self._prepare_emit():
             return
-        self._results_timer.stop()
-        if self._results_stale:
-            self._refresh_results()
-        if self._sort_option == "manual" and not self._results_complete:
-            return
-        try:
-            group_id = self._get_selected_group_id()
-        except ValueError as error:
-            if self._group_error_label is not None:
-                self._group_error_label.setText(str(error))
-                self._group_error_label.show()
-            if self._group_combo is not None:
-                self._group_combo.setFocus()
-            return
-
-        filters = (
-            self._filter_table.collect_filters()
-            if self._filter_table is not None
-            else []
-        )
-        if not self._criteria_are_valid(filters):
-            return
-        is_visible = (
-            self._visible_checkbox.isChecked()
-            if self._visible_checkbox is not None
-            else True
-        )
-        self.accept()
-        self.copy_requested.emit(
-            copy_name,
-            filters,
-            self._sort_option,
-            list(self._result_items),
-            group_id,
-            is_visible,
+        name, filters, group_id, is_visible = validated
+        self._emit_saved_or_copied(
+            self.copy_requested, name, filters, group_id, is_visible
         )
 
     def _on_delete(self) -> None:

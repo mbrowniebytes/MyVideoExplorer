@@ -181,7 +181,7 @@ class SettingsTagsTab(SettingsBaseTab):
                     )
             else:
                 self._import_to_state(tags_data)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive persist failures
             self._import_persist_error = str(error)
             if self.log_util is not None:
                 self.log_util.error(f"Failed to save imported tags: {error}")

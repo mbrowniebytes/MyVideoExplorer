@@ -829,7 +829,7 @@ class SettingsMediaTab(SettingsBaseTab):
             if p:
                 try:
                     real = FileUtils.normalize_path(p)
-                except Exception:
+                except Exception:  # noqa: BLE001 - untrusted path config, skip invalid
                     continue
                 if Path(real).is_dir():
                     valid_paths.append(real)
@@ -954,7 +954,7 @@ class SettingsMediaTab(SettingsBaseTab):
             return False
 
         self.state.media_configs = deepcopy(self.media_configs)
-        self.state._db_enabled = self._db_enabled_draft
+        self.state.set_db_enabled(self._db_enabled_draft)
         self.state.scan_media_option = self._scan_media_option_draft
         if not self._save_with_feedback(self.state.save_media):
             return False

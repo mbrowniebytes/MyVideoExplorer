@@ -9,44 +9,9 @@ import pytest
 import MyVideoExplorer.settings.settings_state as ss
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.tag_cloud.tag_util import validate_name
-
-# --- validate_name tests ---
-
-
-def test_validate_name_accepts_valid_names():
-    assert validate_name("Action") == (True, "")
-    assert validate_name("My-Filter") == (True, "")
-    assert validate_name("test_123") == (True, "")
-    assert validate_name("a!b@c#") == (True, "")
-    assert validate_name("name(with)parens") == (True, "")
-    assert validate_name("---") == (True, "")
-    assert validate_name("___") == (True, "")
-
-
-def test_validate_name_rejects_slashes():
-    is_valid, _ = validate_name("path/to")
-    assert is_valid is False
-    is_valid, _ = validate_name("back\\slash")
-    assert is_valid is False
-
-
-def test_validate_name_rejects_quotes():
-    is_valid, _ = validate_name("it's")
-    assert is_valid is False
-    is_valid, _ = validate_name('say "hello"')
-    assert is_valid is False
-
-
-def test_validate_name_rejects_empty():
-    is_valid, msg = validate_name("")
-    assert is_valid is False
-    assert "cannot be empty" in msg
-    is_valid, msg = validate_name("   ")
-    assert is_valid is False
-
 
 # --- SettingsState media config validation tests ---
+# validate_name itself is unit-tested in test/tag_cloud/test_tag_util.py;
 
 
 def _make_settings_state(tmp_path: Path) -> SettingsState:

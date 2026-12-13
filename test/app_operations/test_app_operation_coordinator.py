@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from threading import Event, Timer
 from unittest.mock import MagicMock
 
@@ -26,6 +27,14 @@ def operation_coordinator():
         log_error=callbacks.log_error,
     )
     yield coordinator, callbacks
+    # The detach test leaves a worker running past shutdown(); terminating it
+    # here avoids Qt aborting at interpreter exit because a QThread died
+    # while still running (which fails the whole pytest process with 127).
+    for worker in tuple(coordinator._workers.values()):
+        worker.cancel()
+        if not worker.wait(1000):
+            worker.terminate()
+            worker.wait(1000)
     coordinator.shutdown()
 
 
@@ -169,6 +178,33 @@ def test_invalidate_search_should_cancel_worker_and_suppress_completion(
     callbacks.on_search_error.assert_not_called()
 
 
+def test_cancel_should_prune_finished_workers_and_not_accumulate_zombies(
+    qtbot, operation_coordinator
+):
+    coordinator, callbacks = operation_coordinator
+    search_service = MagicMock()
+    search_service.search.return_value = []
+    criteria = MediaNavSearchCriteria(query="quick")
+
+    coordinator.request_search(criteria, search_service)
+    qtbot.waitUntil(lambda: coordinator.active_worker_count == 0)
+    assert coordinator.active_worker_count == 0
+
+    # Worker already finished but not yet popped via `finished`: cancel path
+    # must prune the stale reference instead of leaving a zombie entry.
+    stale_worker = coordinator._workers.get(("search", 1))
+    if stale_worker is None:
+        stale_worker = MagicMock()
+        stale_worker.isRunning.return_value = False
+        coordinator._workers[("search", 1)] = stale_worker
+
+    coordinator._cancel_operation_workers("search")
+
+    assert coordinator.active_worker_count == 0
+    stale_worker.deleteLater.assert_called_once()
+    callbacks.on_search_error.assert_not_called()
+
+
 def test_shutdown_should_cancel_workers_and_ignore_late_results(
     qtbot, operation_coordinator
 ):
@@ -195,3 +231,51 @@ def test_shutdown_should_cancel_workers_and_ignore_late_results(
     callbacks.on_search_result.assert_not_called()
     callbacks.on_search_error.assert_not_called()
     callbacks.on_search_started.assert_called_once_with()
+
+
+def test_shutdown_should_detach_when_worker_never_finishes_and_stay_responsive(
+    qtbot, operation_coordinator, monkeypatch
+):
+    coordinator, callbacks = operation_coordinator
+    query_started = Event()
+
+    def search(_criteria, cancellation):
+        query_started.set()
+        # Short block (not 60s) still outlasts both capped shutdown timeouts,
+        # exercising the detach path without slowing teardown.
+        cancellation_event = Event()
+        cancellation_event.wait(1.0)
+        return []
+
+    search_service = MagicMock()
+    search_service.search.side_effect = search
+    criteria = MediaNavSearchCriteria(query="stuck")
+
+    coordinator.request_search(criteria, search_service)
+    assert query_started.wait(1)
+
+    # Cap both waits so the test exercises the detach path quickly.
+    monkeypatch.setattr(
+        "MyVideoExplorer.app_operations.app_operation_coordinator."
+        "OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS",
+        50,
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.app_operations.app_operation_coordinator."
+        "OPERATION_WORKER_DETACH_TIMEOUT_MS",
+        100,
+    )
+
+    started = time.monotonic()
+    coordinator.shutdown()
+    elapsed_ms = (time.monotonic() - started) * 1000
+
+    # Shutdown returned instead of hanging on the stuck worker.
+    assert elapsed_ms < 5000
+    assert coordinator.request_search(criteria, search_service) is None
+    callbacks.on_search_result.assert_not_called()
+    assert callbacks.log_error.call_count >= 1
+    assert any(
+        "detaching without confirmation" in str(call.args)
+        for call in callbacks.log_error.call_args_list
+    )

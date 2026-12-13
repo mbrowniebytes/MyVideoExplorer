@@ -129,7 +129,7 @@ class NfoParseUtil:
         except OSError as e:
             self._log("error", f"Error reading NFO file '{nfo_file}': {e}")
             return None
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - parse must never break callers
             self._log("error", f"Unexpected error parsing NFO file '{nfo_file}': {e}")
             return None
 

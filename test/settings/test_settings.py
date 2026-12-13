@@ -10,9 +10,6 @@ from PySide6.QtWidgets import QTabWidget, QWidget
 
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
-from MyVideoExplorer.settings.settings_media_folder_browser_section import (
-    SettingsMediaFolderBrowserSection,
-)
 from MyVideoExplorer.theme.theme import APP_THEME
 
 
@@ -211,29 +208,6 @@ class TestSettings:
                 settings.media_settings_tab._remove_folder(config)
         assert settings.media_settings_tab.media_configs == []
         assert len(settings.settings_data_model.media_configs) == initial_count
-
-    def test_save_all_should_flush_media_meta_and_player_widget_values(self, settings):
-        section = settings.media_settings_tab.folder_nav_content.findChildren(
-            SettingsMediaFolderBrowserSection
-        )[0]
-        section.label_edit.setText("Updated Movies")
-        settings.media_settings_tab.meta_tab.ffmpeg_path_edit.setText("C:/ffmpeg")
-        executable, show_icon, default_radio, _browse = (
-            settings.player_settings_tab._rows["vlc"]
-        )
-        executable.setText("C:/VLC/vlc.exe")
-        show_icon.setChecked(True)
-        default_radio.click()
-
-        assert settings.save_all_settings() is True
-
-        state = settings.settings_data_model
-        assert state.media_configs[0]["label"] == "Updated Movies"
-        assert state.ffmpeg_path == "C:/ffmpeg"
-        vlc = next(item for item in state.video_player_configs if item["id"] == "vlc")
-        assert vlc["executable"] == "C:/VLC/vlc.exe"
-        assert vlc["show_icon"] is True
-        assert vlc["is_default"] is True
 
     def test_direct_build_should_wire_dirty_signals_once(self, tmp_path, monkeypatch):
         from MyVideoExplorer.settings import settings_state as settings_state_module

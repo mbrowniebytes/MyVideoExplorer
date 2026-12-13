@@ -17,9 +17,8 @@ from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 
 
-def test_tag_settings_edits_and_deletes_are_saved_immediately(
-    qtbot, tmp_path, monkeypatch
-):
+def _monkeypatch_cfg_paths(monkeypatch, tmp_path):
+    """Point all settings_state config paths at tmp_path."""
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir()
     for name in (
@@ -51,8 +50,19 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
         "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR",
         cfg_dir / "defaults",
     )
+
+
+def _make_state_and_store(tmp_path):
     state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
     store = DbTags(state, tmp_path / "tag_catalog.db")
+    return state, store
+
+
+def test_tag_settings_edits_and_deletes_are_saved_immediately(
+    qtbot, tmp_path, monkeypatch
+):
+    _monkeypatch_cfg_paths(monkeypatch, tmp_path)
+    state, store = _make_state_and_store(tmp_path)
     store.replace_catalog(
         [
             {"tag": "Favorite", "color": "#ff0000"},
@@ -336,39 +346,8 @@ def test_tag_cloud_confirms_only_tags_with_counts_at_least_ten(qtbot):
 
 
 def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
-    cfg_dir = tmp_path / "cfg"
-    cfg_dir.mkdir()
-    for name in (
-        "SETTINGS_STATE_FILE",
-        "SETTINGS_APP_FILE",
-        "SETTINGS_PLAYER_FILE",
-        "SETTINGS_UI_FILE",
-        "SETTINGS_MEDIA_FILE",
-        "SETTINGS_FILTER_FILE",
-    ):
-        monkeypatch.setattr(
-            f"MyVideoExplorer.settings.settings_state.{name}",
-            cfg_dir / f"{name.removeprefix('SETTINGS_').lower()}.json",
-        )
-    for name in (
-        "DEFAULTS_STATE_FILE",
-        "DEFAULTS_APP_FILE",
-        "DEFAULTS_PLAYER_FILE",
-        "DEFAULTS_UI_FILE",
-        "DEFAULTS_MEDIA_FILE",
-        "DEFAULTS_FILTER_FILE",
-    ):
-        monkeypatch.setattr(
-            f"MyVideoExplorer.settings.settings_state.{name}",
-            cfg_dir / "defaults" / f"{name.removeprefix('DEFAULTS_').lower()}.json",
-        )
-    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR",
-        cfg_dir / "defaults",
-    )
-    state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
-    store = DbTags(state, tmp_path / "tag_catalog.db")
+    _monkeypatch_cfg_paths(monkeypatch, tmp_path)
+    state, store = _make_state_and_store(tmp_path)
     settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(settings_tab)
     settings_tab.show()
@@ -431,87 +410,32 @@ def test_tag_import_rejected_write_should_report_failure(qtbot, monkeypatch):
 
 
 def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
-    """Tags should use the shared name validation; slashes and quotes are rejected."""
-    cfg_dir = tmp_path / "cfg"
-    cfg_dir.mkdir()
-    for name in (
-        "SETTINGS_STATE_FILE",
-        "SETTINGS_APP_FILE",
-        "SETTINGS_PLAYER_FILE",
-        "SETTINGS_UI_FILE",
-        "SETTINGS_MEDIA_FILE",
-        "SETTINGS_FILTER_FILE",
-    ):
-        monkeypatch.setattr(
-            f"MyVideoExplorer.settings.settings_state.{name}",
-            cfg_dir / f"{name.removeprefix('SETTINGS_').lower()}.json",
-        )
-    for name in (
-        "DEFAULTS_STATE_FILE",
-        "DEFAULTS_APP_FILE",
-        "DEFAULTS_PLAYER_FILE",
-        "DEFAULTS_UI_FILE",
-        "DEFAULTS_MEDIA_FILE",
-        "DEFAULTS_FILTER_FILE",
-    ):
-        monkeypatch.setattr(
-            f"MyVideoExplorer.settings.settings_state.{name}",
-            cfg_dir / "defaults" / f"{name.removeprefix('DEFAULTS_').lower()}.json",
-        )
-    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.PACKAGE_CFG_DIR",
-        cfg_dir / "defaults",
-    )
-    state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
-    store = DbTags(state, tmp_path / "tag_catalog.db")
-    settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
+    """Wiring check: the tag editor enforces shared name validation.
+    The validation matrix itself lives in test_tag_util.py and in
+    test_normalize_tags_uses_shared_validation below."""
+    _monkeypatch_cfg_paths(monkeypatch, tmp_path)
+    _, store = _make_state_and_store(tmp_path)
+    settings_tab = SettingsTagsTab(MagicMock(), MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(settings_tab)
     cloud = settings_tab.tag_cloud_settings.cloud
     add_button = cloud.findChild(QToolButton, "add_tag_button")
     assert add_button is not None
-    add_button.click()
-    draft_chip = cloud._tag_widgets[-1][1]
-    name_edit = draft_chip.findChild(QLineEdit, "edit_tag_name")
-    save_button = draft_chip.findChild(QToolButton, "save_tag_edit")
-    assert name_edit is not None and save_button is not None
-    assert not save_button.isEnabled()
 
-    # Valid tags: alphanumeric and allowed special characters
-    name_edit.setText("Action")
-    save_button.click()
-    assert store.list_tags() == [{"tag": "Action", "color": "#808080"}]
-
-    add_button.click()
-    draft_chip = cloud._tag_widgets[-1][1]
-    name_edit = draft_chip.findChild(QLineEdit, "edit_tag_name")
-    save_button = draft_chip.findChild(QToolButton, "save_tag_edit")
-    assert name_edit is not None and save_button is not None
-    name_edit.setText("Sci-Fi")
-    save_button.click()
-    assert len(store.list_tags()) == 2
-    assert store.list_tags()[1]["tag"] == "Sci-Fi"
-
-    add_button.click()
-    draft_chip = cloud._tag_widgets[-1][1]
-    name_edit = draft_chip.findChild(QLineEdit, "edit_tag_name")
-    save_button = draft_chip.findChild(QToolButton, "save_tag_edit")
-    assert name_edit is not None and save_button is not None
-    name_edit.setText("Sci_Fi")
-    save_button.click()
-    assert len(store.list_tags()) == 3
-
-    # Invalid tags: slashes and quotes should be rejected
-    for invalid_tag in ("Sci/Fi", "tag's"):
+    def add_draft(name):
         add_button.click()
         draft_chip = cloud._tag_widgets[-1][1]
         name_edit = draft_chip.findChild(QLineEdit, "edit_tag_name")
         save_button = draft_chip.findChild(QToolButton, "save_tag_edit")
         assert name_edit is not None and save_button is not None
-        name_edit.setText(invalid_tag)
+        name_edit.setText(name)
         save_button.click()
-        # Tag should not be added
-        assert len(store.list_tags()) == 3
+
+    # Valid name is stored; invalid name (slashes/quotes) is rejected.
+    add_draft("Action")
+    assert [tag["tag"] for tag in store.list_tags()] == ["Action"]
+
+    add_draft("Sci/Fi")
+    assert [tag["tag"] for tag in store.list_tags()] == ["Action"]
 
 
 def test_normalize_tags_uses_shared_validation():

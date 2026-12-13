@@ -50,11 +50,8 @@ class TestMediaInfoView:
         qtbot.addWidget(view)
         return view
 
-    def test_initialization(self, media_info_view):
-        assert media_info_view.nfo_parse_util is not None
-        assert media_info_view.view_mode == "media_info"
-
     def test_initial_empty_metadata_should_show_one_placeholder(self, media_info_view):
+        assert media_info_view.view_mode == "media_info"
         empty_labels = [
             label
             for label in media_info_view.findChildren(QLabel)

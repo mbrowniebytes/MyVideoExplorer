@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox, QPushButton, QSpinBox, QToolButton, QWidget
 
+from MyVideoExplorer.app.app_signals_model import FilterSavePayload
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -484,12 +485,14 @@ def test_filter_save_during_refresh_should_queue_latest_criteria_refresh(
     tab._start_filter_refresh(["Alpha"], is_bulk=False)
     tab._persist_save(
         "Alpha",
-        "Alpha",
-        [{"filter": "Title", "value": "latest"}],
-        "default",
-        [],
-        None,
-        True,
+        FilterSavePayload(
+            name="Alpha",
+            filters=[{"filter": "Title", "value": "latest"}],
+            sort_option="default",
+            manual_items=[],
+            group_id=None,
+            is_visible=True,
+        ),
     )
 
     state.save_filter.assert_called_once_with(
@@ -750,9 +753,9 @@ def test_manual_sort_editor_displays_video_order_controls(qtbot, tab, state):
     saved = []
     assert dialog._name_edit is not None
     dialog._name_edit.setText("Manual test")
-    dialog.saved.connect(lambda *args: saved.append(args))
+    dialog.saved.connect(lambda payload: saved.append(payload.data))
     dialog._on_save()
-    assert [item["media_id"] for item in saved[0][3]] == [2, 1]
+    assert [item["media_id"] for item in saved[0].manual_items] == [2, 1]
 
 
 def test_import_should_honor_manual_order_and_clear_group(tab, state):
@@ -878,7 +881,7 @@ def test_system_filter_should_allow_sort_visibility_and_save_without_editing_cri
     )
     qtbot.addWidget(dialog)
     saved_results = []
-    dialog.saved.connect(lambda *args: saved_results.append(args))
+    dialog.saved.connect(lambda payload: saved_results.append(payload.data))
 
     tooltips = {button.toolTip() for button in dialog.findChildren(QToolButton)}
     assert dialog._sort_combo is not None
@@ -896,10 +899,10 @@ def test_system_filter_should_allow_sort_visibility_and_save_without_editing_cri
     dialog._visible_checkbox.setChecked(False)
     dialog._on_save()
 
-    assert saved_results[0][0] == "System"
-    assert saved_results[0][1] == [{"filter": "Folder", "value": "abc"}]
-    assert saved_results[0][2] == "qty_played"
-    assert saved_results[0][5] is False
+    assert saved_results[0].name == "System"
+    assert saved_results[0].filters == [{"filter": "Folder", "value": "abc"}]
+    assert saved_results[0].sort_option == "qty_played"
+    assert saved_results[0].is_visible is False
 
 
 def test_copy_should_create_filter_from_latest_manual_preview(qtbot, tab, state):
@@ -1090,7 +1093,7 @@ def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
     assert dialog._name_edit is not None
     dialog._name_edit.setText("Manual filter")
     saved = []
-    dialog.saved.connect(lambda *args: saved.append(args))
+    dialog.saved.connect(lambda payload: saved.append(payload.data))
     assert dialog._filter_table is not None
     dialog._filter_table.setRowCount(0)
     dialog._filter_table.add_filter("Title", "after")
@@ -1114,8 +1117,8 @@ def test_unavailable_preview_should_block_manual_save_and_allow_retry(qtbot):
     assert dialog._results_complete is True
     dialog._on_save()
     assert len(saved) == 1
-    assert saved[0][1] == [{"filter": "Title", "value": "after"}]
-    assert [result["media_id"] for result in saved[0][3]] == [7, 8]
+    assert saved[0].filters == [{"filter": "Title", "value": "after"}]
+    assert [result["media_id"] for result in saved[0].manual_items] == [7, 8]
 
 
 def test_manual_order_capture_should_flatten_nested_drop_shapes(qtbot, tab, state):
@@ -1156,9 +1159,9 @@ def test_manual_order_capture_should_flatten_nested_drop_shapes(qtbot, tab, stat
     saved = []
     assert dialog._name_edit is not None
     dialog._name_edit.setText("Manual order")
-    dialog.saved.connect(lambda *args: saved.append(args))
+    dialog.saved.connect(lambda payload: saved.append(payload.data))
     dialog._on_save()
-    assert [item["media_id"] for item in saved[0][3]] == [2, 1]
+    assert [item["media_id"] for item in saved[0].manual_items] == [2, 1]
 
 
 def test_manual_order_capture_should_preserve_cross_folder_and_repeated_groups(
@@ -1206,9 +1209,9 @@ def test_manual_order_capture_should_preserve_cross_folder_and_repeated_groups(
     saved = []
     assert dialog._name_edit is not None
     dialog._name_edit.setText("Interleaved folders")
-    dialog.saved.connect(lambda *args: saved.append(args))
+    dialog.saved.connect(lambda payload: saved.append(payload.data))
     dialog._on_save()
-    assert [item["media_id"] for item in saved[0][3]] == [1, 2, 3]
+    assert [item["media_id"] for item in saved[0].manual_items] == [1, 2, 3]
 
 
 def test_group_selection_should_reject_unknown_text_and_report_load_errors(

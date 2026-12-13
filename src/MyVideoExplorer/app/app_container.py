@@ -3,13 +3,13 @@ from __future__ import annotations
 import shutil
 
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QMainWindow
 
 from MyVideoExplorer.app.app_controller import AppController
 from MyVideoExplorer.app.app_interaction_handler import AppInteractionHandler
 from MyVideoExplorer.app.app_signal_wiring import AppSignalWiring
 from MyVideoExplorer.app.app_signals import SignalRegistry
+from MyVideoExplorer.app.window_placement import WindowPlacement
 from MyVideoExplorer.app_operations.app_operation_coordinator import (
     AppOperationCoordinator,
 )
@@ -55,7 +55,7 @@ class AppContainer:
         except Exception as error:
             try:
                 self.close()
-            except Exception as cleanup_error:
+            except Exception as cleanup_error:  # noqa: BLE001
                 error.add_note(
                     f"Cleanup after container initialization failed: {cleanup_error}"
                 )
@@ -63,7 +63,7 @@ class AppContainer:
             if log_util is not None:
                 try:
                     log_util.close()
-                except Exception as cleanup_error:
+                except Exception as cleanup_error:  # noqa: BLE001 - cleanup guard
                     error.add_note(
                         f"Closing startup logger after initialization failed: {cleanup_error}"
                     )
@@ -74,6 +74,10 @@ class AppContainer:
         # Load saved log level using the shared startup logger instance.
         log_util = LogUtil.get_default().configure("error")
         self.log_util = log_util  # Set early so available even if initialization fails
+        self.window_placement = WindowPlacement(
+            settings_data_model_getter=lambda: self.settings.settings_data_model,
+            log_util=log_util,
+        )
 
         try:
             json_util = JsonUtil(log_util)
@@ -216,11 +220,11 @@ class AppContainer:
                 video_player=self.video_player,
             )
             self.operation_coordinator = AppOperationCoordinator(
-                on_search_started=self.interaction_handler._on_media_nav_search_started,
-                on_search_result=self.interaction_handler._on_media_nav_search_result,
-                on_search_error=self.interaction_handler._on_media_nav_search_error,
-                on_playlist_result=self.interaction_handler._on_filtered_playlist_result,
-                on_playlist_error=self.interaction_handler._on_filtered_playlist_error,
+                on_search_started=self.interaction_handler.on_media_nav_search_started,
+                on_search_result=self.interaction_handler.on_media_nav_search_result,
+                on_search_error=self.interaction_handler.on_media_nav_search_error,
+                on_playlist_result=self.interaction_handler.on_filtered_playlist_result,
+                on_playlist_error=self.interaction_handler.on_filtered_playlist_error,
                 log_error=self.log_util.error,
                 parent=self.window,
             )
@@ -262,7 +266,7 @@ class AppContainer:
                     app_pos=self.settings.settings_data_model.launch_app_pos,
                     apply_resize=True,
                 )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - cosmetic, non-fatal
                 self.log_util.debug(f"Failed applying initial window size/pos: {e}")
         except Exception as e:
             self.log_util.error(
@@ -303,7 +307,7 @@ class AppContainer:
         for close_action in close_actions:
             try:
                 close_action()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - quit-path error collection
                 errors.append(error)
         if errors:
             raise ExceptionGroup("Failed to close app container resources", errors)
@@ -314,80 +318,6 @@ class AppContainer:
         if filters is not None:
             filters.cancel_active_filter_query()
 
-    @staticmethod
-    def _parse_window_size(value: str) -> tuple[int, int] | None:
-        """Parse sizes like '1600x900' or names like 'app_size_1600x900'.
-
-        Returns (width, height) or None on failure.
-        """
-        if not value or "x" not in value:
-            return None
-
-        # Allow values that include a prefix such as 'app_size_1600x900'
-        if value.startswith("app_size_"):
-            value = value.split("app_size_", 1)[1]
-
-        try:
-            width, height = map(int, value.split("x", 1))
-        except ValueError:
-            return None
-        return width, height
-
-    def _apply_window_size(self, window: QMainWindow, launch_size: str) -> None:
-        if launch_size == "app_size_maximized":
-            window.showMaximized()
-            return
-
-        if (
-            launch_size == "app_size_last"
-            and self.settings.settings_data_model.app_size
-        ):
-            launch_size = self.settings.settings_data_model.app_size
-
-        parsed_size = self._parse_window_size(launch_size)
-        if parsed_size is not None:
-            width, height = parsed_size
-            width = max(width, MIN_WINDOW_SIZE[0])
-            height = max(height, MIN_WINDOW_SIZE[1])
-            self.log_util.info(
-                "Applying window size",
-                extra_info={"width": width, "height": height},
-            )
-            window.resize(width, height)
-            return
-
-        window.resize(*DEFAULT_WINDOW_SIZE)
-
-    def _apply_window_position(self, window: QMainWindow, launch_pos: str) -> None:
-        if launch_pos == "app_pos_last" and self.settings.settings_data_model.app_pos:
-            app_pos_coords = self.settings.settings_data_model.app_pos
-            if app_pos_coords and "," in app_pos_coords:
-                try:
-                    x, y = map(int, app_pos_coords.split(",", 1))
-                    window.move(x, y)
-                except ValueError:
-                    pass
-                return
-
-        if not launch_pos.startswith("app_pos_center"):
-            return
-
-        screen = QGuiApplication.primaryScreen().availableGeometry()
-        window_geo = window.frameGeometry()
-
-        if launch_pos == "app_pos_center_center":
-            x = screen.left() + (screen.width() - window_geo.width()) // 2
-            y = screen.top() + (screen.height() - window_geo.height()) // 2
-            window.move(x, y)
-        elif launch_pos == "app_pos_center_bottom":
-            x = screen.left() + (screen.width() - window_geo.width()) // 2
-            y = screen.top() + screen.height() - window_geo.height()
-            window.move(x, y)
-        elif launch_pos == "app_pos_center_top":
-            x = screen.left() + (screen.width() - window_geo.width()) // 2
-            y = screen.top()
-            window.move(x, y)
-
     def resize_window(
         self,
         window: QMainWindow | None,
@@ -395,19 +325,7 @@ class AppContainer:
         app_pos: str = "",
         apply_resize: bool = True,
     ) -> None:
-        if not window:
-            self.log_util.warning("resize_window called without a window object")
-            return
-
-        self.window = window
-
-        if apply_resize:
-            launch_size = self.settings.settings_data_model.launch_app_size
-            if app_size:
-                launch_size = app_size
-            self._apply_window_size(window, launch_size)
-
-        launch_pos = self.settings.settings_data_model.launch_app_pos
-        if app_pos:
-            launch_pos = app_pos
-        self._apply_window_position(window, launch_pos)
+        """Thin delegation to the WindowPlacement collaborator."""
+        self.window_placement.resize_window(
+            window, app_size=app_size, app_pos=app_pos, apply_resize=apply_resize
+        )

@@ -16,16 +16,6 @@ from MyVideoExplorer.settings.export_schemas import (
 
 
 class TestExportManualItem:
-    def test_encode_decode(self):
-        item = ExportManualItem(
-            order_index=1, media_folder="Movies", rel_path="sub/file.mp4"
-        )
-        raw = msgspec.json.encode(item)
-        decoded = msgspec.json.decode(raw, type=ExportManualItem)
-        assert decoded.order_index == 1
-        assert decoded.media_folder == "Movies"
-        assert decoded.rel_path == "sub/file.mp4"
-
     def test_backward_compat_with_extra_fields(self):
         """Old exports may contain media_id and status — should be ignored on decode."""
         raw = b'{"order_index": 1, "media_folder": "Movies", "rel_path": "a.mp4", "media_id": 42, "status": "exists"}'
@@ -90,15 +80,6 @@ class TestExportFilterItem:
             msgspec.json.decode(raw, type=ExportFilterItem)
 
 
-class TestExportGroup:
-    def test_encode_decode(self):
-        group = ExportGroup(group_id=5, name="Action")
-        raw = msgspec.json.encode(group)
-        decoded = msgspec.json.decode(raw, type=ExportGroup)
-        assert decoded.group_id == 5
-        assert decoded.name == "Action"
-
-
 class TestFilterExportPayload:
     def test_full_round_trip(self):
         payload = FilterExportPayload(
@@ -110,16 +91,25 @@ class TestFilterExportPayload:
                     filters=[{"field": "year", "op": "gte", "value": "2020"}],
                     sort_option="default",
                     group_name="Favorites",
+                    manual_items=[
+                        ExportManualItem(
+                            order_index=1,
+                            media_folder="Movies",
+                            rel_path="sub/file.mp4",
+                        )
+                    ],
                 )
             ],
         )
         raw = msgspec.json.encode(payload)
         decoded = msgspec.json.decode(raw, type=FilterExportPayload)
         assert decoded.app_version == "2026.11.16"
-        assert len(decoded.groups) == 1
+        assert decoded.groups[0].group_id == 1
         assert decoded.groups[0].name == "Favorites"
-        assert len(decoded.filters) == 1
         assert decoded.filters[0].name == "Recent"
+        first_manual = decoded.filters[0].manual_items
+        assert first_manual is not None
+        assert first_manual[0].rel_path == "sub/file.mp4"
 
     def test_empty_filters_and_groups(self):
         payload = FilterExportPayload(
@@ -144,17 +134,6 @@ class TestFilterExportPayload:
 
 
 class TestMediaConfigItem:
-    def test_encode_decode_with_all_fields(self):
-        item = MediaConfigItem(
-            label="Home", path="/movies", icon="fa6s.film", media_type="movie"
-        )
-        raw = msgspec.json.encode(item)
-        decoded = msgspec.json.decode(raw, type=MediaConfigItem)
-        assert decoded.label == "Home"
-        assert decoded.path == "/movies"
-        assert decoded.icon == "fa6s.film"
-        assert decoded.media_type == "movie"
-
     def test_defaults_for_optional_fields(self):
         item = MediaConfigItem(label="Work", path="/work")
         raw = msgspec.json.encode(item)
@@ -175,15 +154,18 @@ class TestMediaExportPayload:
         payload = MediaExportPayload(
             app_version="2026.11.16",
             media_configs=[
-                MediaConfigItem(label="Movies", path="/movies", icon="fa6s.film")
+                MediaConfigItem(
+                    label="Movies", path="/movies", icon="fa6s.film", media_type="movie"
+                )
             ],
             db_enabled=True,
         )
         raw = msgspec.json.encode(payload)
         decoded = msgspec.json.decode(raw, type=MediaExportPayload)
         assert decoded.app_version == "2026.11.16"
-        assert len(decoded.media_configs) == 1
         assert decoded.media_configs[0].label == "Movies"
+        assert decoded.media_configs[0].icon == "fa6s.film"
+        assert decoded.media_configs[0].media_type == "movie"
         assert decoded.db_enabled is True
 
     def test_missing_db_enabled_should_fail(self):
@@ -193,13 +175,6 @@ class TestMediaExportPayload:
 
 
 class TestTagItem:
-    def test_encode_decode(self):
-        item = TagItem(tag="Sci-Fi", color="#FF0000")
-        raw = msgspec.json.encode(item)
-        decoded = msgspec.json.decode(raw, type=TagItem)
-        assert decoded.tag == "Sci-Fi"
-        assert decoded.color == "#FF0000"
-
     def test_default_color(self):
         item = TagItem(tag="Drama")
         raw = msgspec.json.encode(item)

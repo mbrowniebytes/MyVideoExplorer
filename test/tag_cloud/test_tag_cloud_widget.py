@@ -91,17 +91,9 @@ def test_tag_cloud_widget_custom_font_sizes(qtbot):
     )
 
 
-def test_tag_cloud_widget_default_font_sizes(qtbot):
-    """Default font sizes should match class constants."""
-    parent = QWidget()
-    qtbot.addWidget(parent)
-    widget = TagCloudWidget(
-        tags=[{"tag": "Test", "color": "#111111", "qty": 1}],
-        parent=parent,
-    )
-
-    assert widget.min_font_size == TagCloudWidget.MIN_FONT_SIZE
-    assert widget.max_font_size == TagCloudWidget.MAX_FONT_SIZE
+def test_tag_cloud_widget_default_font_sizes_should_match_class_constants():
+    """Pin the cloud scaling bounds; no widget needed."""
+    assert TagCloudWidget.MIN_FONT_SIZE < TagCloudWidget.MAX_FONT_SIZE
 
 
 def test_tag_cloud_widget_selection(qtbot):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QEnterEvent, QKeySequence, QShortcutEvent
+from PySide6.QtGui import QColor, QEnterEvent, QKeySequence, QShortcutEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton, QWidget
 
@@ -198,9 +198,7 @@ def test_delete_button_should_confirm_keyboard_activation(qtbot, monkeypatch):
 def test_delete_button_uses_configurable_icon_and_changes_color_during_delay(
     qtbot, monkeypatch
 ):
-    from PySide6.QtGui import QColor
-
-    monkeypatch.setattr(DelayedDeleteButton, "DEFAULT_UNLOCK_DELAY_MS", 2200)
+    monkeypatch.setattr(DelayedDeleteButton, "DEFAULT_UNLOCK_DELAY_MS", 500)
     button = DelayedDeleteButton(icon_name="fa6s.circle")
     qtbot.addWidget(button)
     button.show()
@@ -212,7 +210,9 @@ def test_delete_button_uses_configurable_icon_and_changes_color_during_delay(
     assert button.cursor().shape() == Qt.CursorShape.ArrowCursor
 
     _send_hover_event(button, QEvent.Type.Enter)
-    qtbot.wait(1100)
+    qtbot.waitUntil(
+        lambda: button.property("delete_icon_color") != initial_color, timeout=1000
+    )
 
     intermediate_color = button.property("delete_icon_color")
     assert intermediate_color != initial_color

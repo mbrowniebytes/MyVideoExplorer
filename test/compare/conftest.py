@@ -110,10 +110,10 @@ def get_media_file_ids(db_path: str) -> dict[str, int]:
     return {row[1]: row[0] for row in rows}
 
 
-@pytest.fixture
-def local_test_db(tmp_path):
-    """Create a local test database with sample media files."""
-    db_path = str(tmp_path / "local_test.db")
+@pytest.fixture(scope="module")
+def local_test_db(tmp_path_factory):
+    """Create a local test database with sample media files (module-scoped)."""
+    db_path = str(tmp_path_factory.mktemp("compare_local") / "local_test.db")
 
     media_files = [
         {
@@ -329,10 +329,10 @@ def local_test_db(tmp_path):
     return db_path
 
 
-@pytest.fixture
-def compare_test_db(tmp_path):
+@pytest.fixture(scope="module")
+def compare_test_db(tmp_path_factory):
     """Create a compare test database with slightly different media files."""
-    db_path = str(tmp_path / "compare_test.db")
+    db_path = str(tmp_path_factory.mktemp("compare_compare") / "compare_test.db")
 
     media_files = [
         {

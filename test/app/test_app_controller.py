@@ -8,7 +8,6 @@ import pytest
 from MyVideoExplorer.app.app_controller import AppController
 from MyVideoExplorer.app.app_signals import SignalRegistry
 from MyVideoExplorer.app.app_signals_model import SignalPayload
-from MyVideoExplorer.app.app_state import AppState
 from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 
 
@@ -18,10 +17,6 @@ class TestAppController:
         mock_log = MagicMock()
         signals = SignalRegistry()
         return AppController(mock_log, signals)
-
-    def test_initialization(self, controller):
-        assert isinstance(controller.state, AppState)
-        assert controller.state.root_folder == ""
 
     def test_set_root_folders(self, controller, qtbot):
         with patch(

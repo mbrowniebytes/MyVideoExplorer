@@ -519,7 +519,7 @@ class TestDbScanUtil:
                     progress_callback,
                     stats=scan_stats(root, 2),
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - concurrency test collects errors
                 return exc
             finally:
                 if release_when_done:

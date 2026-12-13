@@ -84,7 +84,7 @@ class SimpleTableModel(QAbstractTableModel):
                 key=lambda entry: self._sort_value(entry[1].get(key_field)),
                 reverse=order == Qt.SortOrder.DescendingOrder,
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - sort must not corrupt model state
             _logger.warning(
                 "SimpleTableModel: sort failed for column %s, key_field=%s: %s",
                 column,

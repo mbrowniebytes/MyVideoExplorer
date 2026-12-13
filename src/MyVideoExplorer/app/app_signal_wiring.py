@@ -118,11 +118,11 @@ class AppSignalWiring:
         )
         self._connect(
             self._signals.selected_folder_changed,
-            lambda p: self._interaction_handler._on_folder_selected(p.data),
+            lambda p: self._interaction_handler.on_folder_selected(p.data),
         )
         self._connect(
             self._signals.file_changed,
-            lambda p: self._interaction_handler._on_file_changed(p.data),
+            lambda p: self._interaction_handler.on_file_changed(p.data),
         )
         self._connect(
             self._signals.image_changed,
@@ -130,7 +130,7 @@ class AppSignalWiring:
         )
         self._connect(
             self._signals.tab_changed,
-            lambda p: self._interaction_handler._on_tab_changed(p.data),
+            lambda p: self._interaction_handler.on_tab_changed(p.data),
         )
         self._connect(
             self._settings.settings_data_model.settings_changed,
@@ -157,23 +157,23 @@ class AppSignalWiring:
         )
         self._connect(
             self._image_list.double_click_requested,
-            lambda p: self._interaction_handler._play_video_with_default_player(),
+            lambda p: self._interaction_handler.play_video_with_default_player(),
         )
         self._connect(
             self._image_list_view.play_video_requested,
-            lambda p: self._interaction_handler._play_video_from_current_folder(),
+            lambda p: self._interaction_handler.play_video_from_current_folder(),
         )
         self._connect(
             self._video_player.video_launch_started,
-            self._interaction_handler._record_video_launch_started,
+            self._interaction_handler.record_video_launch_started,
         )
         self._connect(
             self._video_player.video_launch_failed,
-            self._interaction_handler._on_video_launch_failed,
+            self._interaction_handler.on_video_launch_failed,
         )
         self._connect(
             self._media_info.play_video_requested,
-            lambda p: self._interaction_handler._play_video_from_current_folder(),
+            lambda p: self._interaction_handler.play_video_from_current_folder(),
         )
         title_widget = self._image_list_view.title_widget
         title_widget.set_video_players(
@@ -181,7 +181,7 @@ class AppSignalWiring:
         )
         self._connect(
             title_widget.video_player_requested,
-            self._interaction_handler._play_video_with_configured_player,
+            self._interaction_handler.play_video_with_configured_player,
         )
         self._connect(
             self._settings.player_settings_tab.player_configurations_changed,
@@ -189,7 +189,7 @@ class AppSignalWiring:
         )
         self._connect(
             self._folder_nav.filtered_items_updated,
-            lambda p: self._interaction_handler._on_filtered_items(p.data),
+            lambda p: self._interaction_handler.on_filtered_items(p.data),
         )
         self._connect(self._folder_nav.filter_failed, self._folder_list.show_scan_error)
         self._connect(
@@ -206,7 +206,7 @@ class AppSignalWiring:
         )
         self._connect(
             self._folder_nav_filters.filter_sort_option_changed,
-            self._interaction_handler._on_filter_sort_option_changed,
+            self._interaction_handler.on_filter_sort_option_changed,
         )
         self._connect(
             self._folder_nav_filters.saved_filter_selection_changed,
@@ -214,29 +214,29 @@ class AppSignalWiring:
         )
         self._connect(
             self._folder_list.media_nav_search_requested,
-            self._interaction_handler._on_media_nav_search_requested,
+            self._interaction_handler.on_media_nav_search_requested,
         )
         self._connect(
             self._folder_list.media_nav_clear_search_requested,
-            self._interaction_handler._on_media_nav_clear_search_requested,
+            self._interaction_handler.on_media_nav_clear_search_requested,
         )
         self._connect(
             self._media_info_side_view.tag_clicked,
-            self._interaction_handler._on_tag_clicked_for_filter,
+            self._interaction_handler.on_tag_clicked_for_filter,
         )
         self._connect(
             self._settings.tags_settings_tab.tag_cloud_settings.tag_search_requested,
-            self._interaction_handler._on_tag_search_requested,
+            self._interaction_handler.on_tag_search_requested,
         )
         self._connect(
             self._folder_list.media_nav_search.create_filter_requested,
-            self._interaction_handler._on_create_filter_from_search,
+            self._interaction_handler.on_create_filter_from_search,
         )
         self._connect(
             self._folder_list.enqueue_playlist_requested,
-            self._interaction_handler._enqueue_filtered_playlist,
+            self._interaction_handler.enqueue_filtered_playlist,
         )
         self._connect(
             self._folder_nav.enqueue_playlist_requested,
-            self._interaction_handler._enqueue_filtered_playlist,
+            self._interaction_handler.enqueue_filtered_playlist,
         )

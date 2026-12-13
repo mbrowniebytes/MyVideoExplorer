@@ -36,7 +36,7 @@ class AppOperationWorker(QThread):
             return
         try:
             result = self._operation(self.cancellation)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - worker boundary, emits to UI
             if not self.cancellation.cancelled and not self.isInterruptionRequested():
                 self.failed.emit(self.operation_type, self.request_id, str(error))
             return

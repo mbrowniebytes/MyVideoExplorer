@@ -58,7 +58,7 @@ class TagCloudSettings(QWidget):
                 self.tag_store.list_tags() if self.tag_store else self.state.tags
             )
             counts = self.tag_store.get_tag_counts() if self.tag_store else {}
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.cloud.report_operation_error(str(error))
             return
         self._catalog_tags = [dict(tag) for tag in source_tags]
@@ -86,7 +86,7 @@ class TagCloudSettings(QWidget):
             return
         try:
             self._tag_counts = self.tag_store.get_tag_counts() if self.tag_store else {}
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
             self.cloud.report_operation_error(str(error))
             return
         self._render_cloud(preserve_editor=True)
@@ -95,7 +95,7 @@ class TagCloudSettings(QWidget):
         self._suspend_refresh += 1
         try:
             saved = operation()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - UI must survive persist failures
             self.cloud.report_operation_error(str(error))
             return False
         finally:

@@ -97,6 +97,9 @@ class _FolderFilterStrings:
         self.select_folder_placeholder = "- Select Folder -"
         self.none_genre = "-none-"
         self.delete_criteria = "Delete Criteria"
+        self.folder_scan_results_error = (
+            "Failed to process folder scan results: {error}"
+        )
 
 
 class _FolderListStrings:
@@ -270,6 +273,11 @@ class _FilterCriteriaStrings:
         self.preview_error = "Preview unavailable: {error}"
         self.save_failed_title = "Filter Save Failed"
         self.save_failed = "Unable to save filter: {error}"
+        self.name_placeholder = "Enter filter name"
+        self.copy_tooltip = "Copy filter"
+        self.sort_position_tooltip = "Sort position"
+        self.move_up_tooltip = "Move up"
+        self.move_down_tooltip = "Move down"
 
 
 class _SettingsStrings:

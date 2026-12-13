@@ -122,6 +122,7 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
         self.meta_title.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.meta_collapse_button = QToolButton(self.meta_header_widget)
         self.meta_collapse_button.setObjectName("meta_column_toggle")
+        self.meta_collapse_button.setProperty("theme_button_role", "toggle")
         self.meta_collapse_button.setCheckable(True)
         self.meta_collapse_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon

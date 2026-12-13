@@ -34,7 +34,7 @@ class AppStateHandler:
             path_string = path_value
             try:
                 real_path = cls._normalize_root_path(path_string)
-            except Exception:
+            except Exception:  # noqa: BLE001 - untrusted path config, skip invalid
                 continue
             path_obj = Path(real_path)
             identity = FileUtils.path_identity(real_path)
@@ -102,9 +102,9 @@ class AppStateHandler:
                 self.container.log_util.error(
                     f"Failed to save application state: {error}"
                 )
-            except Exception as log_error:
+            except Exception as log_error:  # noqa: BLE001 - quit-path error collection
                 errors.append(log_error)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - quit-path error collection
             errors.append(error)
 
         for close_action in (
@@ -113,7 +113,14 @@ class AppStateHandler:
         ):
             try:
                 close_action()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - quit-path error collection
                 errors.append(error)
         if errors:
+            for err in errors:
+                try:
+                    self.container.log_util.error(
+                        f"Close step failed: {type(err).__name__}: {err}"
+                    )
+                except Exception:  # noqa: BLE001 - quit-path logging must not raise
+                    pass
             raise ExceptionGroup("Failed to close application state", errors)

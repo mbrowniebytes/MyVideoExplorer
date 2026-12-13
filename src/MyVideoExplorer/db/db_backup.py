@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import uuid
 from pathlib import Path
 
 import duckdb
+
+_logger = logging.getLogger(__name__)
 
 
 def backup_database(db_path: str) -> None:
@@ -31,8 +34,9 @@ def backup_database(db_path: str) -> None:
         try:
             _validate_backup(backup_path)
             has_valid_backup = True
-        except Exception:
-            pass
+        except duckdb.Error, OSError:
+            # Corrupt or unreadable backup - fall through and recreate it
+            _logger.warning("Existing backup %s is invalid; recreating", backup_path)
 
     if not has_valid_backup:
         temporary_path = backup_dir / f".{backup_name}.{uuid.uuid4().hex}.tmp"

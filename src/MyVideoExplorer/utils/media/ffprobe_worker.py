@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.db import db_query
 from MyVideoExplorer.db.db_migrations import DbMigrations
+from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
 from MyVideoExplorer.utils.media.ffprobe_util import FfprobeUtil
@@ -44,15 +44,7 @@ class FfprobeWorker(QThread):
 
     def _get_db_path(self) -> str:
         """Compute the media database path from the config label."""
-        label = str(self.media_config.get("label", "")).strip()
-        if not label:
-            label = "media"
-        safe_label = re.sub(r"[^a-zA-Z0-9_.\-\s]", "_", label)
-        safe_label = re.sub(r"\s+", " ", safe_label).strip()
-        safe_label = safe_label.strip(" ._-")
-        if safe_label in {"", ".", ".."}:
-            safe_label = "media"
-        return f"db/media_{safe_label}.db"
+        return get_media_db_filename(self.media_config.get("label", ""))
 
     def run(self) -> None:
         logger.info(

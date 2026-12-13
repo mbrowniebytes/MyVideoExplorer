@@ -37,7 +37,7 @@ class ImageScanWorker(QThread):
             images, poster_path = self.file_util.get_images_from_folder(
                 self.folder_path
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - worker boundary, emits to UI
             if not self.isInterruptionRequested() and not self.cancel_event.is_set():
                 self.failed.emit(str(error))
             return

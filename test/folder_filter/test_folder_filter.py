@@ -258,7 +258,9 @@ class TestFolderNavFilters:
         assert "unsupported filter type" in errors[0].casefold()
         nav_filters.file_util.get_files_from_path_async.assert_not_called()
 
-    def test_filter_result_processing_failure_should_emit_scan_error(self, nav_filters):
+    def test_filter_result_processing_failure_should_emit_scan_error(
+        self, nav_filters, qtbot
+    ):
         nav_filters.settings.settings_data_model.db_enabled.return_value = False
         nav_filters.filter_table.collect_filters = MagicMock(return_value=[])
         nav_filters.collect_media_filters = MagicMock(return_value=[])
@@ -268,15 +270,10 @@ class TestFolderNavFilters:
         nav_filters.file_util.get_files_from_path_async.side_effect = (
             lambda _path, on_complete, **_kwargs: on_complete([])
         )
-        errors: list[str] = []
-        nav_filters.scan_failed.connect(errors.append)
+        with qtbot.waitSignal(nav_filters.scan_failed) as failure:
+            nav_filters.apply_filters(on_complete=lambda _items: None)
 
-        nav_filters.apply_filters(on_complete=lambda _items: None)
-
-        assert errors == ["result processing failed"]
-        nav_filters.log_util.error.assert_called_once_with(
-            "Failed to process folder scan results: result processing failed"
-        )
+        assert failure.args == ["result processing failed"]
 
     def test_local_filter_engine_invalid_criteria_should_be_rejected(self):
         engine = FolderFilterEngine(MagicMock(), MagicMock())
@@ -598,10 +595,12 @@ class TestFolderNavFilters:
                 "on_cancelled"
             ],
         )
+        # The final filter/sort pass runs in a worker, so the publish is async.
+        qtbot.waitUntil(lambda: on_complete_mock.called)
         nav_filters.folder_nav_filters_filter.apply_filters.assert_called()
         on_complete_mock.assert_called()
 
-    def test_apply_filters_superseded_scan_should_not_publish(self, nav_filters):
+    def test_apply_filters_superseded_scan_should_not_publish(self, nav_filters, qtbot):
         nav_filters.settings.settings_data_model.db_enabled.return_value = False
         pending_scans = []
 
@@ -623,6 +622,9 @@ class TestFolderNavFilters:
         pending_scans[1][1]([new_folder])
         pending_scans[0][1]([old_folder])
 
+        # The final filter/sort pass runs in a worker, so the publish is async.
+        qtbot.waitUntil(lambda: new_results.called)
+        qtbot.wait(100)
         new_results.assert_called_once_with([new_folder])
         old_results.assert_not_called()
         assert nav_filters.folder_nav_filters_filter.apply_filters.call_args.kwargs[

@@ -25,6 +25,7 @@ from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 
 OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
+OPERATION_WORKER_DETACH_TIMEOUT_MS = 10000
 
 
 class MatchingVideoFilter(Protocol):
@@ -220,18 +221,25 @@ class AppOperationCoordinator(QObject):
         worker.start()
 
     def _cancel_operation_workers(self, operation_type: str) -> None:
-        for (active_type, _), worker in tuple(self._workers.items()):
-            if active_type == operation_type and worker.isRunning():
+        for (active_type, request_id), worker in tuple(self._workers.items()):
+            if active_type != operation_type:
+                continue
+            if worker.isRunning():
                 try:
                     worker.cancel()
-                except Exception as error:
+                except Exception as error:  # noqa: BLE001 - quit-path error collection
                     try:
                         self._log_error(
                             f"Failed to interrupt {operation_type} operation worker: "
                             f"{error}"
                         )
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - logging must not raise
                         pass
+            else:
+                # Finished workers whose `finished` dispatch has not landed yet;
+                # drop the reference so cancelled slots cannot accumulate zombies.
+                self._workers.pop((active_type, request_id), None)
+                worker.deleteLater()
 
     def _on_operation_result(
         self, operation_type: str, request_id: int, result: object
@@ -281,7 +289,7 @@ class AppOperationCoordinator(QObject):
         for worker in workers:
             try:
                 worker.cancel()
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - quit-path error collection
                 errors.append(error)
                 self._log_shutdown_error(
                     f"Failed to interrupt operation worker: {error}", errors
@@ -291,11 +299,16 @@ class AppOperationCoordinator(QObject):
                 if not worker.wait(OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS):
                     self._log_shutdown_error(
                         "Operation worker exceeded shutdown grace period; "
-                        "waiting for safe thread completion",
+                        "waiting briefly for safe thread completion before detaching",
                         errors,
                     )
-                    worker.wait()
-            except Exception as error:
+                    if not worker.wait(OPERATION_WORKER_DETACH_TIMEOUT_MS):
+                        self._log_shutdown_error(
+                            "Operation worker still running after detach timeout; "
+                            "detaching without confirmation (unsafe shutdown)",
+                            errors,
+                        )
+            except Exception as error:  # noqa: BLE001 - quit-path error collection
                 errors.append(error)
         remaining_workers = {
             key: worker for key, worker in self._workers.items() if worker.isRunning()
@@ -308,5 +321,5 @@ class AppOperationCoordinator(QObject):
     def _log_shutdown_error(self, message: str, errors: list[Exception]) -> None:
         try:
             self._log_error(message)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - shutdown logging must not raise
             errors.append(error)

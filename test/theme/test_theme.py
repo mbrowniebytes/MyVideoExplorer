@@ -103,6 +103,7 @@ class TestTheme:
     ):
         button = QToolButton()
         button.setObjectName(object_name)
+        button.setProperty("theme_button_role", "toggle")
         qtbot.addWidget(button)
 
         theme.setup_button(button)
@@ -245,6 +246,55 @@ class TestTheme:
         assert theme.config.color_surface_disabled not in tab_qss
         assert "min-width: 30px" in list_qss
         assert "height: 14px" in list_qss
+
+    @pytest.mark.parametrize("role", ["toggle", "small"])
+    def test_theme_button_role_should_drive_qss_choice(self, theme, qtbot, role):
+        button = QToolButton()
+        button.setProperty("theme_button_role", role)
+        qtbot.addWidget(button)
+
+        theme.setup_button(button)
+
+        if role == "toggle":
+            assert "border: none" in button.styleSheet()
+        else:
+            assert "border: none" not in button.styleSheet()
+
+    def test_refresh_theme_should_skip_styled_subtree_when_config_unchanged(
+        self, qtbot
+    ):
+        from PySide6.QtWidgets import QLabel
+
+        config = ThemeConfig(color_surface_primary="#123456")
+        theme = Theme(config)
+        parent = _ThemeHookProbe()
+        child = _ThemeHookProbe(parent)
+        parent.child_probe = child
+        qtbot.addWidget(parent)
+
+        theme.refresh_theme(parent)
+        assert parent.hook_count == 1
+        assert child.hook_count == 1
+
+        # Second refresh with unchanged config takes the fast path: subtrees already
+        # stamped with the current generation keep their styles and hook not re-run.
+        # The root itself is always re-styled (it carries the app QSS).
+        theme.refresh_theme(parent)
+        assert parent.hook_count == 2
+        assert child.hook_count == 1
+        assert "#123456" in child.styleSheet()
+
+        # New (unstamped) widget added under the tree is still styled.
+        fresh = QLabel(parent)
+        theme.refresh_theme(parent)
+        assert fresh.font().pixelSize() == config.font_size_base
+
+        # Config change invalidates the fingerprint: full re-style happens.
+        theme.config = ThemeConfig(color_surface_primary="#654321")
+        theme.refresh_theme(parent)
+        assert parent.hook_count == 4
+        assert child.hook_count == 2
+        assert "#654321" in child.styleSheet()
 
     def test_icon_should_return_valid_icon_for_known_and_unknown_names(self, theme):
         from PySide6.QtGui import QIcon

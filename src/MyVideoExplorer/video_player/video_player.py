@@ -112,7 +112,7 @@ class VideoPlayer(QObject):
                         f"Video launch failed for {request_path}: {message}"
                     )
                     self.video_launch_failed.emit(request_path, message)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - async task must not crash loop
                 message = str(error)
                 self.log_util.error(
                     f"Video launch request failed for {request_path}: {message}"

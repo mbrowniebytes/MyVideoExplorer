@@ -19,7 +19,7 @@ class TestCompareWorker:
         if not QApplication.instance():
             QApplication.instance()
 
-    def test_worker_should_finish_with_count_and_no_failures(
+    def test_worker_should_finish_with_count_progress_and_no_failures(
         self, local_test_db, compare_test_db, qtbot
     ):
         progress_messages = []
@@ -40,24 +40,6 @@ class TestCompareWorker:
         assert worker.result_count > 0
         assert worker.error is None
         assert len(progress_messages) >= 2
-
-    def test_worker_should_emit_progress_signals(
-        self, local_test_db, compare_test_db, qtbot
-    ):
-        progress_messages = []
-
-        worker = CompareWorker(
-            local_db_path=Path(local_test_db),
-            compare_db_path=Path(compare_test_db),
-        )
-
-        worker.progress.connect(
-            lambda current, total, msg: progress_messages.append(msg)
-        )
-
-        with qtbot.waitSignal(worker.finished, timeout=10000):
-            worker.start()
-
         assert "Loading local database" in progress_messages[0]
         assert "Comparison complete" in progress_messages[-1]
 

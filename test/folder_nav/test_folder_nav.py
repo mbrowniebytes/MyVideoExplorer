@@ -67,7 +67,7 @@ class TestFolderNav:
             folder_nav.folder_filter_widget.filters_requested.emit()
             assert not folder_nav._filter_timer.isActive()
 
-            qtbot.wait(200)
+            # apply_filters fires synchronously on the signal; no wait needed.
             apply_filters.assert_called_once()
             assert len(callbacks) == 1
 
@@ -113,8 +113,8 @@ class TestFolderNav:
             callbacks[0](["old-root-result"])
             assert published == []
 
-            qtbot.wait(200)
-            assert len(callbacks) == 2
+            folder_nav.set_root_folders(["/other/root"])
+            qtbot.waitUntil(lambda: len(callbacks) == 2)
             callbacks[1](["new-root-result"])
 
         assert [payload.data for payload in published] == [["new-root-result"]]

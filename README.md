@@ -39,12 +39,7 @@ Screenshot:
 
 ### Wishlist:
 
-- add filters for nfo, tags, played
-- more ui settings
 - play series episodes
-- ffmpeg info to infer video quality
-- export db
-- import db backup and compare
 - and more
 
 ### movie.nfo

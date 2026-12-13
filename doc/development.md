@@ -175,17 +175,16 @@ ty check
 Run all local CI checks:
 
 ```text
-.\ci.ps1
-powershell -File ci.ps1
 bash ci.sh
+powershell -File ci.ps1
 ```
 
 Run a targeted check:
 
 ```text
-powershell -File ci.ps1 lint
-powershell -File ci.ps1 typecheck
 bash ci.sh test
+bash ci.sh lint
+powershell -File ci.ps1 typecheck
 ```
 
 GitHub Actions runs the lint/type-check and cross-platform pytest suites in
@@ -208,8 +207,7 @@ python -m pip install -r pylock.toml
 ```
 
 The local CI scripts currently disable lock-file installation because hash
-locked installs are not fully usable. Both scripts install the dev dependency
-group and the editable package instead.
+locked installs are not fully usable.
 
 ## Release build
 
@@ -254,7 +252,7 @@ Project-specific AI instructions and guidelines are located in:
 These files help AI agents understand the project architecture and follow development best practices.
 
 AI tools used in the project include:
-Qwen, Junie, Copilot, Claude
+Qwen, Junie, Copilot, Lumo
 
 
 ## Documentation

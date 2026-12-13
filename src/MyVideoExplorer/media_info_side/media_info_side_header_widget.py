@@ -34,6 +34,7 @@ class MediaInfoSideHeaderWidget(QWidget, ThemableMixin):
 
         self.collapse_button = QToolButton(self)
         self.collapse_button.setObjectName("nfo_column_toggle")
+        self.collapse_button.setProperty("theme_button_role", "toggle")
         self.collapse_button.setCheckable(True)
         self.collapse_button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon

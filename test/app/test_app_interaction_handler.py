@@ -55,7 +55,7 @@ def test_video_launch_failure_should_show_non_modal_status(
     status_bar = MagicMock()
     handler.folder_list.window.return_value.statusBar.return_value = status_bar
 
-    handler._on_video_launch_failed(path, error)
+    handler.on_video_launch_failed(path, error)
 
     status_bar.showMessage.assert_called_once_with(expected_message, duration_ms)
 
@@ -92,7 +92,7 @@ def test_filtered_items_with_folders_should_preserve_or_choose_selection(
     handler = _make_handler()
     handler.controller.state.current_folder = current_folder
 
-    handler._on_filtered_items(items)
+    handler.on_filtered_items(items)
 
     handler.folder_list.populate_view.assert_called_once_with(items)
     handler.folder_list.set_selected_folder.assert_called_once_with(expected_folder)
@@ -121,8 +121,8 @@ def test_filtered_items_without_folders_should_clear_current_selection():
 
     handler.controller.set_current_folder.side_effect = clear_current_folder
 
-    handler._on_filtered_items([])
-    handler._on_filtered_items([])
+    handler.on_filtered_items([])
+    handler.on_filtered_items([])
 
     assert handler.folder_list.populate_view.call_count == 2
     handler.controller.set_current_folder.assert_called_once_with("", force=True)
@@ -141,7 +141,7 @@ def test_empty_folder_selection_should_clear_media_context():
     handler.media_info_side_view.media_file_path = "/media/Old/movie.mkv"
     handler.media_info.folder_path = "/media/Old"
 
-    handler._on_folder_selected("")
+    handler.on_folder_selected("")
 
     handler.folder_list.set_selected_folder.assert_called_once_with("")
     handler.file_list.refresh.assert_called_once_with("")
@@ -167,10 +167,10 @@ def test_empty_filtered_results_should_clear_context_through_controller_signal()
     handler.video_player.video_finder.find_associated_video.return_value = None
     handler.media_info.folder_path = "/media/Current"
     signals.selected_folder_changed.connect(
-        lambda payload: handler._on_folder_selected(payload.data)
+        lambda payload: handler.on_folder_selected(payload.data)
     )
 
-    handler._on_filtered_items([])
+    handler.on_filtered_items([])
 
     assert controller.state.current_folder == ""
     assert controller.state.prior_folder == "/media/Current"
@@ -190,8 +190,8 @@ def test_playback_without_selected_folder_should_not_launch():
         {"id": "vlc", "executable": "/players/vlc"}
     ]
 
-    handler._play_video_from_current_folder()
-    handler._play_video_with_configured_player("vlc")
+    handler.play_video_from_current_folder()
+    handler.play_video_with_configured_player("vlc")
 
     handler.video_player.play_folder_with_external_app.assert_not_called()
     handler.video_player.play_folder_with_player.assert_not_called()
@@ -200,7 +200,7 @@ def test_playback_without_selected_folder_should_not_launch():
 def test_filter_sort_change_should_use_folder_list_api():
     handler = _make_handler()
 
-    handler._on_filter_sort_option_changed("filter_sort")
+    handler.on_filter_sort_option_changed("filter_sort")
 
     handler.folder_list.select_filter_sort_mode.assert_called_once_with()
 
@@ -208,7 +208,7 @@ def test_filter_sort_change_should_use_folder_list_api():
 def test_media_info_tag_click_should_replace_search_tags_and_query():
     handler = _make_handler()
 
-    handler._on_tag_clicked_for_filter("Drama")
+    handler.on_tag_clicked_for_filter("Drama")
 
     handler.folder_nav.clear_saved_filter.assert_called_once_with()
     handler.folder_list.search_for_tag.assert_called_once_with(
@@ -219,7 +219,7 @@ def test_media_info_tag_click_should_replace_search_tags_and_query():
 def test_settings_tag_search_should_keep_existing_search_criteria():
     handler = _make_handler()
 
-    handler._on_tag_search_requested("Drama")
+    handler.on_tag_search_requested("Drama")
 
     handler.folder_list.search_for_tag.assert_called_once_with("Drama")
 
@@ -228,7 +228,7 @@ def test_create_filter_from_search_should_open_settings():
     handler = _make_handler()
     filters = [{"filter": "Tag", "value": "Drama"}]
 
-    handler._on_create_filter_from_search(filters)
+    handler.on_create_filter_from_search(filters)
 
     handler.media_info_tabs.show_settings_tab.assert_called_once_with()
     handler.settings.open_add_filter.assert_called_once_with(filters)
@@ -240,7 +240,7 @@ def test_clear_search_should_invalidate_requests_and_refresh_filters():
     coordinator = MagicMock()
     handler.set_operation_coordinator(coordinator)
 
-    handler._on_media_nav_clear_search_requested()
+    handler.on_media_nav_clear_search_requested()
 
     coordinator.invalidate_search.assert_called_once_with()
     coordinator.invalidate_playlist.assert_called_once_with()

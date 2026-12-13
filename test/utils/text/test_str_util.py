@@ -21,7 +21,3 @@ class TestStrUtil:
         assert str_util.join_strings(["a"]) == "a"
         assert str_util.join_strings([]) == ""
         assert str_util.join_strings([1, 2, 3]) == "1, 2, 3"
-
-    def test_elide_text(self):
-        # This requires QFontMetrics, so it might need a QApp
-        pass

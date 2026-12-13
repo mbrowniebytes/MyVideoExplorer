@@ -78,7 +78,7 @@ class FileUtilWorker(QObject):
                 self.failed.emit(FileScanFailure(items, issues))
             else:
                 self.completed.emit(items)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - worker boundary, emits to UI
             issues.append(FileScanIssue(self.path, str(error)))
             self.failed.emit(FileScanFailure(items, issues))
         finally:
@@ -154,5 +154,5 @@ class FileUtilScanDispatcher(QObject):
     def _call_callback(self, callback: Callable, *args: object) -> None:
         try:
             callback(*args)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - user callback must not kill scan
             self.file_util.log_util.error(f"File scan callback failed: {error}")
