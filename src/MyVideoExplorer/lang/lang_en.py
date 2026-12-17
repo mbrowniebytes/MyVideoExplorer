@@ -363,6 +363,17 @@ class _SettingsAppStrings:
 
 class _SettingsMediaStrings:
     def __init__(self) -> None:
+        self.compare_weights_group = "Compare quality weights"
+        self.compare_weights_help = "Higher weights have more impact; set a weight to 0 to ignore that criterion."
+        self.compare_weights_help_accessible_name = "Compare quality weights help"
+        self.compare_weights_collapse = "Hide compare quality weights"
+        self.compare_weights_expand = "Show compare quality weights"
+        self.compare_weight_bitrate = "Bitrate"
+        self.compare_weight_audio_channels = "Audio ch"
+        self.compare_weight_resolution = "Resolution"
+        self.compare_weight_codec = "Codec"
+        self.compare_weight_file_size = "File size"
+        self.compare_weight_subtitles = "Subtitles"
         self.use_local_db = "Use Local DB:"
         self.yes = "Yes"
         self.no = "No"

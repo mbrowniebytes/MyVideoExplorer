@@ -20,6 +20,7 @@ from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMNS,
     COMPARE_RESULT_SCHEMA,
     CREATE_COMPARE_RESULTS_SQL,
+    INSERT_COMPARE_RESULTS_SQL,
 )
 from MyVideoExplorer.compare.compare_service import CompareService
 
@@ -185,7 +186,7 @@ class TestCompareTableModelBasic:
             "Local Distinct",
             "1.15 GB",
             "similar",
-            "40",
+            "35",
             "1920x1080",
             "h264",
             "5.0 Mbps",
@@ -1097,6 +1098,63 @@ class TestCompareTableModelScoreAdjustment:
         assert 0 <= local_score <= 100, f"Local score {local_score} out of bounds"
         assert 0 <= compare_score <= 100, f"Compare score {compare_score} out of bounds"
 
+    def test_score_should_keep_quality_difference_after_rounding(self, compare_model):
+        assert compare_model._format_score(50, 0.01, "local", 1, "similar") == "51"
+        assert compare_model._format_score(50, 0.01, "compare", 1, "similar") == "49"
+
+    def test_score_should_remain_distinct_at_clamped_boundaries(self, compare_model):
+        assert compare_model._format_score(100, 1, "local", 10, "similar") == "100"
+        assert compare_model._format_score(100, 1, "compare", 10, "similar") == "90"
+        assert compare_model._format_score(0, 1, "compare", 10, "similar") == "0"
+        assert compare_model._format_score(0, 1, "local", 10, "similar") == "10"
+
+    def test_model_should_recalculate_scores_when_quality_weights_change(
+        self, tmp_path
+    ):
+        db_path = tmp_path / "live_weights.db"
+        connection = duckdb.connect(str(db_path))
+        connection.execute(CREATE_COMPARE_RESULTS_SQL)
+        connection.execute(
+            INSERT_COMPARE_RESULTS_SQL,
+            (
+                1,
+                "/local/movie.mkv",
+                "/compare/movie.mkv",
+                "Local title",
+                "Compare title",
+                50,
+                "similar",
+                0.8,
+                1920,
+                1080,
+                "h264",
+                200,
+                2,
+                128_000,
+                False,
+                1_000_000,
+                1920,
+                1080,
+                "h264",
+                100,
+                8,
+                128_000,
+                False,
+                1_000_000,
+            ),
+        )
+        connection.close()
+
+        model = CompareTableModel(db_path)
+        model.wait_for_page()
+        assert model.data(model.index(0, 4)) == "58"
+        assert model.data(model.index(1, 4)) == "42"
+
+        model.set_quality_weights({"bitrate": 0, "audio_channels": 15})
+
+        assert model.data(model.index(0, 4)) == "38"
+        assert model.data(model.index(1, 4)) == "62"
+
     def test_compare_quality_side_should_return_points_diff(self):
         """_compare_quality_side should return both direction and points difference."""
         direction, points_diff = CompareTableModel._compare_quality_side(
@@ -1105,7 +1163,6 @@ class TestCompareTableModelScoreAdjustment:
             "h264",
             20000000,
             6,
-            640000,
             True,
             5000000000,
             1920,
@@ -1113,7 +1170,6 @@ class TestCompareTableModelScoreAdjustment:
             "h264",
             10000000,
             2,
-            320000,
             False,
             2000000000,
         )
@@ -1128,3 +1184,6 @@ class TestCompareTableModelScoreAdjustment:
         assert tooltip is not None
         assert "adjust" in tooltip.lower()
         assert "quality" in tooltip.lower()
+        assert "bitrate 25" in tooltip.lower()
+        assert "minimum 1 point" in tooltip.lower()
+        assert "filename-extension fallbacks" in tooltip.lower()

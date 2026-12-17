@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -111,17 +112,18 @@ def compare_quality_side(
     local_codec: str | None,
     local_bitrate: int | None,
     local_audio_channels: int | None,
-    local_audio_bitrate: int | None,
-    local_has_subtitles: bool,
+    local_has_subtitles: bool | None,
     local_file_size: int | None,
     compare_width: int | None,
     compare_height: int | None,
     compare_codec: str | None,
     compare_bitrate: int | None,
     compare_audio_channels: int | None,
-    compare_audio_bitrate: int | None,
-    compare_has_subtitles: bool,
+    compare_has_subtitles: bool | None,
     compare_file_size: int | None,
+    weights: Mapping[str, int] | None = None,
+    local_path: str | Path | None = None,
+    compare_path: str | Path | None = None,
 ) -> tuple[str, int]:
     comparison = compare_quality(
         local_width,
@@ -129,7 +131,6 @@ def compare_quality_side(
         local_codec,
         local_bitrate,
         local_audio_channels,
-        local_audio_bitrate,
         local_has_subtitles,
         local_file_size,
         compare_width,
@@ -137,9 +138,11 @@ def compare_quality_side(
         compare_codec,
         compare_bitrate,
         compare_audio_channels,
-        compare_audio_bitrate,
         compare_has_subtitles,
         compare_file_size,
+        weights=weights,
+        local_path=local_path,
+        compare_path=compare_path,
     )
     return comparison.direction, comparison.points_difference
 
@@ -197,7 +200,6 @@ def expand_to_display_rows(db_rows: list[tuple], row_offset: int) -> list[tuple]
                 local_codec,
                 local_bitrate,
                 local_audio_ch,
-                local_audio_br,
                 local_subs,
                 local_size,
                 compare_width,
@@ -205,9 +207,10 @@ def expand_to_display_rows(db_rows: list[tuple], row_offset: int) -> list[tuple]
                 compare_codec,
                 compare_bitrate,
                 compare_audio_ch,
-                compare_audio_br,
                 compare_subs,
                 compare_size,
+                local_path=local_file_path,
+                compare_path=compare_file_path,
             )
 
         display_rows.append(

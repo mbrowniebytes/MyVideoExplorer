@@ -1,9 +1,30 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 QualityDirection = Literal["local", "compare", "equal"]
+
+DEFAULT_QUALITY_WEIGHTS = {
+    "bitrate": 25,
+    "resolution": 25,
+    "codec": 20,
+    "audio_channels": 15,
+    "file_size": 10,
+    "subtitles": 5,
+}
+QUALITY_CRITERION_PRIORITY = (
+    "bitrate",
+    "resolution",
+    "codec",
+    "audio_channels",
+    "file_size",
+    "subtitles",
+)
+MAX_QUALITY_WEIGHT = 100
 
 
 @dataclass(frozen=True)
@@ -16,8 +37,11 @@ class QualityComparison:
 
     @property
     def points_difference(self) -> int:
-        """Return the absolute difference between the two quality scores."""
-        return abs(self.local_points - self.compare_points)
+        """Return a nonzero effective difference for a tie-broken winner."""
+        return max(
+            abs(self.local_points - self.compare_points),
+            int(self.direction != "equal"),
+        )
 
 
 def compare_quality(
@@ -26,64 +50,41 @@ def compare_quality(
     local_codec: str | None,
     local_bitrate: int | None,
     local_audio_channels: int | None,
-    local_audio_bitrate: int | None,
-    local_has_subtitles: bool,
+    local_has_subtitles: bool | None,
     local_file_size: int | None,
     compare_width: int | None,
     compare_height: int | None,
     compare_codec: str | None,
     compare_bitrate: int | None,
     compare_audio_channels: int | None,
-    compare_audio_bitrate: int | None,
-    compare_has_subtitles: bool,
+    compare_has_subtitles: bool | None,
     compare_file_size: int | None,
+    weights: Mapping[str, int] | None = None,
+    local_path: str | Path | None = None,
+    compare_path: str | Path | None = None,
 ) -> QualityComparison:
     """Compare media quality using the weighted rules shown by the UI."""
+    active_weights = validate_quality_weights(weights)
+    advantages = {
+        "resolution": _compare_resolution(
+            local_width, local_height, compare_width, compare_height
+        ),
+        "bitrate": _compare_positive_values(local_bitrate, compare_bitrate),
+        "codec": _compare_codecs(local_codec, local_path, compare_codec, compare_path),
+        "audio_channels": _compare_positive_values(
+            local_audio_channels, compare_audio_channels
+        ),
+        "file_size": _compare_positive_values(local_file_size, compare_file_size),
+        "subtitles": _compare_subtitles(local_has_subtitles, compare_has_subtitles),
+    }
     local_points = 0
     compare_points = 0
-
-    local_resolution = (local_width or 0) * (local_height or 0)
-    compare_resolution = (compare_width or 0) * (compare_height or 0)
-    if local_resolution > compare_resolution:
-        local_points += 2
-    elif compare_resolution > local_resolution:
-        compare_points += 2
-
-    if local_file_size and compare_file_size:
-        ratio = local_file_size / compare_file_size
-        if ratio > 1.25:
-            local_points += 1
-        elif ratio < 0.75:
-            compare_points += 1
-
-    local_codec_rank = codec_rank(local_codec)
-    compare_codec_rank = codec_rank(compare_codec)
-    if local_codec_rank > compare_codec_rank:
-        local_points += 1
-    elif compare_codec_rank > local_codec_rank:
-        compare_points += 1
-
-    if local_bitrate and compare_bitrate:
-        ratio = local_bitrate / compare_bitrate
-        if ratio > 1.25:
-            local_points += 1
-        elif ratio < 0.75:
-            compare_points += 1
-
-    if (local_audio_channels or 0) > (compare_audio_channels or 0):
-        local_points += 1
-    elif (compare_audio_channels or 0) > (local_audio_channels or 0):
-        compare_points += 1
-
-    if (local_audio_bitrate or 0) > (compare_audio_bitrate or 0):
-        local_points += 1
-    elif (compare_audio_bitrate or 0) > (local_audio_bitrate or 0):
-        compare_points += 1
-
-    if local_has_subtitles and not compare_has_subtitles:
-        local_points += 1
-    elif compare_has_subtitles and not local_has_subtitles:
-        compare_points += 1
+    for criterion, advantage in advantages.items():
+        weight = active_weights[criterion]
+        if advantage > 0:
+            local_points += weight
+        elif advantage < 0:
+            compare_points += weight
 
     if local_points > compare_points:
         direction: QualityDirection = "local"
@@ -91,27 +92,109 @@ def compare_quality(
         direction = "compare"
     else:
         direction = "equal"
+        for criterion in QUALITY_CRITERION_PRIORITY:
+            if active_weights[criterion] and advantages[criterion]:
+                direction = "local" if advantages[criterion] > 0 else "compare"
+                break
 
     return QualityComparison(direction, local_points, compare_points)
 
 
-def codec_rank(codec: str | None) -> int:
-    """Return the ranking of a video codec (higher is better)."""
-    if not codec:
+def validate_quality_weights(weights: Mapping[str, int] | None) -> dict[str, int]:
+    """Return complete bounded weights, replacing invalid entries with defaults."""
+    if weights is None:
+        return dict(DEFAULT_QUALITY_WEIGHTS)
+    validated: dict[str, int] = {}
+    for key, default in DEFAULT_QUALITY_WEIGHTS.items():
+        value = weights.get(key, default)
+        validated[key] = (
+            value
+            if isinstance(value, int)
+            and not isinstance(value, bool)
+            and 0 <= value <= MAX_QUALITY_WEIGHT
+            else default
+        )
+    return validated
+
+
+def _compare_positive_values(local: int | None, compare: int | None) -> int:
+    if local is None or compare is None or local <= 0 or compare <= 0:
         return 0
-    codec_lower = codec.lower()
+    return _compare_values(local, compare)
+
+
+def _compare_resolution(
+    local_width: int | None,
+    local_height: int | None,
+    compare_width: int | None,
+    compare_height: int | None,
+) -> int:
+    if (
+        local_width is None
+        or local_height is None
+        or compare_width is None
+        or compare_height is None
+        or min(local_width, local_height, compare_width, compare_height) <= 0
+    ):
+        return 0
+    return _compare_values(local_width * local_height, compare_width * compare_height)
+
+
+def _compare_values(local: int, compare: int) -> int:
+    return (local > compare) - (local < compare)
+
+
+def _compare_subtitles(local: bool | None, compare: bool | None) -> int:
+    if local is None or compare is None:
+        return 0
+    return _compare_values(int(local), int(compare))
+
+
+def _compare_codecs(
+    local_codec: str | None,
+    local_path: str | Path | None,
+    compare_codec: str | None,
+    compare_path: str | Path | None,
+) -> int:
+    local_rank = codec_rank(local_codec, local_path)
+    compare_rank = codec_rank(compare_codec, compare_path)
+    if not local_rank or not compare_rank:
+        return 0
+    return _compare_values(local_rank, compare_rank)
+
+
+def normalize_codec(
+    codec: str | None, file_path: str | Path | None = None
+) -> str | None:
+    """Normalize known stream codec aliases; use containers only as a fallback."""
+    if codec is None or not codec.strip():
+        suffix = Path(file_path).suffix.casefold() if file_path else ""
+        return {"mkv": ".mkv", ".mp4": "mp4", ".avi": "avi"}.get(suffix)
+
+    normalized = re.sub(r"[^a-z0-9]+", "", codec.casefold())
+    if "av02" in normalized or "av2" in normalized:
+        return "av2"
+    if "av01" in normalized or "av1" in normalized:
+        return "av1"
+    if any(alias in normalized for alias in ("h264", "avc", "x264")):
+        return "h264"
+    if any(alias in normalized for alias in ("h265", "hevc", "hev1", "hvc1", "x265")):
+        return "h265"
+    return None
+
+
+def codec_rank(codec: str | None, file_path: str | Path | None = None) -> int:
+    """Return the ranking of a known video codec or container fallback.
+
+    Order: AV1 > H.264 > H.265 > MP4 > AVI. Unlisted stream codecs are not ranked.
+    """
     ranks = {
-        "av2": 8,
-        "av1": 7,
-        "h265": 5,
-        "hevc": 5,
-        "h264": 4,
-        "avc": 4,
-        "mkv": 3,
-        "mp4": 2,
-        "avi": 1,
+        "av2": 1,
+        "av1": 2,
+        "h264": 3,
+        "h265": 4,
+        "mkv": 5,
+        "mp4": 6,
+        "avi": 7,
     }
-    for key, rank in ranks.items():
-        if key in codec_lower:
-            return rank
-    return 0
+    return ranks.get(normalize_codec(codec, file_path), 0)

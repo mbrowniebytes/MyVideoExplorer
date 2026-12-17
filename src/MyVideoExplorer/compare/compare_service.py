@@ -412,7 +412,6 @@ class CompareService:
             local.codec,
             local.bitrate,
             local.audio_channels,
-            local.audio_bitrate,
             local.has_subtitles,
             local.file_size,
             compare.width,
@@ -420,22 +419,24 @@ class CompareService:
             compare.codec,
             compare.bitrate,
             compare.audio_channels,
-            compare.audio_bitrate,
             compare.has_subtitles,
             compare.file_size,
+            local_path=local.file_path,
+            compare_path=compare.file_path,
         )
 
     @staticmethod
-    def _codec_rank(codec: str | None) -> int:
+    def _codec_rank(codec: str | None, file_path: str | Path | None = None) -> int:
         """Return the ranking of a video codec.
 
         Args:
-            codec: Codec name string.
+            codec: Video stream codec name.
+            file_path: Optional path used only when codec metadata is absent.
 
         Returns:
             Rank value (higher is better).
         """
-        return codec_rank(codec)
+        return codec_rank(codec, file_path)
 
     def _materialize_results(
         self, compare_db_path: Path, results: list[CompareResult]

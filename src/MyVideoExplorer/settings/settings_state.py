@@ -9,6 +9,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Signal
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.compare.quality_comparison import DEFAULT_QUALITY_WEIGHTS
 from MyVideoExplorer.db.db_filters import (
     DEFAULT_FILTER_DB_PATH,
     GROUP_ID_UNSET,
@@ -78,12 +79,23 @@ DEFAULTS_FILTER_FILE = PACKAGE_CFG_DIR / "defaults_filter.json"
 DEFAULT_SHOW_LOADING_SCREEN = True
 FONT_SIZE_OPTIONS = tuple(range(15, 26))
 DEFAULT_FONT_SIZE = 18
+COMPARE_WEIGHT_KEYS = (
+    "bitrate",
+    "audio_channels",
+    "resolution",
+    "codec",
+    "file_size",
+    "subtitles",
+)
+DEFAULT_COMPARE_WEIGHTS = dict(DEFAULT_QUALITY_WEIGHTS)
+COMPARE_WEIGHT_MAX = 100
 
 VIDEO_PLAYER_DEFAULTS = settings_state_helpers.VIDEO_PLAYER_DEFAULTS
 
 
 class SettingsState(QObject):
     settings_changed = Signal(object)
+    compare_weights_changed = Signal(object)
     window_size_changed = Signal(object)
     window_pos_changed = Signal(object)
     tags_changed = Signal()
@@ -112,6 +124,7 @@ class SettingsState(QObject):
         self.video_player_configs = self._default_video_player_configs()
 
         self.media_configs: list[dict[str, Any]] = []
+        self.compare_weights = dict(DEFAULT_COMPARE_WEIGHTS)
         self.scan_media_option = DEFAULT_SCAN_MEDIA_OPTION
         self.scan_meta_option = DEFAULT_SCAN_META_OPTION
         self.selected_media_folders: list[str] = []
@@ -209,6 +222,7 @@ class SettingsState(QObject):
             "ffmpeg_path": self.ffmpeg_path,
             "scan_media_option": self.scan_media_option,
             "scan_meta_option": self.scan_meta_option,
+            "compare_weights": dict(DEFAULT_COMPARE_WEIGHTS),
         }
         filter_defaults: dict[str, list[dict[str, Any]]] = {
             "saved_filters": self.saved_filters,
@@ -280,18 +294,22 @@ class SettingsState(QObject):
         self._apply_ui_settings(ui_data)
 
         # Load Media Settings
-        media = load_media_settings(
-            self.json_util,
-            current_configs=self.media_configs,
-            current_db_enabled=self._db_enabled,
-            settings_file=SETTINGS_MEDIA_FILE,
-            defaults_file=DEFAULTS_MEDIA_FILE,
+        media_data = self.json_util.load_json(DEFAULTS_MEDIA_FILE)
+        if SETTINGS_MEDIA_FILE.exists():
+            media_data.update(self.json_util.load_json(SETTINGS_MEDIA_FILE))
+        self.media_configs = media_data.get("media_configs", self.media_configs)
+        self._normalize_media_config_paths()
+        self._db_enabled = media_data.get("db_enabled", self._db_enabled)
+        self.ffmpeg_path = media_data.get("ffmpeg_path", "")
+        self.compare_weights = self._validated_compare_weights(
+            media_data.get("compare_weights", DEFAULT_COMPARE_WEIGHTS)
         )
-        self.media_configs = media["media_configs"]
-        self._db_enabled = media["db_enabled"]
-        self.ffmpeg_path = media["ffmpeg_path"]
-        self.scan_media_option = media["scan_media_option"]
-        self.scan_meta_option = media["scan_meta_option"]
+        self.scan_media_option = self._validated_scan_media_option(
+            media_data.get("scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
+        )
+        self.scan_meta_option = self._validated_scan_meta_option(
+            media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
+        )
         ensure_media_icons(self.media_configs)
 
         # Load Filter Settings
@@ -367,8 +385,20 @@ class SettingsState(QObject):
         """Save only Media tab settings."""
         self._ensure_defaults()
         self._normalize_media_config_paths()
+        self.scan_media_option = self._validated_scan_media_option(
+            self.scan_media_option
+        )
+        self.scan_meta_option = self._validated_scan_meta_option(self.scan_meta_option)
+        self.compare_weights = self._validated_compare_weights(self.compare_weights)
 
-        media_settings = media_settings_payload(self)
+        media_settings: dict[str, Any] = {
+            "media_configs": self.media_configs,
+            "db_enabled": self._db_enabled,
+            "ffmpeg_path": self.ffmpeg_path,
+            "scan_media_option": self.scan_media_option,
+            "scan_meta_option": self.scan_meta_option,
+            "compare_weights": dict(self.compare_weights),
+        }
 
         self.log_util.info(f"Saving media_settings: {media_settings}")
         # Backup then save
@@ -512,22 +542,52 @@ class SettingsState(QObject):
     def _validated_scan_meta_option(value: Any) -> str:
         return validated_scan_meta_option(value)
 
+    @staticmethod
+    def _validated_compare_weights(value: Any) -> dict[str, int]:
+        weights = value if isinstance(value, dict) else {}
+        return {
+            key: weight
+            if isinstance((weight := weights.get(key)), int)
+            and not isinstance(weight, bool)
+            and 0 <= weight <= COMPARE_WEIGHT_MAX
+            else DEFAULT_COMPARE_WEIGHTS[key]
+            for key in COMPARE_WEIGHT_KEYS
+        }
+
+    def set_compare_weights(self, value: Any) -> None:
+        """Set validated quality weights and notify interested compare views."""
+        weights = self._validated_compare_weights(value)
+        if weights == self.compare_weights:
+            return
+        self.compare_weights = weights
+        self.compare_weights_changed.emit(dict(weights))
+
     def load_media(self) -> None:
         """Reload Media settings from file."""
-        media = load_media_settings(
+        media_data = load_media_settings(
             self.json_util,
             current_configs=self.media_configs,
             current_db_enabled=True,
             settings_file=SETTINGS_MEDIA_FILE,
             defaults_file=DEFAULTS_MEDIA_FILE,
         )
-        self.media_configs = media["media_configs"]
+        self.media_configs = media_data["media_configs"]
         self.log_util.info(f"Loaded media_configs: {self.media_configs}")
-        self._db_enabled = media["db_enabled"]
-        self.ffmpeg_path = media["ffmpeg_path"]
-        self.scan_media_option = media["scan_media_option"]
-        self.scan_meta_option = media["scan_meta_option"]
-        ensure_media_icons(self.media_configs)
+        self._db_enabled = media_data.get("db_enabled", True)
+        self.ffmpeg_path = media_data.get("ffmpeg_path", "")
+        self.scan_media_option = self._validated_scan_media_option(
+            media_data.get("scan_media_option", DEFAULT_SCAN_MEDIA_OPTION)
+        )
+        self.scan_meta_option = self._validated_scan_meta_option(
+            media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
+        )
+        self.set_compare_weights(
+            media_data.get("compare_weights", DEFAULT_COMPARE_WEIGHTS)
+        )
+        # Ensure each folder config has an icon
+        for config in self.media_configs:
+            if "icon" not in config:
+                config["icon"] = "fa6s.folder"
 
     def _normalize_media_config_paths(self) -> None:
         normalize_media_config_paths(self.media_configs)

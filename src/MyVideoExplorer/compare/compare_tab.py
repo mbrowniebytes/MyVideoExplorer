@@ -4,10 +4,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Slot
+from PySide6.QtCore import QSize, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QFileDialog,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -15,7 +16,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QTableView,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -28,6 +31,10 @@ from MyVideoExplorer.reports.report_media_compare_worker import (
     MediaCompareReportWorker,
 )
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
+from MyVideoExplorer.settings.settings_state import (
+    DEFAULT_COMPARE_WEIGHTS,
+    SettingsState,
+)
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
@@ -35,12 +42,13 @@ from MyVideoExplorer.widgets.combo_boxes.checkbox_combo_box import CheckboxCombo
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 if TYPE_CHECKING:
-    from MyVideoExplorer.settings.settings_state import SettingsState
     from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 
 
 class CompareTab(SettingsBaseTab):
     """UI widget for the Compare sub-tab in Settings > Media."""
+
+    quality_weights_changed = Signal(object)
 
     def __init__(
         self,
@@ -69,8 +77,42 @@ class CompareTab(SettingsBaseTab):
         self._submitted_compare_db_path: Path | None = None
         self._results_db_path: Path | None = None
         self._model: CompareTableModel | None = None
+        self._compare_weights = SettingsState._validated_compare_weights(
+            getattr(state, "compare_weights", DEFAULT_COMPARE_WEIGHTS)
+        )
+        self._compare_weight_controls: dict[str, QSpinBox] = {}
+        self._compare_weight_labels: dict[str, QLabel] = {}
+        state_weights_changed = getattr(state, "compare_weights_changed", None)
+        if state_weights_changed is not None:
+            state_weights_changed.connect(self._on_state_compare_weights_changed)
 
         self._build_ui()
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        if not APP_THEME.is_refreshing:
+            super().apply_theme()
+            return
+
+        compact_label_style = f"font-size: {max(1, APP_THEME.font_size - 1)}px;"
+        self._compare_weights_title_label.setStyleSheet(
+            APP_THEME.secondary_label_qss() + f"\nQLabel {{ {compact_label_style} }}"
+        )
+        self._compare_weights_help_icon.setStyleSheet(APP_THEME.help_icon_label_qss())
+        for weight_label in self._compare_weight_labels.values():
+            weight_label.setStyleSheet(compact_label_style)
+
+        toggle_button = self._compare_weights_toggle_button
+        toggle_button_style = APP_THEME.toggle_button_qss(toggle_button.objectName())
+        toggle_button_style += """
+            QToolButton#compare_weights_toggle:hover,
+            QToolButton#compare_weights_toggle:checked:hover,
+            QToolButton#compare_weights_toggle:pressed {
+                background: transparent;
+                border: none;
+            }
+        """
+        toggle_button.setStyleSheet(toggle_button_style)
 
     def _build_ui(self) -> None:
         """Build the compare tab UI."""
@@ -121,6 +163,8 @@ class CompareTab(SettingsBaseTab):
         # Populate database selectors
         self._populate_local_db_combo()
         self._populate_compare_db_combo()
+
+        self._build_quality_weights_section(layout)
 
         # Progress bar
         self._progress_bar = QProgressBar()
@@ -192,6 +236,140 @@ class CompareTab(SettingsBaseTab):
         page_layout.addWidget(self._page_label, 1)
         page_layout.addWidget(self._next_btn)
         layout.addLayout(page_layout)
+
+    def _build_quality_weights_section(self, layout: QVBoxLayout) -> None:
+        """Build editable quality weights in the settings-owned compare view."""
+        media_strings = self.lang.ui.settings.media
+        group = QGroupBox()
+        section_layout = QVBoxLayout(group)
+        section_layout.setContentsMargins(6, 4, 6, 4)
+        section_layout.setSpacing(4)
+        header_layout = QHBoxLayout()
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(4)
+        self._compare_weights_title_label = QLabel(
+            media_strings.compare_weights_group, group
+        )
+        compact_label_style = f"font-size: {max(1, APP_THEME.font_size - 1)}px;"
+        header_layout.addWidget(self._compare_weights_title_label)
+        header_layout.addStretch()
+
+        self._compare_weights_help_icon = QLabel("?", group)
+        self._compare_weights_help_icon.setStyleSheet(APP_THEME.help_icon_label_qss())
+        self._compare_weights_help_icon.setFixedSize(16, 16)
+        self._compare_weights_help_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._compare_weights_help_icon.setToolTip(media_strings.compare_weights_help)
+        self._compare_weights_help_icon.setAccessibleName(
+            media_strings.compare_weights_help_accessible_name
+        )
+        header_layout.addWidget(self._compare_weights_help_icon)
+
+        self._compare_weights_toggle_button = QToolButton(group)
+        self._compare_weights_toggle_button.setObjectName("compare_weights_toggle")
+        self._compare_weights_toggle_button.setCheckable(True)
+        self._compare_weights_toggle_button.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self._compare_weights_toggle_button.setAutoRaise(True)
+        self._compare_weights_toggle_button.setIconSize(QSize(16, 16))
+        self._compare_weights_toggle_button.setFixedSize(28, 28)
+        self._compare_weights_toggle_button.toggled.connect(
+            self._on_compare_weights_toggled
+        )
+        header_layout.addWidget(self._compare_weights_toggle_button)
+        section_layout.addLayout(header_layout)
+
+        self._compare_weights_content = QWidget(group)
+        controls_layout = QHBoxLayout(self._compare_weights_content)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+        controls_layout.setSpacing(6)
+
+        labels = {
+            "bitrate": media_strings.compare_weight_bitrate,
+            "audio_channels": media_strings.compare_weight_audio_channels,
+            "resolution": media_strings.compare_weight_resolution,
+            "codec": media_strings.compare_weight_codec,
+            "file_size": media_strings.compare_weight_file_size,
+            "subtitles": media_strings.compare_weight_subtitles,
+        }
+        for key, label in sorted(labels.items(), key=lambda item: item[1].casefold()):
+            control_group = QWidget(self._compare_weights_content)
+            control_layout = QVBoxLayout(control_group)
+            control_layout.setContentsMargins(0, 0, 0, 0)
+            control_layout.setSpacing(2)
+            weight_label = QLabel(label, control_group)
+            weight_label.setStyleSheet(compact_label_style)
+            self._compare_weight_labels[key] = weight_label
+            weight_spinbox = QSpinBox(control_group)
+            weight_spinbox.setRange(0, 100)
+            weight_spinbox.setMaximumWidth(90)
+            weight_spinbox.setValue(self._compare_weights[key])
+            weight_spinbox.valueChanged.connect(
+                lambda value, weight_key=key: self._on_compare_weight_changed(
+                    weight_key, value
+                )
+            )
+            self._compare_weight_controls[key] = weight_spinbox
+            control_layout.addWidget(weight_label)
+            control_layout.addWidget(weight_spinbox)
+            controls_layout.addWidget(control_group)
+
+        section_layout.addWidget(self._compare_weights_content)
+        self._set_compare_weights_expanded(False)
+        layout.addWidget(group)
+
+    def _on_compare_weights_toggled(self, collapsed: bool) -> None:
+        """Update the controls visibility when the toggle button changes."""
+        self._compare_weights_expanded = not collapsed
+        self._compare_weights_content.setVisible(not collapsed)
+        self._update_compare_weights_toggle(collapsed)
+
+    def _set_compare_weights_expanded(self, expanded: bool) -> None:
+        self._compare_weights_expanded = expanded
+        self._compare_weights_content.setVisible(expanded)
+        collapsed = not expanded
+        self._compare_weights_toggle_button.blockSignals(True)
+        self._compare_weights_toggle_button.setChecked(collapsed)
+        self._compare_weights_toggle_button.blockSignals(False)
+
+        self._update_compare_weights_toggle(collapsed)
+
+    def _update_compare_weights_toggle(self, collapsed: bool) -> None:
+        """Show the Nfo-style chevron and action for the current collapsed state."""
+        icon = "fa6s.chevron-down" if collapsed else "fa6s.chevron-up"
+        action = (
+            self.lang.ui.settings.media.compare_weights_expand
+            if collapsed
+            else self.lang.ui.settings.media.compare_weights_collapse
+        )
+        self._compare_weights_toggle_button.setIcon(
+            APP_THEME.icon(icon, color=APP_THEME.text_color)
+        )
+        self._compare_weights_toggle_button.setToolTip(action)
+        self._compare_weights_toggle_button.setAccessibleName(action)
+        self._compare_weights_toggle_button.setAccessibleName(action)
+
+    def _on_compare_weight_changed(self, key: str, value: int) -> None:
+        weights = dict(self._compare_weights)
+        weights[key] = value
+        set_weights = getattr(self._state, "set_compare_weights", None)
+        if callable(set_weights):
+            set_weights(weights)
+        else:
+            self._compare_weights = weights
+            self._state.compare_weights = dict(weights)
+            self.quality_weights_changed.emit(dict(weights))
+
+    def _on_state_compare_weights_changed(self, weights: object) -> None:
+        validated = SettingsState._validated_compare_weights(weights)
+        if validated == self._compare_weights:
+            return
+        self._compare_weights = validated
+        for key, spinbox in self._compare_weight_controls.items():
+            spinbox.blockSignals(True)
+            spinbox.setValue(validated[key])
+            spinbox.blockSignals(False)
+        self.quality_weights_changed.emit(dict(validated))
 
     def _get_selected_local_db_path(self) -> Path | None:
         """Get the DB path for the currently selected local media config.
@@ -380,6 +558,7 @@ class CompareTab(SettingsBaseTab):
         error = worker.error
         self._worker = None
         self._submitted_compare_db_path = None
+        self._results_db_path = compare_db
         self._progress_bar.setVisible(False)
         self._set_worker_active(False)
 
@@ -389,8 +568,20 @@ class CompareTab(SettingsBaseTab):
             return
 
         if compare_db is not None and result_count is not None:
-            self._results_db_path = compare_db
-            self._model = CompareTableModel(compare_db, self)
+            if self._model is not None:
+                try:
+                    self.quality_weights_changed.disconnect(
+                        self._model.set_quality_weights
+                    )
+                except RuntimeError, TypeError:
+                    pass
+                shutdown = getattr(self._model, "shutdown", None)
+                if callable(shutdown):
+                    shutdown()
+            self._model = CompareTableModel(
+                compare_db, self, quality_weights=self._compare_weights
+            )
+            self.quality_weights_changed.connect(self._model.set_quality_weights)
             self._model.query_error_changed.connect(self._on_query_error_changed)
             self._model.page_loaded_changed.connect(self._update_pagination)
             self._on_query_error_changed(self._model.query_error)

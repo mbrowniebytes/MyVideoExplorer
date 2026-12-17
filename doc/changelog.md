@@ -8,6 +8,10 @@
   - filters
     - fix import filters
     - fix refresh all filters
+  - media
+    - compare
+      - update rankings
+      - rankings user editable
 - media
   - do not show meta section if no movie
   - do not show nfo section if no nfo data

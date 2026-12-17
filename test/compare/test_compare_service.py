@@ -18,29 +18,33 @@ from MyVideoExplorer.compare.compare_service import (
 class TestCompareServiceCodecRank:
     """Test _codec_rank static method."""
 
-    def test_codec_rank_av2_should_return_highest(self):
-        assert CompareService._codec_rank("av2") == 8
-        assert CompareService._codec_rank("AV2") == 8
+    def test_codec_rank_av1_should_return_two(self):
+        assert CompareService._codec_rank("av1") == 2
+        assert CompareService._codec_rank("av01.0.08M.08") == 2
+        assert CompareService._codec_rank("av2") == 1
+        assert CompareService._codec_rank("av02") == 1
 
-    def test_codec_rank_av1_should_return_7(self):
-        assert CompareService._codec_rank("av1") == 7
+    def test_codec_rank_h264_avc_should_return_three(self):
+        assert CompareService._codec_rank("h264") == 3
+        assert CompareService._codec_rank("avc") == 3
+        assert CompareService._codec_rank("x264") == 3
 
-    def test_codec_rank_h265_hevc_should_return_5(self):
-        assert CompareService._codec_rank("h265") == 5
-        assert CompareService._codec_rank("hevc") == 5
+    def test_codec_rank_h265_hevc_should_return_four(self):
+        assert CompareService._codec_rank("h265") == 4
+        assert CompareService._codec_rank("hevc") == 4
+        assert CompareService._codec_rank("hev1") == 4
+        assert CompareService._codec_rank("hvc1") == 4
+        assert CompareService._codec_rank("x265") == 4
 
-    def test_codec_rank_h264_avc_should_return_4(self):
-        assert CompareService._codec_rank("h264") == 4
-        assert CompareService._codec_rank("avc") == 4
+    def test_codec_rank_container_formats_should_require_path_fallback(self):
+        assert CompareService._codec_rank("mp4") == 0
+        assert CompareService._codec_rank("avi") == 0
+        assert CompareService._codec_rank(None, "movie.mp4") == 6
+        assert CompareService._codec_rank(None, "movie.avi") == 7
 
-    def test_codec_rank_mkv_should_return_3(self):
-        assert CompareService._codec_rank("mkv") == 3
-
-    def test_codec_rank_mp4_should_return_2(self):
-        assert CompareService._codec_rank("mp4") == 2
-
-    def test_codec_rank_avi_should_return_1(self):
-        assert CompareService._codec_rank("avi") == 1
+    def test_codec_rank_unlisted_codec_should_return_zero(self):
+        assert CompareService._codec_rank("mkv") == 0
+        assert CompareService._codec_rank(None, "movie.mkv") == 0
 
     def test_codec_rank_unknown_should_return_0(self):
         assert CompareService._codec_rank("vp9") == 0
@@ -142,7 +146,7 @@ class TestCompareServiceQualityScore:
         )
         assert service._quality_comparison(local, compare).direction == "local"
 
-    def test_quality_comparison_small_file_size_diff_should_be_match(self, service):
+    def test_quality_comparison_small_file_size_diff_should_be_better(self, service):
         local = MediaFileMeta(
             file_path="/local/movie.mp4",
             title="Movie",
@@ -169,8 +173,7 @@ class TestCompareServiceQualityScore:
             audio_bitrate=640000,
             has_subtitles=False,
         )
-        # 10% difference is within threshold, should be match
-        assert service._quality_comparison(local, compare).direction == "equal"
+        assert service._quality_comparison(local, compare).direction == "local"
 
     def test_quality_comparison_better_codec_should_be_better(self, service):
         local = MediaFileMeta(
@@ -325,15 +328,15 @@ class TestCompareServiceQualityScore:
 
         assert (quality.direction, quality.local_points, quality.compare_points) == (
             "local",
-            2,
-            1,
+            45,
+            0,
         )
-        assert quality.points_difference == 1
+        assert quality.points_difference == 45
         assert (
             reverse_quality.direction,
             reverse_quality.local_points,
             reverse_quality.compare_points,
-        ) == ("compare", 1, 2)
+        ) == ("compare", 0, 45)
         assert (
             missing_quality.direction,
             missing_quality.local_points,

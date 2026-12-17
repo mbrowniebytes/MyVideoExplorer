@@ -11,8 +11,9 @@ from unittest.mock import MagicMock
 import duckdb
 import pytest
 import shiboken6
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QStandardItemModel
+from PySide6.QtWidgets import QHBoxLayout, QLabel
 
 from MyVideoExplorer.compare import compare_tab, compare_worker
 from MyVideoExplorer.compare.compare_model import CompareTableModel
@@ -25,6 +26,7 @@ from MyVideoExplorer.compare.compare_tab import CompareTab
 from MyVideoExplorer.compare.compare_worker import _ACTIVE_COMPARE_WORKERS
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
+from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
@@ -35,6 +37,9 @@ class StubCompareTableModel(QStandardItemModel):
     @property
     def query_error(self) -> str:
         return ""
+
+    def set_quality_weights(self, weights):
+        self.quality_weights = weights
 
 
 @pytest.fixture
@@ -123,6 +128,166 @@ def test_compare_controls_should_show_updated_labels_and_tooltip(
     assert not compare_tab_widget._report_btn.isEnabled()
 
 
+def test_compare_weight_controls_should_update_state_and_emit_changes(
+    compare_tab_widget, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    emitted_weights = []
+    compare_tab_widget.quality_weights_changed.connect(emitted_weights.append)
+
+    assert {
+        key: control.value()
+        for key, control in compare_tab_widget._compare_weight_controls.items()
+    } == {
+        "bitrate": 25,
+        "audio_channels": 15,
+        "resolution": 25,
+        "codec": 20,
+        "file_size": 10,
+        "subtitles": 5,
+    }
+
+    compare_tab_widget._compare_weight_controls["bitrate"].setValue(30)
+
+    assert compare_tab_widget._state.compare_weights["bitrate"] == 30
+    assert emitted_weights == [compare_tab_widget._state.compare_weights]
+
+
+def test_compare_weights_header_should_show_help_tooltip_and_toggle_controls(
+    compare_tab_widget, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    help_icon = compare_tab_widget._compare_weights_help_icon
+    toggle_button = compare_tab_widget._compare_weights_toggle_button
+    content = compare_tab_widget._compare_weights_content
+    media_strings = compare_tab_widget.lang.ui.settings.media
+
+    assert help_icon.text() == "?"
+    assert help_icon.toolTip() == media_strings.compare_weights_help
+    assert help_icon.accessibleName() == (
+        media_strings.compare_weights_help_accessible_name
+    )
+    assert not any(
+        label.text() == media_strings.compare_weights_help
+        for label in compare_tab_widget.findChildren(QLabel)
+    )
+    assert content.isHidden()
+    assert toggle_button.toolTip() == media_strings.compare_weights_expand
+    assert toggle_button.isCheckable()
+    assert toggle_button.isChecked()
+    assert (
+        toggle_button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+    )
+    assert toggle_button.iconSize() == QSize(16, 16)
+    assert toggle_button.size().width() == 28
+    assert toggle_button.size().height() == 28
+    nfo_toggle_style = APP_THEME.toggle_button_qss("compare_weights_toggle")
+    assert toggle_button.styleSheet().startswith(nfo_toggle_style)
+    assert "QToolButton#compare_weights_toggle:hover" in toggle_button.styleSheet()
+    assert "QToolButton#compare_weights_toggle:pressed" in toggle_button.styleSheet()
+    hover_style = toggle_button.styleSheet().split(
+        "QToolButton#compare_weights_toggle:hover,", maxsplit=1
+    )[1]
+    assert "background: transparent;" in hover_style
+    assert "border: none;" in hover_style
+    assert not toggle_button.icon().isNull()
+
+    toggle_button.click()
+
+    assert not content.isHidden()
+    assert not toggle_button.isChecked()
+    assert not help_icon.isHidden()
+    assert not toggle_button.isHidden()
+    assert toggle_button.toolTip() == media_strings.compare_weights_collapse
+    assert not toggle_button.icon().isNull()
+
+    toggle_button.click()
+
+    assert content.isHidden()
+    assert toggle_button.isChecked()
+    assert toggle_button.toolTip() == media_strings.compare_weights_expand
+
+
+def test_compare_weights_toggle_style_should_survive_theme_refresh(
+    compare_tab_widget, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    toggle_button = compare_tab_widget._compare_weights_toggle_button
+
+    APP_THEME.refresh_theme(compare_tab_widget)
+
+    assert toggle_button.styleSheet().startswith(
+        APP_THEME.toggle_button_qss(toggle_button.objectName())
+    )
+    assert (
+        "QToolButton#compare_weights_toggle:hover,\n"
+        "            QToolButton#compare_weights_toggle:checked:hover,\n"
+        "            QToolButton#compare_weights_toggle:pressed {\n"
+        "                background: transparent;\n"
+        "                border: none;\n"
+        "            }"
+    ) in toggle_button.styleSheet()
+
+
+def test_compare_weights_section_should_use_compact_spacing_and_font(
+    compare_tab_widget, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    help_icon = compare_tab_widget._compare_weights_help_icon
+    section = help_icon.parentWidget()
+    section_layout = section.layout()
+    content_layout = compare_tab_widget._compare_weights_content.layout()
+    title_label = section_layout.itemAt(0).layout().itemAt(0).widget()
+    first_control_group = content_layout.itemAt(0).widget()
+    first_control_label = first_control_group.layout().itemAt(0).widget()
+
+    margins = section_layout.contentsMargins()
+    assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (
+        6,
+        4,
+        6,
+        4,
+    )
+    assert section_layout.spacing() == 4
+    content_margins = content_layout.contentsMargins()
+    assert (
+        content_margins.left(),
+        content_margins.top(),
+        content_margins.right(),
+        content_margins.bottom(),
+    ) == (0, 0, 0, 0)
+    expected_label_style = f"font-size: {max(1, APP_THEME.font_size - 1)}px;"
+    assert title_label.styleSheet().startswith(APP_THEME.secondary_label_qss())
+    assert expected_label_style in title_label.styleSheet()
+    assert first_control_label.styleSheet() == expected_label_style
+    assert first_control_group.layout().itemAt(1).widget().styleSheet() == ""
+
+
+def test_compare_weight_controls_should_be_alphabetical_in_one_row(
+    compare_tab_widget, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    controls_layout = compare_tab_widget._compare_weights_content.layout()
+
+    assert isinstance(controls_layout, QHBoxLayout)
+    control_groups = [
+        controls_layout.itemAt(index).widget()
+        for index in range(controls_layout.count())
+    ]
+    assert len(control_groups) == 6
+    assert [group.layout().itemAt(0).widget().text() for group in control_groups] == [
+        "Audio ch",
+        "Bitrate",
+        "Codec",
+        "File size",
+        "Resolution",
+        "Subtitles",
+    ]
+    assert {group.layout().itemAt(1).widget() for group in control_groups} == set(
+        compare_tab_widget._compare_weight_controls.values()
+    )
+
+
 def test_import_failure_should_show_error_without_registering_database(
     compare_tab_widget, tmp_path, monkeypatch, qtbot
 ):
@@ -165,10 +330,14 @@ def test_compare_job_while_running_should_preserve_paths_and_reject_overlap(
             return len(calls)
 
     model_paths = []
+    models = []
 
-    def create_model(path, parent):
+    def create_model(path, parent, quality_weights=None):
         model_paths.append(path)
-        return StubCompareTableModel(parent)
+        model = StubCompareTableModel(parent)
+        model.quality_weights = dict(quality_weights or {})
+        models.append(model)
+        return model
 
     monkeypatch.setattr(compare_worker, "CompareService", DelayedCompareService)
     monkeypatch.setattr(compare_tab, "CompareTableModel", create_model)
@@ -370,10 +539,14 @@ def test_compare_job_after_failure_should_restore_controls_and_allow_retry(
             return 1
 
     model_paths = []
+    models = []
 
-    def create_model(path, parent):
+    def create_model(path, parent, quality_weights=None):
         model_paths.append(path)
-        return StubCompareTableModel(parent)
+        model = StubCompareTableModel(parent)
+        model.quality_weights = quality_weights
+        models.append(model)
+        return model
 
     monkeypatch.setattr(compare_worker, "CompareService", RetryCompareService)
     monkeypatch.setattr(compare_tab, "CompareTableModel", create_model)
@@ -395,6 +568,11 @@ def test_compare_job_after_failure_should_restore_controls_and_allow_retry(
 
     assert calls == [(Path("one.db"), compare_path), (Path("one.db"), compare_path)]
     assert model_paths == [compare_path]
+    assert models[0].quality_weights == compare_tab_widget._compare_weights
+
+    compare_tab_widget._compare_weight_controls["bitrate"].setValue(25)
+
+    assert models[0].quality_weights["bitrate"] == 25
 
 
 def test_compare_query_failure_should_show_actionable_error_and_clear_on_recovery(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,6 @@ from PySide6.QtCore import QAbstractTableModel, Qt, Signal, Slot
 
 from MyVideoExplorer.compare.compare_format import (
     COMPARE_COLUMNS,
-    expand_to_display_rows,
 )
 from MyVideoExplorer.compare.compare_format import (
     compare_quality_side as format_compare_quality_side,
@@ -18,18 +18,23 @@ from MyVideoExplorer.compare.compare_format import (
     format_bitrate as format_compare_bitrate,
 )
 from MyVideoExplorer.compare.compare_format import (
+    format_file_extension as format_compare_file_extension,
+)
+from MyVideoExplorer.compare.compare_format import (
     format_file_size as format_compare_file_size,
 )
 from MyVideoExplorer.compare.compare_format import (
     format_resolution as format_compare_resolution,
 )
-from MyVideoExplorer.compare.compare_format import format_score as format_compare_score
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMN_INDEX,
     COMPARE_RESULT_PROJECTION,
 )
 from MyVideoExplorer.compare.compare_worker import ComparePageWorker
-from MyVideoExplorer.compare.quality_comparison import codec_rank
+from MyVideoExplorer.compare.quality_comparison import (
+    codec_rank,
+    validate_quality_weights,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -47,15 +52,22 @@ class CompareTableModel(QAbstractTableModel):
     query_error_changed = Signal(str)
     page_loaded_changed = Signal()
 
-    def __init__(self, compare_db_path: Path, parent: Any = None) -> None:
+    def __init__(
+        self,
+        compare_db_path: Path,
+        parent: Any = None,
+        quality_weights: Mapping[str, int] | None = None,
+    ) -> None:
         """Initialize the table model.
 
         Args:
             compare_db_path: Path to the compare database with results.
             parent: Qt parent object.
+            quality_weights: Optional quality-weight overrides.
         """
         super().__init__(parent)
         self._compare_db_path = compare_db_path
+        self._quality_weights = validate_quality_weights(quality_weights)
         self._current_page = 0
         self._total_count = 0
         self._rows: list[tuple] = []
@@ -204,13 +216,33 @@ class CompareTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.DisplayRole:
             return col_def["title"]
         if role == Qt.ItemDataRole.ToolTipRole and col_def["key"] == "match_score":
+            weights = self._quality_weights
             return (
-                "Score = fuzzy title match (0-100), adjusted by quality difference "
-                "for 'similar' entries. Higher score = better quality. Quality: "
-                "resolution > codec (av1>h265>h264>mp4>avi) > file size > bitrate "
-                "> audio channels > subtitles."
+                "Score = fuzzy title score adjusted by weighted quality-point "
+                "difference × title-match ratio for similar entries; a known "
+                "quality advantage has a minimum 1 point after rounding, "
+                "and scores are clamped to 0–100. Higher score = better quality. "
+                f"Weights: bitrate {weights['bitrate']}, audio channels "
+                f"{weights['audio_channels']}, resolution {weights['resolution']}, "
+                f"codec {weights['codec']}, file size {weights['file_size']}, "
+                f"subtitles {weights['subtitles']}. Tie-break priority: bitrate, "
+                "audio channels, resolution, codec, file size, then subtitles. "
+                "Codec order: AV1 > H.264 > H.265 > MP4 > AVI; MP4/AVI are "
+                "filename-extension fallbacks only when video codec metadata is absent."
             )
         return None
+
+    def set_quality_weights(self, weights: Mapping[str, int]) -> None:
+        """Update quality weights and recalculate the current page immediately."""
+        validated = validate_quality_weights(weights)
+        if validated == self._quality_weights:
+            return
+        self._quality_weights = validated
+        self.layoutAboutToBeChanged.emit()
+        self._display_rows = self._expand_to_display_rows(
+            self._rows, self._current_page * PAGE_SIZE
+        )
+        self.layoutChanged.emit()
 
     def sort(
         self, column: int, order: Qt.SortOrder = Qt.SortOrder.AscendingOrder
@@ -366,9 +398,21 @@ class CompareTableModel(QAbstractTableModel):
         Returns:
             Formatted score string, e.g., '87', '79'.
         """
-        return format_compare_score(
-            match_score, confidence, quality_side, points_diff, status
-        )
+        score = int(match_score if match_score is not None else 0)
+        if status == "similar" and points_diff > 0:
+            ratio = (
+                confidence
+                if confidence is not None and 0 < confidence <= 1
+                else score / 100
+            )
+            adjustment = max(1, round(points_diff * ratio))
+            if quality_side == "local":
+                score = score + adjustment
+            elif quality_side == "compare":
+                score = score - adjustment
+        # Clamp to 0-100
+        score = max(0, min(100, score))
+        return str(score)
 
     @staticmethod
     def _compare_quality_side(
@@ -377,17 +421,18 @@ class CompareTableModel(QAbstractTableModel):
         local_codec: str | None,
         local_bitrate: int | None,
         local_audio_channels: int | None,
-        local_audio_bitrate: int | None,
-        local_has_subtitles: bool,
+        local_has_subtitles: bool | None,
         local_file_size: int | None,
         compare_width: int | None,
         compare_height: int | None,
         compare_codec: str | None,
         compare_bitrate: int | None,
         compare_audio_channels: int | None,
-        compare_audio_bitrate: int | None,
-        compare_has_subtitles: bool,
+        compare_has_subtitles: bool | None,
         compare_file_size: int | None,
+        quality_weights: Mapping[str, int] | None = None,
+        local_path: str | None = None,
+        compare_path: str | None = None,
     ) -> tuple[str, int]:
         """Compare quality between local and compare sides to determine which is better.
 
@@ -403,7 +448,6 @@ class CompareTableModel(QAbstractTableModel):
             local_codec,
             local_bitrate,
             local_audio_channels,
-            local_audio_bitrate,
             local_has_subtitles,
             local_file_size,
             compare_width,
@@ -411,22 +455,25 @@ class CompareTableModel(QAbstractTableModel):
             compare_codec,
             compare_bitrate,
             compare_audio_channels,
-            compare_audio_bitrate,
             compare_has_subtitles,
             compare_file_size,
+            weights=quality_weights,
+            local_path=local_path,
+            compare_path=compare_path,
         )
 
     @staticmethod
-    def _codec_rank(codec: str | None) -> int:
+    def _codec_rank(codec: str | None, file_path: str | None = None) -> int:
         """Return the ranking of a video codec (higher is better).
 
         Args:
-            codec: Codec name string.
+            codec: Video stream codec name.
+            file_path: Optional path used only when codec metadata is absent.
 
         Returns:
             Rank value.
         """
-        return codec_rank(codec)
+        return codec_rank(codec, file_path)
 
     def _format_audio(self, channels: int | None, bitrate: int | None) -> str:
         """Format audio as 'channels @ bitrateMbps'.
@@ -439,6 +486,10 @@ class CompareTableModel(QAbstractTableModel):
             Formatted audio string, e.g., '2 @ 0.2Mbps'.
         """
         return format_compare_audio(channels, bitrate)
+
+    def _format_file_extension(self, path: str | None) -> str:
+        """Return the file extension (with dot) for a path, or '' when absent."""
+        return format_compare_file_extension(path)
 
     def _expand_to_display_rows(
         self, db_rows: list[tuple], row_offset: int
@@ -456,7 +507,138 @@ class CompareTableModel(QAbstractTableModel):
         Returns:
             List of display rows.
         """
-        return expand_to_display_rows(db_rows, row_offset)
+        display_rows = []
+        for i, row in enumerate(db_rows):
+            row_num = row_offset + i + 1
+            status = row[self._db_col("status")]
+            match_score = row[self._db_col("match_score")]
+            confidence = row[self._db_col("confidence")]
+
+            # Check if local or compare is missing
+            local_path = row[self._db_col("local_file_path")]
+            compare_path = row[self._db_col("compare_file_path")]
+            local_missing = not local_path
+            compare_missing = not compare_path
+
+            # Extract local values from DB row
+            local_title = row[self._db_col("local_title")]
+            local_width = row[self._db_col("local_width")]
+            local_height = row[self._db_col("local_height")]
+            local_codec = row[self._db_col("local_codec")]
+            local_bitrate = row[self._db_col("local_bitrate")]
+            local_audio_ch = row[self._db_col("local_audio_channels")]
+            local_audio_br = row[self._db_col("local_audio_bitrate")]
+            local_subs = row[self._db_col("local_has_subtitles")]
+            local_size = row[self._db_col("local_file_size")]
+
+            # Extract compare values from DB row
+            compare_title = row[self._db_col("compare_title")]
+            compare_width = row[self._db_col("compare_width")]
+            compare_height = row[self._db_col("compare_height")]
+            compare_codec = row[self._db_col("compare_codec")]
+            compare_bitrate = row[self._db_col("compare_bitrate")]
+            compare_audio_ch = row[self._db_col("compare_audio_channels")]
+            compare_audio_br = row[self._db_col("compare_audio_bitrate")]
+            compare_subs = row[self._db_col("compare_has_subtitles")]
+            compare_size = row[self._db_col("compare_file_size")]
+
+            # Determine quality direction and points difference for score adjustment
+            quality_side = "equal"
+            points_diff = 0
+            if not local_missing and not compare_missing:
+                quality_side, points_diff = self._compare_quality_side(
+                    local_width,
+                    local_height,
+                    local_codec,
+                    local_bitrate,
+                    local_audio_ch,
+                    local_subs,
+                    local_size,
+                    compare_width,
+                    compare_height,
+                    compare_codec,
+                    compare_bitrate,
+                    compare_audio_ch,
+                    compare_subs,
+                    compare_size,
+                    self._quality_weights,
+                    local_path,
+                    compare_path,
+                )
+
+            # Row 0: Local data (suffix L)
+            # For 'similar' status: if local is better, Local gets higher score;
+            # if compare is better, Local gets lower score.
+            display_rows.append(
+                (
+                    f"{row_num}L",  # row_number with L suffix
+                    local_title or "",  # title
+                    self._format_file_size(local_size)
+                    if not local_missing
+                    else "",  # file_size
+                    status,  # status
+                    self._format_score(
+                        match_score, confidence, quality_side, points_diff, status
+                    ),  # match_score
+                    self._format_resolution(local_width, local_height)
+                    if not local_missing
+                    else "",  # resolution
+                    local_codec or "",  # codec
+                    self._format_bitrate(local_bitrate)
+                    if not local_missing
+                    else "",  # bitrate
+                    self._format_audio(local_audio_ch, local_audio_br)
+                    if not local_missing
+                    else "",  # audio
+                    "Yes" if local_subs else "",  # has_subtitles
+                    self._format_file_extension(local_path)
+                    if not local_missing
+                    else "",  # file_extension
+                )
+            )
+
+            # Row 1: Compare data (suffix C)
+            # For 'similar' status: Compare gets the opposite adjustment of Local.
+            # If local is better, Compare gets lower score; if compare is better,
+            # Compare gets higher score.
+            compare_quality_side = quality_side
+            if quality_side == "local":
+                compare_quality_side = "compare"
+            elif quality_side == "compare":
+                compare_quality_side = "local"
+            display_rows.append(
+                (
+                    f"{row_num}C",  # row_number with C suffix
+                    compare_title or "",  # title
+                    self._format_file_size(compare_size)
+                    if not compare_missing
+                    else "",  # file_size
+                    status,  # status
+                    self._format_score(
+                        match_score,
+                        confidence,
+                        compare_quality_side,
+                        points_diff,
+                        status,
+                    ),  # match_score
+                    self._format_resolution(compare_width, compare_height)
+                    if not compare_missing
+                    else "",  # resolution
+                    compare_codec or "",  # codec
+                    self._format_bitrate(compare_bitrate)
+                    if not compare_missing
+                    else "",  # bitrate
+                    self._format_audio(compare_audio_ch, compare_audio_br)
+                    if not compare_missing
+                    else "",  # audio
+                    "Yes" if compare_subs else "",  # has_subtitles
+                    self._format_file_extension(compare_path)
+                    if not compare_missing
+                    else "",  # file_extension
+                )
+            )
+
+        return display_rows
 
     def _db_col(self, col_name: str) -> int:
         """Get the index of a DB column in the result tuple.

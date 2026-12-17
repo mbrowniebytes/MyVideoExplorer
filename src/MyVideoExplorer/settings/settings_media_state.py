@@ -78,6 +78,7 @@ def load_media_settings(
         "scan_meta_option": validated_scan_meta_option(
             media_data.get("scan_meta_option", DEFAULT_SCAN_META_OPTION)
         ),
+        "compare_weights": media_data.get("compare_weights", {}),
     }
 
 
@@ -102,6 +103,7 @@ def media_settings_payload(state: Any) -> dict[str, Any]:
         "ffmpeg_path": state.ffmpeg_path,
         "scan_media_option": validated_scan_media_option(state.scan_media_option),
         "scan_meta_option": validated_scan_meta_option(state.scan_meta_option),
+        "compare_weights": dict(getattr(state, "compare_weights", {})),
     }
 
 
