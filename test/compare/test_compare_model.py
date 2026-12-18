@@ -186,7 +186,7 @@ class TestCompareTableModelBasic:
             "Local Distinct",
             "1.15 GB",
             "similar",
-            "35",
+            "7",
             "1920x1080",
             "h264",
             "5.0 Mbps",

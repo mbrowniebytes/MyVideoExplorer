@@ -18,16 +18,16 @@ from MyVideoExplorer.compare.compare_service import (
 class TestCompareServiceCodecRank:
     """Test _codec_rank static method."""
 
-    def test_codec_rank_av1_should_return_two(self):
-        assert CompareService._codec_rank("av1") == 2
-        assert CompareService._codec_rank("av01.0.08M.08") == 2
-        assert CompareService._codec_rank("av2") == 1
-        assert CompareService._codec_rank("av02") == 1
+    def test_codec_rank_av1_should_return_six(self):
+        assert CompareService._codec_rank("av1") == 6
+        assert CompareService._codec_rank("av01.0.08M.08") == 6
+        assert CompareService._codec_rank("av2") == 7
+        assert CompareService._codec_rank("av02") == 7
 
-    def test_codec_rank_h264_avc_should_return_three(self):
-        assert CompareService._codec_rank("h264") == 3
-        assert CompareService._codec_rank("avc") == 3
-        assert CompareService._codec_rank("x264") == 3
+    def test_codec_rank_h264_avc_should_return_five(self):
+        assert CompareService._codec_rank("h264") == 5
+        assert CompareService._codec_rank("avc") == 5
+        assert CompareService._codec_rank("x264") == 5
 
     def test_codec_rank_h265_hevc_should_return_four(self):
         assert CompareService._codec_rank("h265") == 4
@@ -39,12 +39,13 @@ class TestCompareServiceCodecRank:
     def test_codec_rank_container_formats_should_require_path_fallback(self):
         assert CompareService._codec_rank("mp4") == 0
         assert CompareService._codec_rank("avi") == 0
-        assert CompareService._codec_rank(None, "movie.mp4") == 6
-        assert CompareService._codec_rank(None, "movie.avi") == 7
+        assert CompareService._codec_rank(None, "movie.mkv") == 3
+        assert CompareService._codec_rank(None, "movie.mp4") == 2
+        assert CompareService._codec_rank(None, "movie.avi") == 1
 
     def test_codec_rank_unlisted_codec_should_return_zero(self):
-        assert CompareService._codec_rank("mkv") == 0
-        assert CompareService._codec_rank(None, "movie.mkv") == 0
+        assert CompareService._codec_rank(None) == 0
+        assert CompareService._codec_rank(None, "movie.mov") == 0
 
     def test_codec_rank_unknown_should_return_0(self):
         assert CompareService._codec_rank("vp9") == 0
@@ -183,7 +184,7 @@ class TestCompareServiceQualityScore:
             file_size=1000000,
             width=1920,
             height=1080,
-            codec="h265",
+            codec="h264",
             bitrate=10000000,
             audio_channels=6,
             audio_bitrate=640000,
@@ -196,7 +197,7 @@ class TestCompareServiceQualityScore:
             file_size=1000000,
             width=1920,
             height=1080,
-            codec="h264",
+            codec="h265",
             bitrate=10000000,
             audio_channels=6,
             audio_bitrate=640000,
@@ -326,17 +327,19 @@ class TestCompareServiceQualityScore:
             replace(compare, width=1920, height=1080, codec="avc"),
         )
 
+        # Resolution favors local (4K vs 1080p), codec favors compare (av1 > h264);
+        # equal 25/25 weights cancel, priority resolves to resolution.
         assert (quality.direction, quality.local_points, quality.compare_points) == (
             "local",
-            45,
-            0,
+            25,
+            20,
         )
-        assert quality.points_difference == 45
+        assert quality.points_difference == 5
         assert (
             reverse_quality.direction,
             reverse_quality.local_points,
             reverse_quality.compare_points,
-        ) == ("compare", 0, 45)
+        ) == ("compare", 20, 25)
         assert (
             missing_quality.direction,
             missing_quality.local_points,

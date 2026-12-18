@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.tag_item import TagStateProtocol
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
     TagCloudWidget,
@@ -52,6 +53,7 @@ class TagCloudMedia(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.lang = LangEn()
         self.state = state
         self.tag_store = tag_store
         self._tags: list[str] = []
@@ -76,10 +78,12 @@ class TagCloudMedia(QWidget):
         self.sort_combo.setCurrentIndex(
             self.sort_combo.findData(get_tag_cloud_sort_mode())
         )
-        self.sort_combo.setToolTip("Sort tags by name or size")
+        self.sort_combo.setToolTip(self.lang.ui.tag_cloud.sort_tags_tooltip)
         self.sort_combo.currentIndexChanged.connect(self._on_media_sort_changed)
         connect_tag_cloud_sort_mode_changed(self._on_global_sort_mode_changed)
-        self.add_button = ActionButton(self, icon_name="fa6s.tag", tooltip="Add a tag")
+        self.add_button = ActionButton(
+            self, icon_name="fa6s.tag", tooltip=self.lang.ui.tag_cloud.add_tag
+        )
         self.add_button.setObjectName("add_media_tag")
         self.add_button.setAccessibleName("Add a tag")
         self.add_button.clicked.connect(self._show_tag_cloud)

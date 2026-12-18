@@ -65,7 +65,7 @@ def test_audio_only_probe_should_be_recorded_as_successfully_scanned(tmp_path):
     assert util.get_stats().video_streams == 0
 
 
-def test_missing_stream_bitrates_should_remain_unknown(tmp_path):
+def test_missing_video_bitrate_should_fall_back_to_container_bitrate(tmp_path):
     db_path = str(tmp_path / "media.db")
     util = FfprobeUtil(str(tmp_path), db_path)
 
@@ -92,7 +92,9 @@ def test_missing_stream_bitrates_should_remain_unknown(tmp_path):
             "WHERE media_file_id = 1 ORDER BY stream_index"
         ).fetchall()
 
-    assert video_bitrates == [(0, None), (1, 1500000)]
+    # Missing video bitrate falls back to format.bit_rate minus known audio
+    # bitrate (2000000 - 128000); explicit stream bitrate is kept.
+    assert video_bitrates == [(0, 1872000), (1, 1500000)]
     assert audio_bitrates == [(2, None), (3, 128000)]
 
 

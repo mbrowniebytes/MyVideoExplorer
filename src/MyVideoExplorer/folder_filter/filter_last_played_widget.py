@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     decode_custom_filter_value,
@@ -59,6 +60,7 @@ class FilterLastPlayedWidget(QWidget):
     ) -> None:
         super().__init__(parent or table)
         self.table = table
+        self.lang = LangEn()
         self.readonly = readonly
         self._preset_combo: QComboBox | None = None
         self._custom_layout: QHBoxLayout | None = None
@@ -129,7 +131,7 @@ class FilterLastPlayedWidget(QWidget):
         self._random_btn = ActionButton(
             self,
             icon_name="fa6s.dice",
-            tooltip="Randomize selection",
+            tooltip=self.lang.ui.tag_cloud.randomize_selection_tooltip,
             icon_size=14,
         )
         self._random_btn.clicked.connect(self._on_random)

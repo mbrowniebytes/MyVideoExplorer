@@ -26,6 +26,19 @@ QUALITY_CRITERION_PRIORITY = (
 )
 MAX_QUALITY_WEIGHT = 100
 
+# Container fallbacks keyed by file suffix, used only when stream codec metadata is absent.
+CONTAINER_ALIASES: dict[str, str] = {".mkv": "mkv", ".mp4": "mp4", ".avi": "avi"}
+# Ranking of normalized codecs/containers; higher is better.
+CODEC_RANKS: dict[str, int] = {
+    "avi": 1,
+    "mp4": 2,
+    "mkv": 3,
+    "h265": 4,
+    "h264": 5,
+    "av1": 6,
+    "av2": 7,
+}
+
 
 @dataclass(frozen=True)
 class QualityComparison:
@@ -169,7 +182,7 @@ def normalize_codec(
     """Normalize known stream codec aliases; use containers only as a fallback."""
     if codec is None or not codec.strip():
         suffix = Path(file_path).suffix.casefold() if file_path else ""
-        return {"mkv": ".mkv", ".mp4": "mp4", ".avi": "avi"}.get(suffix)
+        return CONTAINER_ALIASES.get(suffix)
 
     normalized = re.sub(r"[^a-z0-9]+", "", codec.casefold())
     if "av02" in normalized or "av2" in normalized:
@@ -186,15 +199,7 @@ def normalize_codec(
 def codec_rank(codec: str | None, file_path: str | Path | None = None) -> int:
     """Return the ranking of a known video codec or container fallback.
 
-    Order: AV1 > H.264 > H.265 > MP4 > AVI. Unlisted stream codecs are not ranked.
+    Order (higher is better): AV2 > AV1 > H.264 > H.265 > MKV > MP4 > AVI.
+    Unlisted stream codecs are not ranked (0).
     """
-    ranks = {
-        "av2": 1,
-        "av1": 2,
-        "h264": 3,
-        "h265": 4,
-        "mkv": 5,
-        "mp4": 6,
-        "avi": 7,
-    }
-    return ranks.get(normalize_codec(codec, file_path), 0)
+    return CODEC_RANKS.get(normalize_codec(codec, file_path) or "", 0)

@@ -380,7 +380,11 @@ class SettingsFilterGroupsDialog(QDialog):
         save_btn.setIconSize(QSize(12, 12))
         save_btn.clicked.connect(lambda: self._commit_inline_edit())
 
-        cancel_btn = ActionButton(edit_widget, icon_name="fa6s.xmark", tooltip="Cancel")
+        cancel_btn = ActionButton(
+            edit_widget,
+            icon_name="fa6s.xmark",
+            tooltip=self.lang.ui.filter_criteria.cancel_tooltip,
+        )
         cancel_btn.setIconSize(QSize(12, 12))
         cancel_btn.clicked.connect(lambda: self._cancel_inline_edit())
 

@@ -95,13 +95,25 @@ def format_score(
     points_diff: int = 0,
     status: str = "match",
 ) -> str:
+    """Format score adjusted by quality difference for 'similar' entries.
+
+    For 'similar' status, the better side gets a higher score and the worse
+    side gets a lower score, scaled by the match confidence. Used by both
+    the compare grid model and the CSV report so they show the same score.
+    """
     score = int(match_score if match_score is not None else 0)
     if status == "similar" and points_diff > 0:
-        adjustment = points_diff * 5
+        ratio = (
+            confidence
+            if confidence is not None and 0 < confidence <= 1
+            else score / 100
+        )
+        adjustment = max(1, round(points_diff * ratio))
         if quality_side == "local":
-            score += adjustment
+            score = score + adjustment
         elif quality_side == "compare":
-            score -= adjustment
+            score = score - adjustment
+    # Clamp to 0-100
     score = max(0, min(100, score))
     return str(score)
 

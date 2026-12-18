@@ -26,6 +26,7 @@ from MyVideoExplorer.compare.compare_format import (
 from MyVideoExplorer.compare.compare_format import (
     format_resolution as format_compare_resolution,
 )
+from MyVideoExplorer.compare.compare_format import format_score as format_compare_score
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMN_INDEX,
     COMPARE_RESULT_PROJECTION,
@@ -398,21 +399,9 @@ class CompareTableModel(QAbstractTableModel):
         Returns:
             Formatted score string, e.g., '87', '79'.
         """
-        score = int(match_score if match_score is not None else 0)
-        if status == "similar" and points_diff > 0:
-            ratio = (
-                confidence
-                if confidence is not None and 0 < confidence <= 1
-                else score / 100
-            )
-            adjustment = max(1, round(points_diff * ratio))
-            if quality_side == "local":
-                score = score + adjustment
-            elif quality_side == "compare":
-                score = score - adjustment
-        # Clamp to 0-100
-        score = max(0, min(100, score))
-        return str(score)
+        return format_compare_score(
+            match_score, confidence, quality_side, points_diff, status
+        )
 
     @staticmethod
     def _compare_quality_side(

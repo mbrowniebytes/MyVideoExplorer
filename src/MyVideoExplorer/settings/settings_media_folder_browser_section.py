@@ -122,7 +122,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         # Delete button
         self.remove_btn = DelayedDeleteButton(parent=self)
         self.remove_btn.setFixedWidth(30)
-        self.remove_btn.setToolTip("Remove media folder configuration")
+        self.remove_btn.setToolTip(self.lang.ui.settings.folder_browser.remove_tooltip)
         self.remove_btn.clicked.connect(
             lambda: self.remove_requested.emit(self.media_config)
         )
@@ -202,7 +202,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.browse_btn = ActionButton(
             self,
             icon_name="fa6s.folder-open",
-            tooltip="Browse for media folder",
+            tooltip=self.lang.ui.settings.folder_browser.browse_tooltip,
         )
         self.browse_btn.clicked.connect(self.folder_picker.pick_folder)
 
@@ -291,7 +291,10 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.progress_bar.setStyleSheet(APP_THEME.progress_bar_qss(active=False))
 
         self.scan_btn = ActionButton(
-            self, icon_name="fa6s.rotate", tooltip="Scan media folder", text="Scan"
+            self,
+            icon_name="fa6s.rotate",
+            tooltip=self.lang.ui.settings.folder_browser.scan_tooltip,
+            text="Scan",
         )
         self.scan_btn.setFixedWidth(self.scan_btn.sizeHint().width() + 20)
         self.scan_btn.setEnabled(False)

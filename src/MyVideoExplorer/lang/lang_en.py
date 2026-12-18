@@ -650,6 +650,7 @@ class _SettingsFolderBrowserStrings:
 class _WidgetStrings:
     def __init__(self) -> None:
         self.confirm_deletion = "Confirm deletion"
+        self.select_folder_tooltip = "Select Folder"
 
 
 class _CompareStrings:
@@ -688,7 +689,20 @@ class _CompareStrings:
 
 class _TagCloudStrings:
     def __init__(self) -> None:
-        pass
+        self.sort_tags_tooltip = "Sort tags by name or size"
+        self.add_tag = "Add a tag"
+        self.add_new_tag = "Add new tag"
+        self.edit_tag_tooltip = "Double-click to edit this tag"
+        self.choose_color_tooltip = "Choose tag color"
+        self.save_tag_tooltip = "Save tag"
+        self.cancel_editing_tooltip = "Cancel editing"
+        self.unique_tag_name_tooltip = "Enter a unique tag name."
+        self.close_tooltip = "Close"
+        self.randomize_selection_tooltip = "Randomize selection"
+        self.number_of_times_played = "Number of times played"
+        self.change_color_tooltip = "Change {tag} color"
+        self.remove_from_media_tooltip = "Remove {tag} from this media"
+        self.edit_tag_named_tooltip = "Double-click to edit {tag}"
 
 
 class _FolderNavStrings:

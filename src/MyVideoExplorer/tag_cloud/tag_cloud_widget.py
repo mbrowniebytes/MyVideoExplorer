@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.db.models.tag_item import TagItem
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_util import (
     get_contrast_text_color,
@@ -89,6 +90,7 @@ class TagCloudWidget(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.lang = LangEn()
         self.editable = editable
         self.selectable = selectable
         self.color_editable = color_editable
@@ -122,7 +124,9 @@ class TagCloudWidget(QWidget):
         controls.addWidget(self.sort_combo)
         if self.show_add_button:
             self.add_tag_button = ActionButton(
-                self, icon_name="fa6s.circle-plus", tooltip="Add new tag"
+                self,
+                icon_name="fa6s.circle-plus",
+                tooltip=self.lang.ui.tag_cloud.add_new_tag,
             )
             self.add_tag_button.setObjectName("add_tag_button")
             self.add_tag_button.clicked.connect(self._begin_add_tag)
@@ -557,7 +561,7 @@ class TagCloudWidget(QWidget):
             chip,
             icon_name="fa6s.palette",
             icon_color=self._text_color(edit_color),
-            tooltip="Choose tag color",
+            tooltip=self.lang.ui.tag_cloud.choose_color_tooltip,
             icon_size=14,
         )
         color_button.setProperty("tag_color", edit_color)
@@ -568,12 +572,18 @@ class TagCloudWidget(QWidget):
             lambda checked=False, button=color_button: self._choose_color(button)
         )
         save_button = ActionButton(
-            chip, icon_name="fa6s.floppy-disk", tooltip="Save tag", icon_size=14
+            chip,
+            icon_name="fa6s.floppy-disk",
+            tooltip=self.lang.ui.tag_cloud.save_tag_tooltip,
+            icon_size=14,
         )
         save_button.setObjectName("save_tag_edit")
         save_button.setEnabled(bool(name_edit.text().strip()))
         cancel_button = ActionButton(
-            chip, icon_name="fa6s.xmark", tooltip="Cancel editing", icon_size=14
+            chip,
+            icon_name="fa6s.xmark",
+            tooltip=self.lang.ui.tag_cloud.cancel_editing_tooltip,
+            icon_size=14,
         )
 
         layout.addWidget(name_edit)

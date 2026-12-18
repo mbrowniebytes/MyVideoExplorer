@@ -64,7 +64,7 @@ def test_default_quality_weights_should_preserve_configured_values():
             },
             25,
         ),
-        ({"local_codec": "h264", "compare_codec": "av1"}, 20),
+        ({"local_codec": "av1", "compare_codec": "h264"}, 20),
         ({"local_file_size": 200, "compare_file_size": 100}, 10),
         ({"local_has_subtitles": True}, 5),
     ],
@@ -96,7 +96,7 @@ def test_compare_quality_should_apply_default_weight_per_criterion(
                 "compare_height": 1080,
             },
         ),
-        ("codec", {"local_codec": "h264", "compare_codec": "av1"}),
+        ("codec", {"local_codec": "av1", "compare_codec": "h264"}),
         ("file_size", {"local_file_size": 200, "compare_file_size": 100}),
         ("subtitles", {"local_has_subtitles": True}),
     ],
@@ -132,7 +132,7 @@ def _criterion_difference(criterion: str, better_side: str) -> dict:
             "compare_width": 1920,
             "compare_height": 1080,
         },
-        "codec": {"local_codec": "h264", "compare_codec": "av1"},
+        "codec": {"local_codec": "av1", "compare_codec": "h264"},
         "file_size": {"local_file_size": 200, "compare_file_size": 100},
         "subtitles": {"local_has_subtitles": True},
     }[criterion]
@@ -185,15 +185,15 @@ def test_compare_quality_should_ignore_zero_weight_criteria():
 @pytest.mark.parametrize(
     ("codec", "expected_rank"),
     [
-        ("av2", 1),
-        ("av02", 1),
-        ("av1", 2),
-        ("av01", 2),
-        ("libaom-av1", 2),
-        ("h264", 3),
-        ("H.264", 3),
-        ("avc1", 3),
-        ("x264", 3),
+        ("av2", 7),
+        ("av02", 7),
+        ("av1", 6),
+        ("av01", 6),
+        ("libaom-av1", 6),
+        ("h264", 5),
+        ("H.264", 5),
+        ("avc1", 5),
+        ("x264", 5),
         ("h265", 4),
         ("H.265", 4),
         ("hevc", 4),
@@ -215,7 +215,7 @@ def test_codec_rank_should_normalize_video_codec_aliases(codec, expected_rank):
         ("HEV1", None, "h265"),
         (None, "movie.mp4", "mp4"),
         ("", "movie.avi", "avi"),
-        (None, "movie.mkv", None),
+        (None, "movie.mkv", "mkv"),
         ("vp9", "movie.mp4", None),
     ],
 )
@@ -226,10 +226,12 @@ def test_normalize_codec_should_normalize_aliases_and_fallback_to_supported_cont
 
 
 def test_codec_rank_should_order_video_codecs_and_container_fallbacks():
-    assert codec_rank("av1") < codec_rank("h264") < codec_rank("h265")
-    assert codec_rank("h265") < codec_rank(None, "movie.mp4")
-    assert codec_rank(None, "movie.mp4") < codec_rank(None, "movie.avi")
-    assert codec_rank(None, "movie.mkv") == 0
+    assert (
+        codec_rank("av2") > codec_rank("av1") > codec_rank("h264") > codec_rank("h265")
+    )
+    assert codec_rank("h265") > codec_rank(None, "movie.mkv")
+    assert codec_rank(None, "movie.mkv") > codec_rank(None, "movie.mp4")
+    assert codec_rank(None, "movie.mp4") > codec_rank(None, "movie.avi")
     assert codec_rank("vp9", "movie.avi") == 0
     assert codec_rank("mp4", "movie.mp4") == 0
     assert codec_rank("avi", "movie.avi") == 0
@@ -237,8 +239,8 @@ def test_codec_rank_should_order_video_codecs_and_container_fallbacks():
 
 def test_compare_quality_should_use_container_fallback_only_without_codec_metadata():
     comparison = _compare_quality(
-        local_path="local/movie.avi",
-        compare_path="compare/movie.mp4",
+        local_path="local/movie.mp4",
+        compare_path="compare/movie.avi",
     )
 
     assert comparison.direction == "local"

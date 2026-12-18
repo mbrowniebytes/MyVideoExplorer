@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
     TagCloudWidget,
@@ -102,6 +103,7 @@ class TagPickerDialog(QDialog):
         allow_catalog_edit: bool = True,
     ) -> None:
         super().__init__(parent)
+        self.lang = LangEn()
         self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle("Select Tags")
         self.setStyleSheet(APP_THEME.container_qss())
@@ -124,7 +126,10 @@ class TagPickerDialog(QDialog):
         header_layout.addStretch(1)
 
         self.close_button = ActionButton(
-            self, icon_name="fa6s.xmark", tooltip="Close", icon_size=14
+            self,
+            icon_name="fa6s.xmark",
+            tooltip=self.lang.ui.tag_cloud.close_tooltip,
+            icon_size=14,
         )
         self.close_button.setProperty("preserve_custom_style", True)
         self.close_button.setFixedSize(22, 22)
@@ -324,7 +329,7 @@ class TagPickerDialog(QDialog):
             row_widget,
             icon_name="fa6s.palette",
             icon_color=get_contrast_text_color(current_color),
-            tooltip="Choose tag color",
+            tooltip=self.lang.ui.tag_cloud.choose_color_tooltip,
             icon_size=14,
         )
         color_button.setProperty("preserve_custom_style", True)
@@ -342,11 +347,17 @@ class TagPickerDialog(QDialog):
         )
 
         save_button = ActionButton(
-            row_widget, icon_name="fa6s.floppy-disk", tooltip="Save tag", icon_size=14
+            row_widget,
+            icon_name="fa6s.floppy-disk",
+            tooltip=self.lang.ui.tag_cloud.save_tag_tooltip,
+            icon_size=14,
         )
         save_button.setObjectName("save_popup_assigned_tag")
         cancel_button = ActionButton(
-            row_widget, icon_name="fa6s.xmark", tooltip="Cancel editing", icon_size=14
+            row_widget,
+            icon_name="fa6s.xmark",
+            tooltip=self.lang.ui.tag_cloud.cancel_editing_tooltip,
+            icon_size=14,
         )
         row.addWidget(name_edit)
         row.addWidget(color_button)

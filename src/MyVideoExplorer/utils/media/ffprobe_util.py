@@ -194,7 +194,7 @@ class FfprobeUtil:
                 disposition = stream.get("disposition") or {}
 
                 if stype == "video":
-                    video_bitrate = self._safe_int(stream.get("bit_rate"))
+                    video_bitrate = self._resolve_video_bitrate(stream, probe_data)
                     video_rows.append(
                         (
                             id_gen.generate(),
@@ -278,6 +278,43 @@ class FfprobeUtil:
                 "Failed to save probe result for media_file_id=%d", media_file_id
             )
             raise
+
+    @staticmethod
+    def _resolve_video_bitrate(
+        stream: dict[str, Any], probe_data: dict[str, Any]
+    ) -> int | None:
+        """Fill in a missing video stream bitrate from container-level data.
+
+        MKV headers carry no per-stream bitrate, so fall back to:
+        1. format.bit_rate minus known audio bitrates (video share)
+        2. format.bit_rate (whole-file bitrate)
+        3. file size * 8 / duration (computed average)
+        """
+        bitrate = FfprobeUtil._safe_int(stream.get("bit_rate"))
+        if bitrate is not None:
+            return bitrate
+
+        video_duration = FfprobeUtil._safe_float(stream.get("duration"))
+        fmt = probe_data.get("format") if isinstance(probe_data, dict) else None
+        fmt = fmt if isinstance(fmt, dict) else {}
+        fmt_bitrate = FfprobeUtil._safe_int(fmt.get("bit_rate"))
+
+        if fmt_bitrate is not None:
+            audio_total = 0
+            for other in probe_data.get("streams") or []:
+                if isinstance(other, dict) and other.get("codec_type") == "audio":
+                    audio_br = FfprobeUtil._safe_int(other.get("bit_rate"))
+                    if audio_br is not None:
+                        audio_total += audio_br
+            if audio_total and fmt_bitrate > audio_total:
+                return fmt_bitrate - audio_total
+            return fmt_bitrate
+
+        file_size = FfprobeUtil._safe_int(fmt.get("size"))
+        duration = video_duration or FfprobeUtil._safe_float(fmt.get("duration"))
+        if file_size and duration:
+            return int(file_size * 8 / duration)
+        return None
 
     @staticmethod
     def _validate_probe_data(probe_data: Any) -> list[dict[str, Any]]:

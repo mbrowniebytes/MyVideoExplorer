@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
@@ -20,13 +21,16 @@ class FolderPickerWidget(QWidget):
         super().__init__(parent=parent)
         self._selected_folder = ""
         self._ui_utils = UIUtils()
+        self.lang = LangEn()
         self._setup_ui()
 
     def _setup_ui(self) -> None:
         layout = self._ui_utils.apply_compact_layout(self, QHBoxLayout)
 
         self.pick_button = ActionButton(
-            self, icon_name="fa6s.folder-open", tooltip="Select Folder"
+            self,
+            icon_name="fa6s.folder-open",
+            tooltip=self.lang.ui.widgets.select_folder_tooltip,
         )
         self.pick_button.setCheckable(True)
         self.pick_button.setSizePolicy(

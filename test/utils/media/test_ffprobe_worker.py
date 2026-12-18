@@ -251,7 +251,7 @@ def test_save_probe_result_should_rollback_when_stream_persistence_fails(
     assert rows == [("h264",)]
 
 
-def test_save_probe_result_should_keep_missing_stream_bitrates_unknown(tmp_path):
+def test_save_probe_result_should_fall_back_to_container_bitrate(tmp_path):
     util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
     util.save_probe_result(
         1,
@@ -272,7 +272,8 @@ def test_save_probe_result_should_keep_missing_stream_bitrates_unknown(tmp_path)
             "SELECT bitrate FROM media_file_audio WHERE media_file_id = 1"
         ).fetchone()
 
-    assert video_row == (None,)
+    # Missing video bitrate falls back to format.bit_rate
+    assert video_row == (100000,)
     assert audio_row == (None,)
 
 
