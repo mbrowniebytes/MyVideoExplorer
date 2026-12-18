@@ -425,10 +425,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             progress_bar.setFormat(
                 f"Error: {self._format_progress_error_text(message)}"
             )
-            progress_bar.setStyleSheet(
-                "QProgressBar { color: #f5d0d0; background: #2f1f1f; border: 1px solid #8b3b3b; } "
-                "QProgressBar::chunk { background: #b3261e; }"
-            )
+            progress_bar.setStyleSheet(APP_THEME.error_progress_bar_qss())
 
     @staticmethod
     def _format_last_scanned(value: Any) -> tuple[str, str]:
@@ -534,10 +531,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.progress_bar.setFormat(
             f"Stalled for {timeout_seconds} seconds; stopping scan"
         )
-        self.progress_bar.setStyleSheet(
-            "QProgressBar { color: #f5d0d0; background: #2f1f1f; border: 1px solid #8b3b3b; } "
-            "QProgressBar::chunk { background: #b3261e; }"
-        )
+        self.progress_bar.setStyleSheet(APP_THEME.error_progress_bar_qss())
         self.scan_stalled.emit()
         worker.requestInterruption()
 

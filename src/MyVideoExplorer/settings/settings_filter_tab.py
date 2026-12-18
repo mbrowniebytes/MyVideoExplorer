@@ -519,8 +519,7 @@ class SettingsFilterTab(SettingsBaseTab):
         label.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 4))
         label.setStyleSheet(
-            f"QToolButton {{ color: {text_color}; "
-            f"background-color: {color}; border: 0; border-radius: 5px; padding: 2px 4px; }}"
+            APP_THEME.colored_button_qss(color, radius=5, padding="2px 4px")
         )
         layout.addWidget(label)
 
@@ -529,10 +528,7 @@ class SettingsFilterTab(SettingsBaseTab):
         remove_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         remove_btn.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 2))
         remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        remove_btn.setStyleSheet(
-            f"QToolButton {{ color: {text_color}; background: transparent; "
-            f"border: none; font-weight: bold; padding: 0 2px; }}"
-        )
+        remove_btn.setStyleSheet(APP_THEME.colored_button_remove_qss(text_color))
         remove_btn.clicked.connect(lambda checked=False, t=tag: self._remove_tag(t))
         layout.addWidget(remove_btn)
 

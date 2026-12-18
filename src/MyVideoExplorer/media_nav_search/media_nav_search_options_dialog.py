@@ -413,15 +413,9 @@ class MediaNavSearchOptionsDialog(QDialog):
             min_h = font_size + 10
             chip.setMinimumHeight(min_h)
         if color:
-            chip.setStyleSheet(
-                f"QToolButton {{ color: {get_contrast_text_color(color)}; "
-                f"background-color: {color}; border-radius: 4px; padding: 2px 6px; }}"
-            )
+            chip.setStyleSheet(APP_THEME.colored_button_qss(color))
         else:
-            chip.setStyleSheet(
-                "QToolButton { border: 1px solid palette(mid); "
-                "border-radius: 4px; padding: 2px 6px; }"
-            )
+            chip.setStyleSheet(APP_THEME.neutral_chip_button_qss())
         chip.clicked.connect(lambda _checked=False: on_click())
         return chip
 
@@ -469,13 +463,9 @@ class MediaNavSearchOptionsDialog(QDialog):
         layout.addWidget(x_button)
 
         if color:
-            chip.setStyleSheet(
-                f"QWidget {{ background-color: {color}; border-radius: 4px; }}"
-            )
+            chip.setStyleSheet(APP_THEME.colored_chip_qss(color))
         else:
-            chip.setStyleSheet(
-                "QWidget { border: 1px solid palette(mid); border-radius: 4px; }"
-            )
+            chip.setStyleSheet(APP_THEME.neutral_chip_qss())
         return chip
 
     @staticmethod

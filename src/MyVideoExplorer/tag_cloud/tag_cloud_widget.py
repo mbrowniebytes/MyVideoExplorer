@@ -404,8 +404,9 @@ class TagCloudWidget(QWidget):
         label.setChecked(tag["tag"].casefold() in self._selected_tags)
         label.setFont(QFont(self.font().family(), size))
         label.setStyleSheet(
-            f"QToolButton {{ color: {self._text_color(tag['color'])}; "
-            f"background-color: {tag['color']}; border: 0; border-radius: 5px; padding: 3px 5px; }}"
+            APP_THEME.colored_button_qss(
+                tag["color"], radius=5, padding="3px 5px", bold=False
+            )
         )
         min_height = self._compute_chip_min_height(size)
         chip.setMinimumHeight(min_height)
@@ -427,8 +428,9 @@ class TagCloudWidget(QWidget):
             label.setCursor(Qt.CursorShape.PointingHandCursor)
         label.setFont(QFont(self.font().family(), size))
         label.setStyleSheet(
-            f"QToolButton {{ color: {self._text_color(tag['color'])}; "
-            f"background-color: {tag['color']}; border: 0; border-radius: 5px; padding: 3px 5px; }}"
+            APP_THEME.colored_button_qss(
+                tag["color"], radius=5, padding="3px 5px", bold=False
+            )
         )
 
         # Scale the chip widget's minimum height based on quantity

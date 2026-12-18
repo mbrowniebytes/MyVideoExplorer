@@ -7,6 +7,7 @@ from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.theme.theme import APP_THEME
 
 # Border color shown when a name contains invalid characters.
+# Kept in sync with the theme's color_progress_error_border value.
 _NAME_ERROR_BORDER = "#8b3b3b"
 
 
@@ -40,7 +41,9 @@ class NameWidget(QLineEdit):
 
     def _set_error_border(self) -> None:
         """Outline the text box with an error border."""
-        self.setStyleSheet(f"QLineEdit {{ border: 2px solid {_NAME_ERROR_BORDER}; }}")
+        self.setStyleSheet(
+            f"QLineEdit {{ border: 2px solid {APP_THEME.config.color_input_error_border}; }}"
+        )
 
     def _clear_error_border(self) -> None:
         """Remove the error border styling."""

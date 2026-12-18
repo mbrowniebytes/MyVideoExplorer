@@ -13,7 +13,8 @@ class StyleTab:
                 background: {c.color_background_main};
             }}
             QTabBar::tab {{
-                padding: 6px 16px;
+                font-size: {c.font_size_base - 2}px;
+                padding: 4px 10px;
                 border-top-left-radius: {c.size_border_radius_standard}px;
                 border-top-right-radius: {c.size_border_radius_standard}px;
                 background: {c.color_surface_primary};

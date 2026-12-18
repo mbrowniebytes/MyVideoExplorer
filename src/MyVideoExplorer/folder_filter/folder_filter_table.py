@@ -33,7 +33,6 @@ from MyVideoExplorer.folder_filter.filter_tag_value_widget import (
     FilterTagValueWidget,
 )
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
@@ -294,7 +293,7 @@ class FolderFilterTable(QTableWidget):
         if self.readonly:
             label = QLabel(label_text, self)
             label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
-            label.setStyleSheet("padding-left: 4px; padding-right: 4px;")
+            label.setStyleSheet(APP_THEME.cell_label_qss())
             self.setCellWidget(row_nbr, 0, label)
             item = QTableWidgetItem("")
             item.setData(Qt.ItemDataRole.UserRole, label_text)
@@ -361,10 +360,7 @@ class FolderFilterTable(QTableWidget):
             btn.setText(f"{tag_name} ({count})")
             btn.setProperty("preserve_custom_style", True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(
-                f"QPushButton {{ color: {get_contrast_text_color(color)}; "
-                f"background-color: {color}; border-radius: 4px; padding: 2px 6px; font-weight: bold; border: 0; }}"
-            )
+            btn.setStyleSheet(APP_THEME.colored_button_qss(color))
 
     def _refresh_tag_cells(self) -> None:
         for row in range(self.rowCount()):
@@ -422,7 +418,7 @@ class FolderFilterTable(QTableWidget):
                     self._media_display_value(filter_value, media_paths), self
                 )
                 label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
-                label.setStyleSheet("padding-left: 4px; padding-right: 4px;")
+                label.setStyleSheet(APP_THEME.cell_label_qss())
                 self.setCellWidget(row_nbr, 1, label)
                 item = QTableWidgetItem("")
                 item.setData(Qt.ItemDataRole.UserRole, media_paths)
@@ -433,7 +429,7 @@ class FolderFilterTable(QTableWidget):
         if self.readonly:
             label = QLabel(str(filter_value), self)
             label.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 6))
-            label.setStyleSheet("padding-left: 4px; padding-right: 4px;")
+            label.setStyleSheet(APP_THEME.cell_label_qss())
             self.setCellWidget(row_nbr, 1, label)
             item = QTableWidgetItem("")
             item.setData(Qt.ItemDataRole.UserRole, filter_value)

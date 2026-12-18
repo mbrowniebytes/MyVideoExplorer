@@ -353,7 +353,6 @@ class Settings(QWidget, ThemableMixin):
         self.settings_tabs_container.setStyleSheet(tabs_qss)
 
         tab_bar = self.settings_tabs_container.tabBar()
-        tab_bar.setFont(font)
         tab_bar.setStyleSheet(tabs_qss)
 
         # remove border around tab pane

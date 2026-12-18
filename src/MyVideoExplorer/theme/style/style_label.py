@@ -71,3 +71,13 @@ class StyleLabel:
              }}
              {extra_qss}
          """
+
+    @staticmethod
+    def get_status_label_qss(color: str) -> str:
+        """Status label color (success, error, link)."""
+        return f"QLabel {{ color: {color}; }}"
+
+    @staticmethod
+    def get_link_label_qss(link_color: str) -> str:
+        """Underlined hyperlink label color."""
+        return f"color: {link_color}; text-decoration: underline;"

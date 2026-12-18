@@ -71,8 +71,8 @@ class MediaInfoPlotSection(QWidget, ThemableMixin):
             super().apply_theme()
             return
 
-        font = QFont(APP_THEME.font_family, APP_THEME.font_size - 1)
-        font.setPixelSize(APP_THEME.font_size - 1)
+        font = QFont(APP_THEME.font_family, APP_THEME.font_size + 1)
+        font.setPixelSize(APP_THEME.font_size + 1)
 
         self.plot_text_edit.setFont(font)
         self.plot_text_edit.document().setDefaultFont(font)

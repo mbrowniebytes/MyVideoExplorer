@@ -149,22 +149,7 @@ class SettingsPlayerTab(SettingsBaseTab):
             default_radio.setToolTip(
                 f"Use {config['label']} when you double-click a media image."
             )
-            theme_config = APP_THEME.config
-            default_radio.setStyleSheet(
-                f"""
-                QRadioButton::indicator {{
-                    width: 14px;
-                    height: 14px;
-                    border: 2px solid {theme_config.color_border_default};
-                    border-radius: 8px;
-                    background-color: {theme_config.color_surface_primary};
-                }}
-                QRadioButton::indicator:checked {{
-                    border-color: {theme_config.color_interaction_selected};
-                    background-color: {theme_config.color_interaction_selected};
-                }}
-                """
-            )
+            default_radio.setStyleSheet(APP_THEME.radio_indicator_qss())
             self._default_group.addButton(default_radio)
             default_radio.toggled.connect(
                 lambda checked, selected_id=player_id: self._select_default_player(
@@ -175,18 +160,7 @@ class SettingsPlayerTab(SettingsBaseTab):
                 executable_edit.setEnabled(False)
                 browse_button.setEnabled(False)
                 show_icon.setEnabled(False)
-                show_icon.setStyleSheet(
-                    f"""
-                    QCheckBox:disabled {{ color: {theme_config.color_text_secondary}; }}
-                    QCheckBox::indicator:disabled {{
-                        background-color: {theme_config.color_surface_disabled};
-                        border: 1px solid {theme_config.color_surface_disabled};
-                    }}
-                    QCheckBox::indicator:checked:disabled {{
-                        background-color: {theme_config.color_surface_disabled};
-                    }}
-                    """
-                )
+                show_icon.setStyleSheet(APP_THEME.disabled_checkbox_qss())
             else:
                 executable_edit.textChanged.connect(
                     lambda value, selected_id=player_id: self._update_config(

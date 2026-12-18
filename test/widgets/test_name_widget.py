@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLineEdit
 
+from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.labels.name_widget import NameWidget
 
 
@@ -33,7 +34,7 @@ def test_name_widget_invalid_name_shows_error(qtbot):
 
     assert widget.toolTip() != ""
     assert "border" in widget.styleSheet()
-    assert "#8b3b3b" in widget.styleSheet()
+    assert APP_THEME.config.color_input_error_border in widget.styleSheet()
 
 
 def test_name_widget_empty_name_shows_error(qtbot):
@@ -62,4 +63,4 @@ def test_name_widget_quote_rejection(qtbot):
     _trigger_editing_finished(widget, qtbot)
 
     assert widget.toolTip() != ""
-    assert "#8b3b3b" in widget.styleSheet()
+    assert APP_THEME.config.color_input_error_border in widget.styleSheet()

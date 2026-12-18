@@ -74,9 +74,7 @@ class SettingsAppTab(SettingsBaseTab):
         separator.setFrameShape(QFrame.Shape.HLine)
         separator.setFrameShadow(QFrame.Shadow.Sunken)
         separator.setFixedHeight(1)
-        separator.setStyleSheet(
-            f"background-color: {APP_THEME.border_color}; margin-left: 150px;"
-        )
+        separator.setStyleSheet(APP_THEME.group_separator_qss())
         app_layout.addWidget(separator, row, 0, 1, 2)
         row += 1
 
@@ -223,9 +221,7 @@ class SettingsAppTab(SettingsBaseTab):
         separator.setFrameShape(QFrame.Shape.HLine)
         separator.setFrameShadow(QFrame.Shadow.Sunken)
         separator.setFixedHeight(1)
-        separator.setStyleSheet(
-            f"background-color: {APP_THEME.border_color}; margin-left: 150px;"
-        )
+        separator.setStyleSheet(APP_THEME.group_separator_qss())
         app_layout.addWidget(separator, row, 0, 1, 2)
         row += 1
 
@@ -330,9 +326,7 @@ class SettingsAppTab(SettingsBaseTab):
         separator.setFrameShape(QFrame.Shape.HLine)
         separator.setFrameShadow(QFrame.Shadow.Sunken)
         separator.setFixedHeight(1)
-        separator.setStyleSheet(
-            f"background-color: {APP_THEME.border_color}; margin-left: 150px;"
-        )
+        separator.setStyleSheet(APP_THEME.group_separator_qss())
         app_layout.addWidget(separator, row, 0, 1, 2)
         row += 1
 

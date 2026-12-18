@@ -22,3 +22,8 @@ class StyleTable:
                  border: 0;
              }}
          """
+
+    @staticmethod
+    def get_cell_label_qss(c: ThemeConfig) -> str:
+        """Padding for QLabel widgets embedded in table cells."""
+        return "QLabel { padding-left: 4px; padding-right: 4px; }"

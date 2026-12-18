@@ -247,4 +247,4 @@ class TestFileList:
             assert "container { color: blue; }" in file_list._container.styleSheet()
             assert "list { color: yellow; }" in file_list.file_list_view.styleSheet()
             assert file_list.file_list_view.font().family() == "Arial"
-            assert file_list.file_list_view.font().pointSize() == 14
+            assert file_list.file_list_view.font().pointSize() == 10

@@ -54,3 +54,47 @@ class StyleLayout:
                  margin: 2px 0 6px 0;
              }}
         """
+
+    @staticmethod
+    def get_colored_chip_qss(color: str, *, radius: int = 4) -> str:
+        """Colored container chip (QWidget) with contrast text for children."""
+        from MyVideoExplorer.utils.ui.contrast_util import get_contrast_text_color
+
+        return f"""
+            QWidget {{
+                color: {get_contrast_text_color(color)};
+                background-color: {color};
+                border-radius: {radius}px;
+            }}
+        """
+
+    @staticmethod
+    def get_neutral_chip_qss(*, radius: int = 4) -> str:
+        """Unselected chip container with a neutral palette border."""
+        return f"""
+            QWidget {{
+                border: 1px solid palette(mid);
+                border-radius: {radius}px;
+            }}
+        """
+
+    @staticmethod
+    def get_neutral_chip_button_qss(*, radius: int = 4) -> str:
+        """Unselected chip tool button with a neutral palette border."""
+        return f"""
+            QToolButton {{
+                border: 1px solid palette(mid);
+                border-radius: {radius}px;
+                padding: 2px 6px;
+            }}
+        """
+
+    @staticmethod
+    def get_group_separator_qss(c: ThemeConfig) -> str:
+        """Thin horizontal divider indented to align with settings group rows."""
+        return f"""
+            QFrame {{
+                background-color: {c.color_border_default};
+                margin-left: 150px;
+            }}
+        """

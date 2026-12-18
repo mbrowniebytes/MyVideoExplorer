@@ -84,7 +84,7 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     initial_label = initial_chip.findChild(QToolButton)
     assert initial_label is not None
     assert "background-color: #ff0000" in initial_label.styleSheet()
-    assert "padding: 3px 5px; }" in initial_label.styleSheet()
+    assert "padding: 3px 5px;" in initial_label.styleSheet()
     initial_style = initial_label.styleSheet()
     APP_THEME.apply_standard_widget_styles(initial_label)
     assert initial_label.styleSheet() == initial_style

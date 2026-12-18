@@ -72,3 +72,13 @@ class ThemeConfig:
     padding_button_standard_h: int = 8
     size_button_minimum_height: int = 48
     size_standard_icon: int = 20
+
+    # Status Colors
+    color_status_success: str = "#3FB950"
+    color_status_error: str = "#F85149"
+    color_status_link: str = "#58A6FF"
+    color_progress_error_text: str = "#f5d0d0"
+    color_progress_error_background: str = "#2f1f1f"
+    color_progress_error_border: str = "#8b3b3b"
+    color_progress_error_chunk: str = "#b3261e"
+    color_input_error_border: str = "#B3261E"

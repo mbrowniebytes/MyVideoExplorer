@@ -259,7 +259,8 @@ class TestSettings:
         assert tab_widget.font().family() == APP_THEME.font_family
         assert tab_widget.font().pointSize() == APP_THEME.font_size
         assert tab_bar.font().family() == APP_THEME.font_family
-        assert tab_bar.font().pointSize() == APP_THEME.font_size
+        # Tab bar size comes from the tabs QSS (font_size - 2), not an explicit font.
+        assert "font-size:" in tab_bar.styleSheet()
 
     def test_settings_tabs_should_only_expose_functional_tabs(self, settings):
         tab_widget = settings.settings_tabs_container

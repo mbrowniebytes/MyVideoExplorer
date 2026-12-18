@@ -39,3 +39,17 @@ class StyleProgressBar:
                     background: transparent;
                 }
             """
+
+    @staticmethod
+    def get_error_progress_bar_qss(c: ThemeConfig) -> str:
+        """Progress bar shown when a scan stalls or fails."""
+        return f"""
+            QProgressBar {{
+                color: {c.color_progress_error_text};
+                background: {c.color_progress_error_background};
+                border: 1px solid {c.color_progress_error_border};
+            }}
+            QProgressBar::chunk {{
+                background: {c.color_progress_error_chunk};
+            }}
+        """

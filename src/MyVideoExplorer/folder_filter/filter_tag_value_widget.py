@@ -11,7 +11,6 @@ if TYPE_CHECKING:
 
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
-from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     TAG_MATCH_ANY_SUBSTRING,
@@ -177,10 +176,7 @@ class FilterTagValueWidget(QWidget):
                     btn.setCursor(Qt.CursorShape.ArrowCursor)
                 btn.clicked.connect(lambda _, t=tag: self.remove_tag(t))
 
-            btn.setStyleSheet(
-                f"QToolButton {{ color: {get_contrast_text_color(color)}; "
-                f"background-color: {color}; border-radius: 4px; padding: 2px 6px; font-weight: bold; border: 0; }}"
-            )
+            btn.setStyleSheet(APP_THEME.colored_button_qss(color))
             btn.show()
             self._layout.addWidget(btn)
 

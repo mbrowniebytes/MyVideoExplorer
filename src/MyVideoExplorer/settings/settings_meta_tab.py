@@ -117,7 +117,7 @@ class SettingsMetaTab(SettingsBaseTab):
             Qt.TextInteractionFlag.TextBrowserInteraction
         )
         self.ffmpeg_download_link.setStyleSheet(
-            "color: #58A6FF; text-decoration: underline;"
+            APP_THEME.link_label_qss(APP_THEME.config.color_status_link)
         )
         self.ffmpeg_download_link.linkActivated.connect(self._on_download_link_clicked)
 
@@ -501,12 +501,16 @@ class SettingsMetaTab(SettingsBaseTab):
         binary = self._find_ffprobe_binary(path_text)
         if binary is not None:
             self.ffmpeg_status_label.setText(self.lang.ui.settings.meta.ffprobe_found)
-            self.ffmpeg_status_label.setStyleSheet("color: #3FB950;")
+            self.ffmpeg_status_label.setStyleSheet(
+                APP_THEME.status_label_qss(APP_THEME.config.color_status_success)
+            )
             self.ffmpeg_status_label.show()
             self.scan_button.setEnabled(True)
             return True
         self.ffmpeg_status_label.setText(self.lang.ui.settings.meta.ffprobe_not_found)
-        self.ffmpeg_status_label.setStyleSheet("color: #F85149;")
+        self.ffmpeg_status_label.setStyleSheet(
+            APP_THEME.status_label_qss(APP_THEME.config.color_status_error)
+        )
         self.ffmpeg_status_label.show()
         self.scan_button.setEnabled(False)
         return False
@@ -809,7 +813,7 @@ class SettingsMetaTab(SettingsBaseTab):
             if label.objectName().startswith("meta_stats_val_"):
                 self._apply_scan_stats_font(label)
         self.ffmpeg_download_link.setStyleSheet(
-            "color: #58A6FF; text-decoration: underline;"
+            APP_THEME.link_label_qss(APP_THEME.config.color_status_link)
         )
 
     # ---- Lifecycle ----

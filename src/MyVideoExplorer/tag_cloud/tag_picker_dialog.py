@@ -249,10 +249,7 @@ class TagPickerDialog(QDialog):
             label.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
             label.setToolTip(f"Double-click to edit {tag}")
             label.setCursor(Qt.CursorShape.PointingHandCursor)
-            label.setStyleSheet(
-                f"QToolButton {{ color: {get_contrast_text_color(color)}; "
-                f"background-color: {color}; border-radius: 4px; padding: 2px 4px; }}"
-            )
+            label.setStyleSheet(APP_THEME.colored_button_qss(color, padding="2px 4px"))
             if self.allow_catalog_edit:
                 label.double_clicked.connect(
                     lambda current_tag=tag, current_row=row_widget: (
@@ -270,8 +267,9 @@ class TagPickerDialog(QDialog):
             )
             color_button.setProperty("preserve_custom_style", True)
             color_button.setStyleSheet(
-                f"QToolButton {{ background-color: {color}; "
-                f"border: 1px solid {color}; border-radius: 3px; padding: 2px; }}"
+                APP_THEME.colored_button_qss(
+                    color, radius=3, padding="2px", border=True, bold=False
+                )
             )
             color_button.setFixedSize(24, 24)
             color_button.clicked.connect(

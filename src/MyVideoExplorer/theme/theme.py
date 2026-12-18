@@ -8,6 +8,7 @@ from MyVideoExplorer.theme.manager import ThemeManager
 from MyVideoExplorer.theme.models import ThemeConfig
 from MyVideoExplorer.theme.style.style_app import StyleApp
 from MyVideoExplorer.theme.style.style_button import StyleButton
+from MyVideoExplorer.theme.style.style_checkbox import StyleCheckbox
 from MyVideoExplorer.theme.style.style_label import StyleLabel
 from MyVideoExplorer.theme.style.style_layout import StyleLayout
 from MyVideoExplorer.theme.style.style_list import StyleList
@@ -102,6 +103,9 @@ class Theme(ThemeManager):
     def table_qss(self) -> str:
         return StyleTable.get_table_qss(self._context_config())
 
+    def cell_label_qss(self) -> str:
+        return StyleTable.get_cell_label_qss(self._context_config())
+
     def bottom_border_qss(self) -> str:
         return StyleLayout.get_bottom_border_qss(self._context_config())
 
@@ -112,6 +116,18 @@ class Theme(ThemeManager):
         return StyleLayout.get_settings_media_folder_browser_section_qss(
             self._context_config()
         )
+
+    def colored_chip_qss(self, color: str, *, radius: int = 4) -> str:
+        return StyleLayout.get_colored_chip_qss(color, radius=radius)
+
+    def neutral_chip_qss(self, *, radius: int = 4) -> str:
+        return StyleLayout.get_neutral_chip_qss(radius=radius)
+
+    def neutral_chip_button_qss(self, *, radius: int = 4) -> str:
+        return StyleLayout.get_neutral_chip_button_qss(radius=radius)
+
+    def group_separator_qss(self) -> str:
+        return StyleLayout.get_group_separator_qss(self._context_config())
 
     def splitter_qss(self) -> str:
         return StyleLayout.get_splitter_qss(self._context_config())
@@ -144,6 +160,37 @@ class Theme(ThemeManager):
 
     def colored_close_icon_button_qss(self, text_color: str) -> str:
         return StyleButton.get_colored_close_icon_button_qss(text_color)
+
+    def disabled_checkbox_qss(self) -> str:
+        return StyleCheckbox.get_disabled_checkbox_qss(self._context_config())
+
+    def radio_indicator_qss(self) -> str:
+        return StyleCheckbox.get_radio_indicator_qss(self._context_config())
+
+    def colored_button_qss(
+        self,
+        color: str,
+        *,
+        radius: int = 4,
+        padding: str = "2px 6px",
+        border: bool = False,
+        bold: bool = True,
+    ) -> str:
+        return StyleButton.get_colored_button_qss(
+            color, radius=radius, padding=padding, border=border, bold=bold
+        )
+
+    def colored_button_remove_qss(self, text_color: str) -> str:
+        return StyleButton.get_colored_button_remove_qss(text_color)
+
+    def status_label_qss(self, color: str) -> str:
+        return StyleLabel.get_status_label_qss(color)
+
+    def link_label_qss(self, link_color: str) -> str:
+        return StyleLabel.get_link_label_qss(link_color)
+
+    def error_progress_bar_qss(self) -> str:
+        return StyleProgressBar.get_error_progress_bar_qss(self._context_config())
 
     def container_qss(self) -> str:
         return StyleApp.get_app_qss(self._context_config())

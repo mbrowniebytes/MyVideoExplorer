@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from MyVideoExplorer.theme.models import ThemeConfig
+from MyVideoExplorer.utils.ui.contrast_util import get_contrast_text_color
 
 
 class StyleButton:
@@ -128,3 +129,38 @@ class StyleButton:
                  border: 4px solid {c.color_border_highlight};
              }}
          """
+
+    @staticmethod
+    def get_colored_button_qss(
+        color: str,
+        *,
+        radius: int = 4,
+        padding: str = "2px 6px",
+        border: bool = False,
+        bold: bool = True,
+    ) -> str:
+        """Colored chip/button filled with a tag color and contrast text."""
+        border_qss = f"border: 1px solid {color};" if border else "border: 0;"
+        return f"""
+            QToolButton {{
+                color: {get_contrast_text_color(color)};
+                background-color: {color};
+                border-radius: {radius}px;
+                padding: {padding};
+                font-weight: {"bold" if bold else "normal"};
+                {border_qss}
+            }}
+        """
+
+    @staticmethod
+    def get_colored_button_remove_qss(text_color: str) -> str:
+        """Transparent remove/remove-x button styled for a colored chip."""
+        return f"""
+            QToolButton {{
+                color: {text_color};
+                background: transparent;
+                border: none;
+                font-weight: bold;
+                padding: 0 2px;
+            }}
+        """

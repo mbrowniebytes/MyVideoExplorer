@@ -110,5 +110,6 @@ class FileListView(QListWidget):
 
     def apply_theme(self) -> None:
         self.setStyleSheet(APP_THEME.list_qss())
-        self.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
+        # File list rows render smaller than the app base font.
+        self.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 4))
         self._update_icon_size()

@@ -31,7 +31,6 @@ from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
 )
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.tag_cloud.tag_util import (
-    get_contrast_text_color,
     validate_tag_name,
 )
 from MyVideoExplorer.theme.theme import APP_THEME
@@ -281,10 +280,7 @@ class TagCloudMedia(QWidget):
             label.setToolTip(tag)
             label.setCursor(Qt.CursorShape.PointingHandCursor)
             label.clicked.connect(lambda _, t=tag: self.tag_clicked.emit(t))
-            label.setStyleSheet(
-                f"QToolButton {{ color: {get_contrast_text_color(color)}; "
-                f"background-color: {color}; border-radius: 4px; padding: 2px 4px; }}"
-            )
+            label.setStyleSheet(APP_THEME.colored_button_qss(color, padding="2px 4px"))
             if vertical_rows:
                 row.addStretch(1)
             row.addWidget(label)
