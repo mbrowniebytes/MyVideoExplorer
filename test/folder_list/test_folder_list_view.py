@@ -100,8 +100,6 @@ class TestFolderListView:
         ("sort_option", "expected_paths"),
         [
             ("default", ["/root/Alpha", "/root/Alpha/Child", "/root/Zulu"]),
-            ("a_z", ["/root/Alpha", "/root/Alpha/Child", "/root/Zulu"]),
-            ("z_a", ["/root/Zulu", "/root/Alpha/Child", "/root/Alpha"]),
             (
                 "last_played",
                 ["/root/Zulu", "/root/Alpha/Child", "/root/Alpha"],
@@ -139,6 +137,32 @@ class TestFolderListView:
         )
 
         assert view.folder_paths() == expected_paths
+
+    @pytest.mark.parametrize(
+        "sort_option", ["default", "filter_sort", "last_played", "qty_played"]
+    )
+    def test_descending_order_should_reverse_each_sort_mode(self, view, sort_option):
+        folders = [
+            FileUtilModel(
+                type="dir", name="Alpha", full_path="/root/Alpha", sort_index=2
+            ),
+            FileUtilModel(
+                type="dir",
+                name="Child",
+                full_path="/root/Alpha/Child",
+                depth=1,
+                sort_index=1,
+            ),
+            FileUtilModel(
+                type="dir", name="Zulu", full_path="/root/Zulu", sort_index=0
+            ),
+        ]
+
+        view.populate_view(folders, sort_option=sort_option, sort_order="asc")
+        ascending_paths = view.folder_paths()
+        view.populate_view(folders, sort_option=sort_option, sort_order="desc")
+
+        assert view.folder_paths() == list(reversed(ascending_paths))
 
     def test_populate_view_completion_should_receive_visible_folder_order(self, view):
         completed_items = []

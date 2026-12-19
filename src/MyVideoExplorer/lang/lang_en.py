@@ -127,11 +127,11 @@ class _FolderListStrings:
         self.sort_default = "Default (A-Z)"
         self.sort_filter = "Filter Sort (Default)"
         self.sort_filter_with_label = "Filter Sort ({label})"
-        self.sort_other = "Other"
-        self.sort_a_z = "  A-Z"
-        self.sort_z_a = "  Z-A"
-        self.sort_last_played = "  Last Played"
-        self.sort_qty_played = "  Qty Played"
+        self.sort_last_played = "Last Played"
+        self.sort_qty_played = "Qty Played"
+        self.sort_order = "Set folder sort direction\n↑ = Ascending\n↓ = Descending"
+        self.sort_order_asc = "Ascending"
+        self.sort_order_desc = "Descending"
 
 
 class _ImageListStrings:

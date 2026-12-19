@@ -19,7 +19,6 @@ a = Analysis(
         'zoneinfo',
         'msgspec',
         'psutil',
-        'pytz',
         'rapidfuzz',
         'qtawesome',
         'PySide6.QtAsyncio',

@@ -18,6 +18,7 @@ class FolderListHeader(QWidget, ThemableMixin):
     forward_clicked = Signal()
     random_clicked = Signal()
     sort_changed = Signal(str)
+    sort_order_changed = Signal(str)
 
     def __init__(self, lang: LangEn, parent: QWidget | None = None):
         super().__init__(parent)
@@ -26,6 +27,7 @@ class FolderListHeader(QWidget, ThemableMixin):
         self.help_icon = QLabel("?", parent=self)
         self._sort_model = QStandardItemModel(self)
         self.sort_combo = self._create_sort_combo()
+        self.sort_order_combo = self._create_sort_order_combo()
         self.enqueue_playlist_button = self._create_enqueue_playlist_button()
         self.backward_folder_button = self._create_nav_folder_button("backward")
         self.clear_filter_button = self._create_clear_filter_button()
@@ -57,6 +59,7 @@ class FolderListHeader(QWidget, ThemableMixin):
         # Row 2: Sort combo, stretch, enqueue button
         row2 = QHBoxLayout()
         row2.addWidget(self.sort_combo)
+        row2.addWidget(self.sort_order_combo)
         row2.addStretch()
         row2.addWidget(self.enqueue_playlist_button)
 
@@ -113,24 +116,43 @@ class FolderListHeader(QWidget, ThemableMixin):
         model.appendRow(
             self._sort_item(self.lang.ui.folder_list.sort_default, "default")
         )
-        model.appendRow(
-            self._sort_item(self.lang.ui.folder_list.sort_filter, "filter_sort")
-        )
 
-        other_heading = QStandardItem(self.lang.ui.folder_list.sort_other)
-        other_heading.setFlags(Qt.ItemFlag.NoItemFlags)
-        model.appendRow(other_heading)
         for label, value in (
-            (self.lang.ui.folder_list.sort_a_z, "a_z"),
-            (self.lang.ui.folder_list.sort_z_a, "z_a"),
             (self.lang.ui.folder_list.sort_last_played, "last_played"),
             (self.lang.ui.folder_list.sort_qty_played, "qty_played"),
         ):
             model.appendRow(self._sort_item(label, value))
 
+        model.appendRow(
+            self._sort_item(self.lang.ui.folder_list.sort_filter, "filter_sort")
+        )
+
         combo.setToolTip(self.lang.ui.folder_list.sort_folders)
         # combo.setFixedWidth(230)
         combo.currentIndexChanged.connect(self._on_sort_changed)
+        return combo
+
+    def _create_sort_order_combo(self) -> QComboBox:
+        combo = SelectComboBox(self)
+        combo.setObjectName("folderListSortOrderCombo")
+        for icon_name, label, value in (
+            (
+                "fa6s.arrow-up-short-wide",
+                self.lang.ui.folder_list.sort_order_asc,
+                "asc",
+            ),
+            (
+                "fa6s.arrow-down-wide-short",
+                self.lang.ui.folder_list.sort_order_desc,
+                "desc",
+            ),
+        ):
+            combo.addItem(APP_THEME.get_icon(icon_name), " ", value)
+            index = combo.count() - 1
+            combo.setItemData(index, label, Qt.ItemDataRole.ToolTipRole)
+            combo.setItemData(index, label, Qt.ItemDataRole.AccessibleTextRole)
+        combo.setToolTip(self.lang.ui.folder_list.sort_order)
+        combo.currentIndexChanged.connect(self._on_sort_order_changed)
         return combo
 
     @staticmethod
@@ -146,8 +168,14 @@ class FolderListHeader(QWidget, ThemableMixin):
             if value:
                 self.sort_changed.emit(str(value))
 
+    def _on_sort_order_changed(self, index: int) -> None:
+        value = self.sort_order_combo.itemData(index, Qt.ItemDataRole.UserRole)
+        if value:
+            self.sort_order_changed.emit(str(value))
+
     def set_filter_sort_label(self, label: str) -> None:
-        item = self._sort_model.item(1)
+        index = self.sort_combo.findData("filter_sort", Qt.ItemDataRole.UserRole)
+        item = self._sort_model.item(index) if index >= 0 else None
         if item is not None:
             item.setText(
                 self.lang.ui.folder_list.sort_filter_with_label.format(label=label)

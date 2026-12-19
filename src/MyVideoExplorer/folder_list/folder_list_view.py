@@ -210,6 +210,7 @@ class FolderListView(QListWidget):
         get_icon_func=None,
         on_complete: Callable[[list[FileUtilModel]], None] | None = None,
         sort_option: str = "default",
+        sort_order: str = "asc",
     ) -> None:
         """Sorts and populates the FolderListView."""
         self._accessibility_generation += 1
@@ -236,8 +237,10 @@ class FolderListView(QListWidget):
                         FileUtils.normalize_path(item.full_path).casefold(),
                         FileUtils.normalize_path(item.full_path),
                     ),
-                    reverse=sort_option == "z_a",
                 )
+
+            if sort_order == "desc":
+                folder_items.reverse()
 
             self.clear_items()
             if not folder_items:

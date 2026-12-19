@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from datetime import date
 from types import SimpleNamespace
@@ -61,6 +62,39 @@ class TestFolderNavFilters:
 
         assert sort_labels[-1] == "Z-A"
         assert [folder.sort_index for folder in folders] == [1, 0]
+
+    def test_saved_filter_folder_sort_should_assign_earliest_rank_to_ancestors(
+        self, nav_filters, caplog
+    ):
+        nav_filters.db_filter.matching_videos = MagicMock(
+            return_value=[
+                {"file_path": "/movies/Zulu/Other/first.mkv"},
+                {"file_path": "/movies/Alpha/movie.mkv"},
+                {"file_path": "/movies/Zulu/Nested/first.mkv"},
+                {"file_path": "/movies/Zulu/Nested/second.mkv"},
+            ]
+        )
+        folders = [
+            FileUtilModel("dir", "Nested", "/movies/Zulu/Nested", depth=1),
+            FileUtilModel("dir", "Zulu", "/movies/Zulu"),
+            FileUtilModel("dir", "Alpha", "/movies/Alpha"),
+            FileUtilModel("dir", "Empty", "/movies/Empty"),
+        ]
+
+        with caplog.at_level(
+            logging.DEBUG,
+            logger="MyVideoExplorer.folder_filter.folder_filter",
+        ):
+            nav_filters._apply_saved_filter_sort(
+                folders, [], (True, "filter_sort", "Saved", "z_a")
+            )
+
+        assert [folder.sort_index for folder in folders] == [2, 0, 1, None]
+        assert (
+            "FolderFilters saved-filter folder ranking: videos=4 folders=4 "
+            "ranked_folders=3" in caplog.text
+        )
+        assert "elapsed_ms=" in caplog.text
 
     def test_explicit_folder_sort_should_override_saved_filter_sort(
         self, nav_filters, settings_mock

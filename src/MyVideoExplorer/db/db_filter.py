@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import duckdb
@@ -116,7 +117,12 @@ class DbFilter:
     def _is_same_or_descendant(path: str, root: str) -> bool:
         return FileUtils.is_same_or_descendant(path, root)
 
-    def build_query(self, filters: Sequence[FilterCriterion]) -> tuple[str, list[Any]]:
+    def build_query(
+        self,
+        filters: Sequence[FilterCriterion],
+        *,
+        include_video_fields: bool = False,
+    ) -> tuple[str, list[Any]]:
         """Construct a parameterized DuckDB SQL query from filter table criteria."""
         validate_filter_criteria(filters)
         grouped: dict[str, list[Any]] = defaultdict(list)
@@ -284,11 +290,15 @@ class DbFilter:
                 # Disjunction within the same filter category (OR)
                 where_groups.append(f"({' OR '.join(type_conditions)})")
 
-        base_sql = "SELECT file_path FROM media_file"
+        base_sql = (
+            "SELECT id, file_path, title, last_played, qty_played FROM media_file"
+            if include_video_fields
+            else "SELECT file_path FROM media_file"
+        )
         if where_groups:
-            sql = f"{base_sql} WHERE {' AND '.join(where_groups)} ORDER BY lower(file_path)"
+            sql = f"{base_sql} WHERE {' AND '.join(where_groups)}"
         else:
-            sql = f"{base_sql} ORDER BY lower(file_path)"
+            sql = base_sql
 
         return sql, parameters
 
@@ -414,6 +424,7 @@ class DbFilter:
         cancellation: QueryCancellation | None = None,
     ) -> list[FileUtilModel]:
         """Execute filter query against configured media databases and return matching directory models."""
+        filter_started = perf_counter()
         if cancellation is not None:
             cancellation.raise_if_cancelled()
         self.validate_media_databases(filters, selected_folders)
@@ -489,7 +500,14 @@ class DbFilter:
                     else nullcontext()
                 )
                 with connection_scope:
+                    query_started = perf_counter()
                     rows = connection.execute(sql, parameters).fetchall()
+                    logger.debug(
+                        "DbFilter folder SQL query: db=%s rows=%d elapsed_ms=%.3f",
+                        db_path_posix,
+                        len(rows),
+                        (perf_counter() - query_started) * 1000,
+                    )
                     if cancellation is not None:
                         cancellation.raise_if_cancelled()
             except Exception:
@@ -524,10 +542,16 @@ class DbFilter:
 
         if cancellation is not None:
             cancellation.raise_if_cancelled()
-        return sorted(
+        results = sorted(
             folder_items,
             key=lambda item: (item.full_path.casefold(), item.full_path),
         )
+        logger.debug(
+            "DbFilter folder filtering complete: folders=%d elapsed_ms=%.3f",
+            len(results),
+            (perf_counter() - filter_started) * 1000,
+        )
+        return results
 
     def matching_videos(
         self,
@@ -536,6 +560,7 @@ class DbFilter:
         cancellation: QueryCancellation | None = None,
     ) -> list[dict[str, Any]]:
         """Return matching video records with stable per-library identity."""
+        matching_started = perf_counter()
         if cancellation is not None:
             cancellation.raise_if_cancelled()
         self.validate_media_databases(filters)
@@ -551,7 +576,7 @@ class DbFilter:
                 self._normalize_path(str(path)) for path in values if path
             )
 
-        match_sql, match_params = self.build_query(criteria)
+        match_sql, match_params = self.build_query(criteria, include_video_fields=True)
         matches: list[dict[str, Any]] = []
         seen_databases: set[tuple[str, str]] = set()
 
@@ -590,37 +615,15 @@ class DbFilter:
                     else nullcontext()
                 )
                 with connection_scope:
-                    matched_paths = [
-                        self.path_utils.normalize_path(row[0])
-                        for row in connection.execute(
-                            match_sql, match_params
-                        ).fetchall()
-                        if row[0]
-                        and self._is_same_or_descendant(
-                            self._normalize_path(str(row[0])), root
-                        )
-                        and (
-                            not media_filters
-                            or any(
-                                self._is_same_or_descendant(
-                                    self._normalize_path(str(row[0])), media_root
-                                )
-                                for media_root in media_filters
-                            )
-                        )
-                    ]
-                    if not matched_paths:
-                        continue
-                    if cancellation is not None:
-                        cancellation.raise_if_cancelled()
-                    records = connection.execute(
-                        """
-                        SELECT id, file_path, title, last_played, qty_played
-                        FROM media_file
-                        WHERE file_path IN (SELECT unnest(?::VARCHAR[]))
-                        """,
-                        (matched_paths,),
-                    ).fetchall()
+                    record_query_started = perf_counter()
+                    records = connection.execute(match_sql, match_params).fetchall()
+                    logger.debug(
+                        "DbFilter matching-video full-record query: db=%s "
+                        "records=%d elapsed_ms=%.3f",
+                        normalized_db_path,
+                        len(records),
+                        (perf_counter() - record_query_started) * 1000,
+                    )
             except Exception:
                 if cancellation is None or not cancellation.cancelled:
                     logger.exception(
@@ -632,10 +635,24 @@ class DbFilter:
                 connection.close()
 
             configured_root_path = Path(self.path_utils.normalize_path(configured_root))
+            record_processing_started = perf_counter()
+            matches_before_records = len(matches)
+            in_scope_records = 0
             for media_id, file_path, title, last_played, qty_played in records:
                 if cancellation is not None:
                     cancellation.raise_if_cancelled()
-                normalized_file_path = self.path_utils.normalize_path(file_path)
+                if not file_path:
+                    continue
+                normalized_file_path = self.path_utils.normalize_path(str(file_path))
+                file_path_identity = self.path_utils.path_identity(normalized_file_path)
+                if not self._is_same_or_descendant(file_path_identity, root):
+                    continue
+                if media_filters and not any(
+                    self._is_same_or_descendant(file_path_identity, media_root)
+                    for media_root in media_filters
+                ):
+                    continue
+                in_scope_records += 1
                 if (
                     media_id is None
                     or Path(normalized_file_path).suffix.casefold()
@@ -660,9 +677,18 @@ class DbFilter:
                         "status": "exists",
                     }
                 )
+            logger.debug(
+                "DbFilter matching-video record processing: records=%d "
+                "in_scope_records=%d videos=%d elapsed_ms=%.3f",
+                len(records),
+                in_scope_records,
+                len(matches) - matches_before_records,
+                (perf_counter() - record_processing_started) * 1000,
+            )
 
         if cancellation is not None:
             cancellation.raise_if_cancelled()
+        sort_started = perf_counter()
         if sort_option == "a_z":
             matches.sort(
                 key=lambda row: (
@@ -705,4 +731,16 @@ class DbFilter:
             )
         else:
             matches.sort(key=lambda row: str(row["file_path"]).casefold())
+        logger.debug(
+            "DbFilter matching-video Python sort: sort_option=%s videos=%d "
+            "elapsed_ms=%.3f",
+            sort_option,
+            len(matches),
+            (perf_counter() - sort_started) * 1000,
+        )
+        logger.debug(
+            "DbFilter matching-videos complete: videos=%d elapsed_ms=%.3f",
+            len(matches),
+            (perf_counter() - matching_started) * 1000,
+        )
         return matches

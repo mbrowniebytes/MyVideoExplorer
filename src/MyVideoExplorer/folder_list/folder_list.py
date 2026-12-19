@@ -134,6 +134,7 @@ class FolderList(QWidget, ThemableMixin):
         self.header.clear_filter_clicked.connect(self._on_clear_filter)
         self.header.enqueue_playlist_requested.connect(self.enqueue_playlist_requested)
         self.header.sort_changed.connect(self.folder_sort_changed)
+        self.header.sort_order_changed.connect(self._on_sort_order_changed)
         self.header.forward_clicked.connect(self._on_forward_folder_clicked)
         self.header.random_clicked.connect(self._on_random_folder_clicked)
         self.media_nav_search.search_requested.connect(self.media_nav_search_requested)
@@ -377,8 +378,13 @@ class FolderList(QWidget, ThemableMixin):
             get_icon_func=self._get_icon_for_path,
             on_complete=_on_populate_complete,
             sort_option=str(self.header.sort_combo.currentData() or "default"),
+            sort_order=str(self.header.sort_order_combo.currentData() or "asc"),
         )
         return self.folder_list_view.folder_paths()
+
+    def _on_sort_order_changed(self, _sort_order: str) -> None:
+        if self._filtered_items:
+            self.populate_view(self._filtered_items)
 
     def _get_icon_for_path(self, path: str) -> str:
         if not self.settings:

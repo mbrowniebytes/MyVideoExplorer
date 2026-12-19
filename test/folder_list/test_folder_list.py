@@ -46,6 +46,34 @@ class TestFolderList:
         assert folder_list._container.layout().itemAt(1).widget() is folder_list.header
         assert folder_list.media_nav_search_box.objectName() == "media_nav_search_box"
 
+    def test_sort_order_change_should_reverse_cached_folders_without_sort_change(
+        self, folder_list
+    ):
+        folder_list.update_folder_list_by_items(
+            [
+                FileUtilModel(type="dir", name="Zulu", full_path="/root/Zulu"),
+                FileUtilModel(type="dir", name="Alpha", full_path="/root/Alpha"),
+            ]
+        )
+        sort_changes = []
+        folder_list.folder_sort_changed.connect(sort_changes.append)
+        assert folder_list.folder_list_view.folder_paths() == [
+            "/root/Alpha",
+            "/root/Zulu",
+        ]
+
+        folder_list.header.sort_order_combo.setCurrentIndex(
+            folder_list.header.sort_order_combo.findData(
+                "desc", Qt.ItemDataRole.UserRole
+            )
+        )
+
+        assert folder_list.folder_list_view.folder_paths() == [
+            "/root/Zulu",
+            "/root/Alpha",
+        ]
+        assert sort_changes == []
+
     def test_quick_search_enables_and_clearing_disables_clear_button(self, folder_list):
         assert not folder_list.clear_filter_button.isEnabled()
 

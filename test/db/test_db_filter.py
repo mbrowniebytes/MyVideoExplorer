@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from unittest.mock import MagicMock
 
 import duckdb
@@ -42,6 +43,7 @@ def test_build_query_empty():
     sql, params = db_filter.build_query([])
     assert "SELECT file_path FROM media_file" in sql
     assert "WHERE" not in sql
+    assert "ORDER BY" not in sql
     assert params == []
 
 
@@ -210,9 +212,130 @@ def test_filter_all_empty_filters(test_media_db):
 
     assert len(results) == 3
     names = [r.name for r in results]
-    assert "The Matrix (1999)" in names
-    assert "Inception (2010)" in names
-    assert "The Godfather (1972)" in names
+    assert names == [
+        "Inception (2010)",
+        "The Godfather (1972)",
+        "The Matrix (1999)",
+    ]
+
+
+def test_matching_videos_should_sort_by_path_after_query(test_media_db):
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+
+    videos = DbFilter(settings).matching_videos([])
+
+    assert [video["file_path"] for video in videos] == [
+        "/media/movies/Inception (2010)/inception.mkv",
+        "/media/movies/The Godfather (1972)/godfather.mp4",
+        "/media/movies/The Matrix (1999)/matrix.mp4",
+    ]
+
+
+def test_matching_videos_should_scope_records_to_configured_root(test_media_db):
+    with duckdb.connect(test_media_db.as_posix()) as connection:
+        connection.execute(
+            """
+            INSERT INTO media_file (id, media_path, file_path, type, title)
+            VALUES (4, '/media/other', '/media/other/outside.mkv', 'movie', 'Outside')
+            """
+        )
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+
+    videos = DbFilter(settings).matching_videos([])
+
+    assert len(videos) == 3
+    assert all(video["file_path"].startswith("/media/movies/") for video in videos)
+
+
+def test_matching_videos_should_respect_media_filter(test_media_db):
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+
+    videos = DbFilter(settings).matching_videos(
+        [{"filter": "media", "value": "/media/movies/Inception (2010)"}]
+    )
+
+    assert [video["title"] for video in videos] == ["Inception"]
+
+
+def test_matching_videos_should_apply_sql_criteria(test_media_db):
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+
+    videos = DbFilter(settings).matching_videos(
+        [{"filter": "genre", "value": "Sci-Fi"}]
+    )
+
+    assert [video["title"] for video in videos] == ["Inception", "The Matrix"]
+
+
+@pytest.mark.parametrize(
+    ("sort_option", "expected_titles"),
+    [
+        ("default", ["Inception", "The Godfather", "The Matrix"]),
+        ("a_z", ["Inception", "The Godfather", "The Matrix"]),
+        ("z_a", ["The Matrix", "The Godfather", "Inception"]),
+        ("last_played", ["Inception", "The Matrix", "The Godfather"]),
+        ("qty_played", ["Inception", "The Matrix", "The Godfather"]),
+    ],
+)
+def test_matching_videos_for_sort_options_should_keep_expected_order(
+    test_media_db, sort_option, expected_titles
+):
+    with duckdb.connect(test_media_db.as_posix()) as connection:
+        connection.execute(
+            """
+            UPDATE media_file
+            SET last_played = CASE id
+                    WHEN 1 THEN TIMESTAMPTZ '2023-01-01 00:00:00+00'
+                    WHEN 2 THEN TIMESTAMPTZ '2024-01-01 00:00:00+00'
+                    ELSE NULL
+                END,
+                qty_played = CASE id
+                    WHEN 1 THEN 5
+                    WHEN 2 THEN 5
+                    ELSE 3
+                END
+            """
+        )
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+
+    videos = DbFilter(settings).matching_videos([], sort_option=sort_option)
+
+    assert [video["title"] for video in videos] == expected_titles
+
+
+def test_filter_stages_should_log_durations_and_result_counts(test_media_db, caplog):
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+    db_filter = DbFilter(settings)
+
+    with caplog.at_level(logging.DEBUG, logger="MyVideoExplorer.db.db_filter"):
+        folders = db_filter.filter([])
+        videos = db_filter.matching_videos([])
+
+    assert len(folders) == 3
+    assert len(videos) == 3
+    assert "DbFilter folder SQL query:" in caplog.text
+    assert "rows=3" in caplog.text
+    assert "DbFilter folder filtering complete: folders=3" in caplog.text
+    assert "DbFilter matching-video full-record query:" in caplog.text
+    assert "records=3" in caplog.text
+    assert "in_scope_records=3 videos=3" in caplog.text
+    assert (
+        "DbFilter matching-video Python sort: sort_option=default videos=3"
+        in caplog.text
+    )
+    assert "elapsed_ms=" in caplog.text
 
 
 def test_filter_folder_matches_immediate_folder_name_only(test_media_db):

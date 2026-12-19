@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from copy import deepcopy
+from time import perf_counter
 from typing import Any, cast
 
 import shiboken6
@@ -56,6 +58,7 @@ from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 _SHOW_ALL_FILTER_LABEL = "- Select a Filter (Showing All) -"
 _SHOW_ALL_GROUPS_LABEL = "- All Groups -"
+logger = logging.getLogger(__name__)
 
 
 class FolderFilters(QWidget, ThemableMixin):
@@ -652,20 +655,37 @@ class FolderFilters(QWidget, ThemableMixin):
                 )
             )
 
+        ranking_started = perf_counter()
         ranks = {
             self.db_filter.path_utils.path_identity(str(video["file_path"])): index
             for index, video in enumerate(matching_videos)
         }
+        folder_ranks: dict[str, int] = {}
+        for file_path, rank in ranks.items():
+            folder_path = self.db_filter.path_utils.parent(file_path)
+            while True:
+                folder_identity = self.db_filter.path_utils.path_identity(folder_path)
+                current_rank = folder_ranks.get(folder_identity)
+                if current_rank is None or rank < current_rank:
+                    folder_ranks[folder_identity] = rank
+                parent_path = self.db_filter.path_utils.parent(folder_path)
+                if parent_path == folder_path:
+                    break
+                folder_path = parent_path
+
+        ranked_folder_count = 0
         for folder in results:
             folder_path = self.db_filter.path_utils.path_identity(folder.full_path)
-            matching_ranks = [
-                rank
-                for file_path, rank in ranks.items()
-                if self.db_filter.path_utils.is_same_or_descendant(
-                    file_path, folder_path
-                )
-            ]
-            folder.sort_index = min(matching_ranks) if matching_ranks else None
+            folder.sort_index = folder_ranks.get(folder_path)
+            ranked_folder_count += folder_path in folder_ranks
+        logger.debug(
+            "FolderFilters saved-filter folder ranking: videos=%d folders=%d "
+            "ranked_folders=%d elapsed_ms=%.3f",
+            len(matching_videos),
+            len(results),
+            ranked_folder_count,
+            (perf_counter() - ranking_started) * 1000,
+        )
         return results
 
     def _get_saved_filter_sort_context(

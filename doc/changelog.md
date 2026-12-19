@@ -15,6 +15,9 @@
 - media
   - do not show meta section if no movie
   - do not show nfo section if no nfo data
+- media list
+  - optimize sorting
+  - add asc/dec
 - internal:
   - add json msgspec for faster, better defined import/export
   - convert/cast before saving to db

@@ -63,6 +63,12 @@ class TestTheme:
         assert theme.font_size == 18
         assert theme.icon_size == 20
 
+    def test_splitter_style_should_use_wider_lighter_handle(self, theme):
+        qss = theme.splitter_qss()
+
+        assert "background-color: #777777;" in qss
+        assert "width: 3px;" in qss
+
     def test_app_qss_should_include_background_and_font(self, theme):
         qss = theme.app_qss()
         assert "background: #111111" in qss

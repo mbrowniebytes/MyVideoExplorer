@@ -181,6 +181,19 @@ class TestMediaTabs:
         assert tab_bar.font().family() == APP_THEME.font_family
         assert tab_bar.font().pointSize() == APP_THEME.font_size
 
+    def test_app_builder_splitter_creation_should_apply_theme_stylesheet(self, qtbot):
+        window = QMainWindow()
+        qtbot.addWidget(window)
+        builder = AppBuilder(
+            cast(AppContainer, SimpleNamespace()),
+            app=cast(QApplication, QApplication.instance()),
+            window=window,
+        )
+        splitter = builder._create_splitter()
+        qtbot.addWidget(splitter)
+
+        assert splitter.styleSheet() == APP_THEME.splitter_qss()
+
     def test_app_builder_composes_the_lifecycle_owner(self, media_tabs, qtbot):
         window = QMainWindow()
         splitter = QSplitter(Qt.Orientation.Horizontal, window)
