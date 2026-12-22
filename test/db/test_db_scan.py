@@ -57,6 +57,25 @@ class TestDbScanUtil:
         assert retrieved.subfolders_count == 1
         assert retrieved.files_count == 2
 
+    def test_save_stats_failure_should_roll_back_transaction(
+        self, db_util, db_path, monkeypatch
+    ):
+        def failing_save(con, _stats):
+            con.execute("CREATE TABLE transaction_probe (value INTEGER)")
+            raise RuntimeError("forced save failure")
+
+        monkeypatch.setattr(db_util, "_save_stats", failing_save)
+
+        with pytest.raises(RuntimeError, match="forced save failure"):
+            db_util.save_stats({})
+
+        with duckdb.connect(db_path) as con:
+            probe = con.execute(
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_name = 'transaction_probe'"
+            ).fetchone()
+        assert probe is None
+
     def test_save_media_should_insert_records(self, db_util, db_path):
         media_list = [
             {"file_path": "/test/path/video1.mp4", "metadata": {"title": "Movie 1"}},

@@ -7,6 +7,7 @@ import posixpath
 import re
 import sys
 import threading
+import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 from time import sleep
@@ -35,28 +36,18 @@ class _FileUtilLogger(Protocol):
     ) -> None: ...
 
 
-# Pattern for validating media folder paths.
-# Matches printable ASCII characters only (hex 0x20–0x7E), which expands to:
-#   - Spaces (0x20)
-#   - Punctuation: ! " # $ % & ' ( ) * + , - . /
-#   - Digits: 0–9
-#   - More punctuation: : ; < = > ? @
-#   - Uppercase letters: A–Z
-#   - More punctuation: [ \ ] ^ _ `
-#   - Lowercase letters: a–z
-#   - More punctuation: { | } ~
-# In other words: letters (a-zA-Z0-9), digits, spaces, slashes (/ and \), and all
-# standard ASCII punctuation. Rejects null bytes, control characters (0x00–0x1F),
-# and non-ASCII characters (0x80+).
-VALID_PATH_PATTERN = re.compile(r"^[\x20-\x7E]+$")
+# Pattern for the non-empty, host-safe shape of media folder paths.
+# It allows Unicode characters while rejecting C0/C1 controls and DEL.
+# Runtime validation also rejects Unicode surrogate/control categories.
+VALID_PATH_PATTERN = re.compile(r"^[^\x00-\x1F\x7F]+$")
 
 
 def validate_path(path: str) -> tuple[bool, str]:
     """Validate a media folder path for OS-safe characters.
 
     Unlike name validation, paths are allowed to contain slashes and backslashes.
-    This function rejects empty paths, paths with control characters, and paths
-    with characters outside the printable ASCII range.
+    This function rejects empty paths and filesystem control characters while
+    allowing international and non-ASCII path names.
 
     Args:
         path: The path string to validate.
@@ -69,8 +60,14 @@ def validate_path(path: str) -> tuple[bool, str]:
     if not VALID_PATH_PATTERN.fullmatch(path):
         return (
             False,
-            "Path contains invalid characters. Only printable ASCII characters are allowed.",
+            "Path contains invalid characters or control characters.",
         )
+    for character in path:
+        if unicodedata.category(character) in {"Cc", "Cs"}:
+            return (
+                False,
+                "Path contains invalid characters or control characters.",
+            )
     return True, ""
 
 

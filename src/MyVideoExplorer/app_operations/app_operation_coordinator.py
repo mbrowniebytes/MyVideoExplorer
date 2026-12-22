@@ -157,7 +157,7 @@ class AppOperationCoordinator(QObject):
 
     @staticmethod
     def _build_filtered_playlist_paths(
-        db_filter: Any,
+        db_filter: MatchingVideoFilter,
         media_nav_search_service: MediaNavSearch,
         filters: Sequence[FilterCriterion],
         folder_order: dict[str, int],

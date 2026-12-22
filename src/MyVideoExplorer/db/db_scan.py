@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import duckdb
 
 from MyVideoExplorer.db import db_migrations, db_query
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.db_transaction import transaction
 from MyVideoExplorer.db.models.media_path_stats import MediaPathStats
 from MyVideoExplorer.lang.lang_loader import LangLoader
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
@@ -153,19 +155,13 @@ class DbScanUtil:
     def _init_db(self):
         db_migrations.DbMigrations(self.db_path).run_migrations()
 
-    def _run_in_transaction(self, operation):
-        con = duckdb.connect(self.db_path)
-        try:
-            con.begin()
-            result = operation(con)
-            con.commit()
-            return result
-        except Exception:
-            con.rollback()
-            logger.exception("DuckDB transaction failed for %s", self.db_path)
-            raise
-        finally:
-            con.close()
+    def _run_in_transaction(
+        self,
+        operation: Callable[[duckdb.DuckDBPyConnection], Any],
+    ) -> Any:
+        with duckdb.connect(self.db_path) as con:
+            with transaction(con, db_name=self.db_path):
+                return operation(con)
 
     def save_stats(self, stats: dict[str, Any], progress_callback=None):
         if progress_callback is not None:

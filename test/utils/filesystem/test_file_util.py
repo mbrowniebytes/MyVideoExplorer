@@ -251,6 +251,10 @@ def test_validate_path_accepts_valid_paths():
     assert validate_path("C:\\My Videos") == (True, "")
     # Path with special characters
     assert validate_path("C:\\Media (2024)") == (True, "")
+    # International Unicode paths
+    assert validate_path("C:\\Médias\\Cinéma") == (True, "")
+    assert validate_path("/媒体/動画") == (True, "")
+    assert validate_path("/مكتبة/أفلام") == (True, "")
 
 
 def test_validate_path_rejects_control_characters():
@@ -309,6 +313,8 @@ def test_valid_path_pattern():
     assert VALID_PATH_PATTERN.fullmatch("C:\\Media\\Movies")
     assert VALID_PATH_PATTERN.fullmatch("/home/user/media")
     assert VALID_PATH_PATTERN.fullmatch("C:/Media/Movies")
+    assert VALID_PATH_PATTERN.fullmatch("/媒体/動画")
+    assert VALID_PATH_PATTERN.fullmatch("C:\\Médias\\Cinéma")
 
     # Invalid patterns - control characters
     assert VALID_PATH_PATTERN.fullmatch("C:\\Media\x00Movies") is None

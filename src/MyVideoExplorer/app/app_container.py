@@ -30,6 +30,9 @@ from MyVideoExplorer.media_info_tabs.media_info_tabs import MediaInfoTabs
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_state import DEFAULTS_APP_FILE, SETTINGS_APP_FILE
+from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    interrupt_background_workers,
+)
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
@@ -71,6 +74,10 @@ class AppContainer:
 
     def _initialize(self, window: QMainWindow) -> None:
         self.window = window
+        self._initialize_runtime_services()
+        self._initialize_feature_components(window)
+
+    def _initialize_runtime_services(self) -> None:
         # Load saved log level using the shared startup logger instance.
         log_util = LogUtil.get_default().configure("error")
         self.log_util = log_util  # Set early so available even if initialization fails
@@ -109,6 +116,7 @@ class AppContainer:
             self.log_util.error(f"Error initializing Settings: {e}")
             raise
 
+    def _initialize_feature_components(self, window: QMainWindow) -> None:
         try:
             self.json_util = JsonUtil(self.log_util)
             self.nfo_parse_util = NfoParseUtil(self.file_util, self.log_util)
@@ -296,6 +304,7 @@ class AppContainer:
             self.close_scan_workers,
             self.close_filter_query_worker,
             self.close_operation_workers,
+            self.close_settings_workers,
         ]
         image_list = getattr(self, "image_list", None)
         if image_list is not None:
@@ -317,6 +326,14 @@ class AppContainer:
         filters = getattr(self, "folder_nav_filters", None)
         if filters is not None:
             filters.cancel_active_filter_query()
+
+    def close_settings_workers(self) -> None:
+        """Cancel retained settings workers before releasing application resources."""
+        overdue = interrupt_background_workers()
+        if overdue:
+            raise RuntimeError(
+                f"{len(overdue)} settings worker(s) exceeded shutdown timeout"
+            )
 
     def resize_window(
         self,

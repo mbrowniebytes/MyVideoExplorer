@@ -12,6 +12,7 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings import settings_worker_lifecycle
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_worker_lifecycle import (
+    interrupt_background_workers,
     retain_background_worker,
 )
 
@@ -87,3 +88,20 @@ class _InterruptibleWorker(QThread):
         while not self.isInterruptionRequested():
             self.msleep(5)
         self.interruption_seen.set()
+
+
+def test_interrupt_should_wait_for_running_worker(qtbot):
+    release = threading.Event()
+    worker = _HeldWorker(release)
+    retain_background_worker(worker)
+    worker.start()
+    qtbot.waitUntil(worker.started_event.is_set)
+
+    overdue = interrupt_background_workers(timeout_ms=50)
+
+    assert overdue == (worker,)
+    assert worker.isRunning()
+
+    release.set()
+    qtbot.waitUntil(lambda: not worker.isRunning())
+    qtbot.waitUntil(lambda: worker not in settings_worker_lifecycle._ACTIVE_WORKERS)

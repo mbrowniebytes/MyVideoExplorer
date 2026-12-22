@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -128,7 +127,7 @@ class FilterCriteriaDialog(QDialog):
         self._is_visible = is_visible
         self.lang = lang or LangEn()
 
-        self._name_edit: QLineEdit | None = None
+        self._name_edit: NameWidget | None = None
         self._filter_table: FolderFilterTable | None = None
         self._criteria_type_combo: QComboBox | None = None
         self._sort_combo: SelectComboBox | None = None
