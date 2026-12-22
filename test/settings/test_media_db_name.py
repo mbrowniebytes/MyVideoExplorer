@@ -168,6 +168,31 @@ def test_section_rename_db_file_if_needed(tmp_path, monkeypatch, qtbot):
     assert config["_previous_label"] == "NewSection"
 
 
+def test_media_section_required_fields_show_and_clear_outline(qtbot):
+    section = SettingsMediaFolderBrowserSection(
+        media_config={"label": "Movies", "path": "/movies"},
+        get_db_path_callback=lambda config, label_override=None: "db/media.db",
+        file_util=MagicMock(),
+        nfo_util=MagicMock(),
+    )
+    qtbot.addWidget(section)
+
+    section.set_required_field_errors(True)
+    section.label_edit.clear()
+    section.folder_edit.clear()
+
+    assert section.label_edit.property("validation_error") is True
+    assert section.folder_edit.property("validation_error") is True
+
+    section.label_edit.setText("Movies")
+    assert section.label_edit.property("validation_error") is False
+    assert section.folder_edit.property("validation_error") is True
+
+    section.folder_edit.setText("/movies")
+    assert section.folder_edit.property("validation_error") is False
+    section.set_required_field_errors(False)
+
+
 def test_section_rename_db_file_should_preserve_existing_target(
     tmp_path, monkeypatch, qtbot
 ):

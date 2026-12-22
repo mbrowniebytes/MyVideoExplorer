@@ -1,9 +1,37 @@
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLayout, QLineEdit, QVBoxLayout, QWidget
+
+from MyVideoExplorer.theme.theme import APP_THEME
 
 
 class UIUtils:
+    def set_error_border(self, widget: QLineEdit, enabled: bool) -> None:
+        """Apply or remove the shared validation border without losing local styles."""
+        original_style_property = "_ui_utils_validation_original_style"
+        style_saved_property = "_ui_utils_validation_style_saved"
+        widget.setProperty("validation_error", enabled)
+
+        if enabled:
+            if not widget.property(style_saved_property):
+                widget.setProperty(original_style_property, widget.styleSheet())
+                widget.setProperty(style_saved_property, True)
+            original_style = str(widget.property(original_style_property) or "")
+            error_style = (
+                "QLineEdit { border: 2px solid "
+                f"{APP_THEME.config.color_input_error_border}; }}"
+            )
+            widget.setStyleSheet(
+                f"{original_style}\n{error_style}" if original_style else error_style
+            )
+            return
+
+        if widget.property(style_saved_property):
+            original_style = str(widget.property(original_style_property) or "")
+            widget.setStyleSheet(original_style)
+            widget.setProperty(original_style_property, None)
+            widget.setProperty(style_saved_property, False)
+
     def apply_compact_layout(
         self, widget: QWidget, layout_type: type[QLayout] = QVBoxLayout
     ) -> QLayout:

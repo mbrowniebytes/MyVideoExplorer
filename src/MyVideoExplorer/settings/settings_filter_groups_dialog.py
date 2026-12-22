@@ -240,7 +240,7 @@ class SettingsFilterGroupsDialog(QDialog):
         self._show_add_group_input(name_edit, ok_btn, cancel_btn)
 
     def _show_add_group_input(
-        self, name_edit: QLineEdit, ok_btn: ActionButton, cancel_btn: ActionButton
+        self, name_edit: NameWidget, ok_btn: ActionButton, cancel_btn: ActionButton
     ) -> None:
         """Show the add group input in the footer area."""
         # Find the footer layout (last layout in the main layout)
@@ -269,6 +269,8 @@ class SettingsFilterGroupsDialog(QDialog):
         def on_create() -> None:
             new_name = name_edit.text().strip()
             if not new_name:
+                name_edit.set_validation_error()
+                name_edit.setFocus()
                 QMessageBox.warning(
                     self,
                     self.lang.ui.settings.filter_groups.invalid_name,
@@ -279,6 +281,7 @@ class SettingsFilterGroupsDialog(QDialog):
                 self.state.create_filter_group(new_name)
                 self._refresh_list()
             except ValueError as e:
+                name_edit.set_validation_error(str(e))
                 QMessageBox.warning(
                     self, self.lang.ui.settings.filter_groups.create_failed, str(e)
                 )
@@ -367,7 +370,7 @@ class SettingsFilterGroupsDialog(QDialog):
         edit_layout.setContentsMargins(2, 0, 2, 0)
         edit_layout.setSpacing(4)
 
-        line_edit = QLineEdit(edit_widget)
+        line_edit = NameWidget(edit_widget)
         line_edit.setText(current_name)
         line_edit.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size - 4))
         line_edit.returnPressed.connect(lambda: self._commit_inline_edit())
@@ -421,6 +424,9 @@ class SettingsFilterGroupsDialog(QDialog):
 
         new_name = line_edit.text().strip()
         if not new_name:
+            if isinstance(line_edit, NameWidget):
+                line_edit.set_validation_error()
+                line_edit.setFocus()
             QMessageBox.warning(
                 self,
                 self.lang.ui.settings.filter_groups.invalid_name,
@@ -452,6 +458,8 @@ class SettingsFilterGroupsDialog(QDialog):
                 self._editing_group_id = None
                 self._refresh_list()
             except ValueError as e:
+                if isinstance(line_edit, NameWidget):
+                    line_edit.set_validation_error(str(e))
                 QMessageBox.warning(
                     self, self.lang.ui.settings.filter_groups.rename_failed, str(e)
                 )

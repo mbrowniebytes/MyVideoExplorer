@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
-    QLineEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -394,12 +393,12 @@ class TagPickerDialog(QDialog):
             self.tag_color_changed.emit(tag, color.name())
 
     def _save_popup_assigned_tag(
-        self, old_name: str, name_edit: QLineEdit, color_button: QToolButton
+        self, old_name: str, name_edit: NameWidget, color_button: QToolButton
     ) -> None:
         new_name = name_edit.text().strip()
         is_valid, error_msg = validate_tag_name(new_name)
         if not is_valid:
-            name_edit.setToolTip(error_msg)
+            name_edit.set_validation_error(error_msg)
             return
 
         if any(
@@ -407,7 +406,7 @@ class TagPickerDialog(QDialog):
             and item["tag"].casefold() != old_name.casefold()
             for item in self._all_catalog_tags
         ):
-            name_edit.setToolTip("Enter a unique tag name.")
+            name_edit.set_validation_error("Enter a unique tag name.")
             return
 
         color = str(color_button.property("tag_color"))
@@ -440,7 +439,7 @@ class TagPickerDialog(QDialog):
         tag = self.new_tag_edit.text().strip()
         is_valid, error_msg = validate_tag_name(tag)
         if not is_valid:
-            self.new_tag_edit.setToolTip(error_msg)
+            self.new_tag_edit.set_validation_error(error_msg)
             return
         self.tag_created.emit(tag)
 

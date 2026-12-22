@@ -117,6 +117,10 @@ def test_get_selected_group_id_raises_when_load_failed(qtbot):
 def test_on_save_blocked_without_name(dialog, qtbot):
     dialog._on_save()
     assert dialog.result() != 1  # rejected (no accept)
+    assert dialog._name_edit.property("validation_error") is True
+
+    dialog._name_edit.setText("Named Filter")
+    assert dialog._name_edit.property("validation_error") is False
 
 
 def test_on_save_emits_saved_signal(dialog, qtbot):

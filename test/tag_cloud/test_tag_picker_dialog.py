@@ -65,6 +65,18 @@ def test_tag_picker_dialog_set_data_and_signals(qtbot, monkeypatch):
     tag_created.assert_called_with("SciFi")
 
 
+def test_tag_picker_empty_name_shows_validation_outline(qtbot):
+    dialog = TagPickerDialog()
+    qtbot.addWidget(dialog)
+    assert dialog.new_tag_edit is not None
+
+    dialog._on_create_and_add()
+
+    assert dialog.new_tag_edit.property("validation_error") is True
+    dialog.new_tag_edit.setText("SciFi")
+    assert dialog.new_tag_edit.property("validation_error") is False
+
+
 @pytest.mark.parametrize(
     ("attr", "flag"),
     [

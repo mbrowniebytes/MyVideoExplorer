@@ -198,7 +198,7 @@ class FolderFilters(QWidget, ThemableMixin):
         )
         self.clear_search_button.setFixedWidth(40)
         self.clear_search_button.setEnabled(False)
-        self.clear_search_button.clicked.connect(self._clear_search)
+        self.clear_search_button.clicked.connect(self._clear_filter)
 
     def _build_filter_criteria_button(self) -> None:
         self.filter_criteria_button = self._make_tool_button(
@@ -501,9 +501,15 @@ class FolderFilters(QWidget, ThemableMixin):
         """Enable clear button only when search text exists."""
         self.clear_search_button.setEnabled(bool(text.strip()))
 
-    def _clear_search(self) -> None:
-        """Clear the saved filters combo search text."""
-        line_edit = self.saved_filters_combo.lineEdit()
+    def _clear_filter(self) -> None:
+        """Clear the saved filter selection, criteria, and combo search text."""
+        combo = self.saved_filters_combo
+        if combo.currentIndex() == 0:
+            self._load_saved_filter(0)
+        else:
+            combo.setCurrentIndex(0)
+
+        line_edit = combo.lineEdit()
         if line_edit is not None:
             line_edit.clear()
             line_edit.setFocus()

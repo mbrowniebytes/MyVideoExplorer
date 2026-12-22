@@ -30,6 +30,7 @@ from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
+from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
@@ -62,6 +63,8 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.media_config = media_config
+        self._ui_utils = UIUtils()
+        self._required_field_validation_active = False
         self.get_db_path_callback = get_db_path_callback
         self.file_util = file_util
         self.nfo_util = nfo_util
@@ -98,6 +101,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.label_edit.setText(self.media_config.get("label", ""))
         self.label_edit.setPlaceholderText("Media Name")
         self.label_edit.textChanged.connect(self._refresh_scan_button_state)
+        self.label_edit.textChanged.connect(self._refresh_required_field_error_state)
         self.label_edit.editingFinished.connect(
             lambda: self.config_changed.emit(
                 self.media_config, "label", self.label_edit.text()
@@ -193,6 +197,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.folder_edit = QLineEdit(self.media_config["path"], parent=self)
         self.folder_edit.setPlaceholderText("Media Path")
         self.folder_edit.textChanged.connect(self._refresh_scan_button_state)
+        self.folder_edit.textChanged.connect(self._refresh_required_field_error_state)
         self.folder_edit.editingFinished.connect(
             lambda: self.config_changed.emit(
                 self.media_config, "path", self.folder_edit.text()
@@ -333,6 +338,25 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         """Update whether this folder can be scanned from the settings UI."""
         self._scan_allowed = enabled
         self._refresh_scan_button_state()
+
+    def set_required_field_errors(self, enabled: bool) -> None:
+        """Show validation borders for any missing required media fields."""
+        self._required_field_validation_active = enabled
+        if enabled:
+            self._refresh_required_field_error_state()
+            return
+        self._ui_utils.set_error_border(self.label_edit, False)
+        self._ui_utils.set_error_border(self.folder_edit, False)
+
+    def _refresh_required_field_error_state(self, _text: str = "") -> None:
+        if not self._required_field_validation_active:
+            return
+        self._ui_utils.set_error_border(
+            self.label_edit, not bool(self.label_edit.text().strip())
+        )
+        self._ui_utils.set_error_border(
+            self.folder_edit, not bool(self.folder_edit.text().strip())
+        )
 
     def _rename_db_file_if_needed(self, media_config: dict[str, Any]) -> None:
         previous_label = str(media_config.get("_previous_label", "")).strip()

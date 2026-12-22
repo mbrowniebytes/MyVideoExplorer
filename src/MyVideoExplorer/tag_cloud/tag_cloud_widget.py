@@ -608,7 +608,7 @@ class TagCloudWidget(QWidget):
     def _save_edit(
         self,
         tag: dict[str, Any],
-        name_edit: QLineEdit,
+        name_edit: NameWidget,
         color_button: QToolButton,
         chip: QWidget,
         *,
@@ -618,7 +618,7 @@ class TagCloudWidget(QWidget):
         is_valid, error_msg = validate_tag_name(new_name)
         if not is_valid:
             self.report_operation_error(error_msg)
-            name_edit.setToolTip(error_msg)
+            name_edit.set_validation_error(error_msg)
             return
 
         if any(
@@ -626,7 +626,7 @@ class TagCloudWidget(QWidget):
             for current in self._tags
         ):
             self.report_operation_error("Enter a unique tag name.")
-            name_edit.setToolTip("Enter a unique tag name.")
+            name_edit.set_validation_error("Enter a unique tag name.")
             return
 
         original_name = tag["tag"]

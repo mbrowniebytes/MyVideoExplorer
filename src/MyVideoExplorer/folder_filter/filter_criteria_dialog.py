@@ -905,9 +905,12 @@ class FilterCriteriaDialog(QDialog):
         """Shared save/copy validation; emits error UI and returns None when invalid."""
         if not name:
             if self._name_edit is not None:
+                self._name_edit.set_validation_error()
                 self._name_edit.setFocus()
             return None
         if not self._is_valid_name(name):
+            if self._name_edit is not None:
+                self._name_edit.set_validation_error()
             return None
         try:
             group_id = self._get_selected_group_id()

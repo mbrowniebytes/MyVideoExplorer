@@ -929,12 +929,16 @@ class SettingsMediaTab(SettingsBaseTab):
         if self._warn_media_operation_in_progress():
             return False
         # Force apply changes from all browser sections
-        for widget in self.folder_nav_content.findChildren(
+        sections = self.folder_nav_content.findChildren(
             SettingsMediaFolderBrowserSection
-        ):
+        )
+        for widget in sections:
             widget.apply_changes()
 
         errors = self.state.validate_media_configs(self.media_configs)
+        has_errors = isinstance(errors, list) and bool(errors)
+        for widget in sections:
+            widget.set_required_field_errors(has_errors)
         if isinstance(errors, list) and errors:
             QMessageBox.critical(
                 self,

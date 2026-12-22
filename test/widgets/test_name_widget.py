@@ -64,3 +64,22 @@ def test_name_widget_quote_rejection(qtbot):
 
     assert widget.toolTip() != ""
     assert APP_THEME.config.color_input_error_border in widget.styleSheet()
+
+
+def test_name_widget_explicit_validation_error_clears_after_correction(qtbot):
+    """Explicit form validation should show and then clear the shared error outline."""
+    widget = NameWidget()
+    qtbot.add_widget(widget)
+    original_style = "QLineEdit { background-color: rgb(1, 2, 3); }"
+    widget.setStyleSheet(original_style)
+    widget.setText("")
+
+    widget.set_validation_error("A name is required.")
+
+    assert widget.toolTip() == "A name is required."
+    assert APP_THEME.config.color_input_error_border in widget.styleSheet()
+
+    widget.setText("ValidName")
+
+    assert widget.toolTip() == ""
+    assert widget.styleSheet() == original_style

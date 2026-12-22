@@ -514,6 +514,44 @@ class TestFolderNavFilters:
         assert line_edit.text() == ""
         assert not nav_filters.clear_search_button.isEnabled()
 
+    def test_clear_filter_button_clears_active_saved_filter(
+        self, nav_filters, settings_mock
+    ):
+        """Verify clearing an active saved filter resets its criteria and sort state."""
+        settings_mock.settings_data_model.saved_filters = [
+            {
+                "name": "MyFilter",
+                "filters": [{"filter": "Folder", "value": "my_movie"}],
+                "sort_option": "z_a",
+            }
+        ]
+        nav_filters._refresh_saved_filters_combo()
+        combo = nav_filters.saved_filters_combo
+        combo.setCurrentIndex(combo.findData("MyFilter"))
+
+        assert nav_filters.filter_table.collect_filters() == [
+            {"filter": "Folder", "value": "my_movie"}
+        ]
+        assert nav_filters.filter_criteria_button.isEnabled()
+
+        filters_requested = []
+        selection_changes = []
+        sort_options = []
+        nav_filters.filters_requested.connect(lambda: filters_requested.append(True))
+        nav_filters.saved_filter_selection_changed.connect(selection_changes.append)
+        nav_filters.filter_sort_option_changed.connect(sort_options.append)
+
+        nav_filters.clear_search_button.click()
+
+        assert combo.currentIndex() == 0
+        assert combo.lineEdit().text() == ""
+        assert nav_filters.filter_table.collect_filters() == []
+        assert nav_filters.filter_table.rowCount() == 1
+        assert not nav_filters.filter_criteria_button.isEnabled()
+        assert filters_requested == [True]
+        assert selection_changes == [False]
+        assert sort_options == ["default"]
+
     def test_filter_criteria_button_opens_popup_with_criteria_table(self, nav_filters):
         assert nav_filters.filter_criteria_button.toolTip() == "View Filter Criteria"
         assert not nav_filters.filter_criteria_button.icon().isNull()

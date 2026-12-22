@@ -378,7 +378,7 @@ class TagCloudMedia(QWidget):
         is_valid, error_msg = validate_tag_name(tag)
         if not is_valid:
             if self._popup is not None and self._popup.new_tag_edit is not None:
-                self._popup.new_tag_edit.setToolTip(error_msg)
+                self._popup.new_tag_edit.set_validation_error(error_msg)
             return
         existing_tag = next(
             (
