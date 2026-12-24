@@ -173,7 +173,9 @@ class VideoLauncher:
         """Launch a configured player with an ordered list of media files."""
         try:
             if not executable.strip():
-                return launch_outcome.LaunchOutcome(False, "No player executable is configured")
+                return launch_outcome.LaunchOutcome(
+                    False, "No player executable is configured"
+                )
             if not video_paths:
                 return launch_outcome.LaunchOutcome(False, "No videos were supplied")
             player_arguments = parse_player_arguments(arguments)
@@ -304,7 +306,9 @@ class VideoLauncher:
         playlist_path: Path | None = None
         try:
             if not executable.strip():
-                return launch_outcome.LaunchOutcome(False, "No player executable is configured")
+                return launch_outcome.LaunchOutcome(
+                    False, "No player executable is configured"
+                )
             player_name = self._playlist_player_name(executable)
             playlist_path = self._write_playlist(video_paths, player_name)
             self.log_util.info(

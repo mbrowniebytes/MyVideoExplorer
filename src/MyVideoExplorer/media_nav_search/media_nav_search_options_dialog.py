@@ -218,7 +218,9 @@ class MediaNavSearchOptionsDialog(QDialog, ThemableMixin):
 
     @staticmethod
     def _options_dialog_stylesheet() -> str:
-        return APP_THEME.container_qss() + f"""
+        return (
+            APP_THEME.container_qss()
+            + f"""
             QRadioButton {{
                 color: {APP_THEME.text_color};
                 spacing: 8px;
@@ -239,6 +241,7 @@ class MediaNavSearchOptionsDialog(QDialog, ThemableMixin):
                 font-weight: bold;
             }}
             """
+        )
 
     def apply_theme(self) -> None:
         self.setStyleSheet(self._options_dialog_stylesheet())

@@ -29,8 +29,7 @@ class FontUtil:
             (
                 font_file
                 for font_file in fonts_dir.iterdir()
-                if font_file.is_file()
-                and font_file.suffix.lower() in {".ttf", ".otf"}
+                if font_file.is_file() and font_file.suffix.lower() in {".ttf", ".otf"}
             ),
             key=lambda font_file: font_file.name.casefold(),
         )

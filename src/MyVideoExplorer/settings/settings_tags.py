@@ -51,9 +51,7 @@ class SettingsTagsTab(SettingsBaseTab):
         self.state = state
         self.lang = lang
         self.tag_store = tag_store
-        self.tag_cloud_settings = TagCloudSettings(
-            state, tag_store, self, lang=lang
-        )
+        self.tag_cloud_settings = TagCloudSettings(state, tag_store, self, lang=lang)
 
         self._export_worker: SettingsExportWorker | None = None
         self._import_worker: SettingsImportWorker | None = None

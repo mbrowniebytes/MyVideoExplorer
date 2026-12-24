@@ -946,14 +946,19 @@ def test_options_dialog_refreshes_theme_without_losing_search_state(qtbot, monke
 
     selected_text_color = "#ab12cd"
     selected_color = "#12ab34"
-    monkeypatch.setattr(APP_THEME.config, "color_interaction_selected_text", selected_text_color)
+    monkeypatch.setattr(
+        APP_THEME.config, "color_interaction_selected_text", selected_text_color
+    )
     monkeypatch.setattr(APP_THEME.config, "color_interaction_selected", selected_color)
     criteria_changes: list[None] = []
     dialog.criteria_changed.connect(lambda: criteria_changes.append(None))
 
     APP_THEME.refresh_theme(dialog)
 
-    assert f"QRadioButton:checked {{\n                color: {selected_text_color};" in dialog.styleSheet()
+    assert (
+        f"QRadioButton:checked {{\n                color: {selected_text_color};"
+        in dialog.styleSheet()
+    )
     assert f"background-color: {selected_color};" in dialog.styleSheet()
     assert dialog.selected_name_field() == "folder_name"
     assert dialog.selected_person_field() == "director"

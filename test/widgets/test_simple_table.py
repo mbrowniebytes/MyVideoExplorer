@@ -188,9 +188,7 @@ def test_model_update_rows_should_reject_mismatched_schema_before_reset():
     model.modelAboutToBeReset.connect(lambda: reset_events.append(True))
 
     with pytest.raises(ValueError, match="headers and keys"):
-        model.update_rows(
-            [{"value": "after"}], headers=["Value", "Extra"]
-        )
+        model.update_rows([{"value": "after"}], headers=["Value", "Extra"])
 
     assert reset_events == []
     assert model.rowCount() == 1

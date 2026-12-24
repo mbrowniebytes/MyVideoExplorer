@@ -339,9 +339,7 @@ def test_section_labels_should_use_injected_language_without_changing_data_keys(
     actors_section.build([{"order": 1, "name": "Actor A", "role": "Hero"}])
     videos_section.build_videos([{"resolution": "1280x720"}])
 
-    toolbar_definitions = get_media_info_toolbar_section_definitions(
-        "media_info", lang
-    )
+    toolbar_definitions = get_media_info_toolbar_section_definitions("media_info", lang)
     assert (MEDIA_INFO_SECTION_COMMON, "Basics") in toolbar_definitions
     assert (MEDIA_INFO_SECTION_ACTORS, "Cast") in toolbar_definitions
     assert (MEDIA_INFO_SECTION_VIDEOS, "Streams") in toolbar_definitions
@@ -352,18 +350,27 @@ def test_section_labels_should_use_injected_language_without_changing_data_keys(
     assert actors_section.actors_title_widget.label_name.text() == "Cast"
     actor_table = actors_section.actors_table_widget
     assert actor_table is not None
-    assert actor_table.model.headerData(
-        1, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
-    ) == "Performer"
+    assert (
+        actor_table.model.headerData(
+            1, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+        )
+        == "Performer"
+    )
 
     video_table = videos_section.findChild(SimpleTableWidget)
     assert video_table is not None
-    assert video_table.model.headerData(
-        0, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
-    ) == "Frame size"
-    assert video_table.model.data(
-        video_table.model.index(0, 0), Qt.ItemDataRole.DisplayRole
-    ) == "1280x720"
+    assert (
+        video_table.model.headerData(
+            0, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+        )
+        == "Frame size"
+    )
+    assert (
+        video_table.model.data(
+            video_table.model.index(0, 0), Qt.ItemDataRole.DisplayRole
+        )
+        == "1280x720"
+    )
     assert MediaInfoDetailsSection.VIDEO_TABLE_COLUMN_KEYS[0] == "resolution"
 
     toolbar = MediaInfoToolbarWidget(lang)

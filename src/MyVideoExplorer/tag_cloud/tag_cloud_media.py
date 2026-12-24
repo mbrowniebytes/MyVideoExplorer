@@ -330,9 +330,7 @@ class TagCloudMedia(QWidget):
     def _update_catalog_tag(self, old_tag: str, new_tag: dict[str, Any]) -> None:
         store = self.tag_store
         if store is None:
-            self._report_operation_error(
-                self.lang.ui.tag_cloud.tags_database_required
-            )
+            self._report_operation_error(self.lang.ui.tag_cloud.tags_database_required)
             return
         self._persist_catalog_change(
             lambda: store.update_catalog_tag(old_tag, new_tag["tag"], new_tag["color"]),
@@ -444,9 +442,7 @@ class TagCloudMedia(QWidget):
         finally:
             self._suspend_catalog_refresh -= 1
         if not saved:
-            self._report_operation_error(
-                self.lang.ui.tag_cloud.tag_change_save_error
-            )
+            self._report_operation_error(self.lang.ui.tag_cloud.tag_change_save_error)
             return False
         if on_success is not None:
             on_success()

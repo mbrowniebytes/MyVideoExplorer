@@ -152,8 +152,6 @@ class CheckboxComboBox(QObject):
         elif len(selected) == 1:
             summary = selected[0]
         else:
-            summary = self._strings.multi_select_selected.format(
-                count=len(selected)
-            )
+            summary = self._strings.multi_select_selected.format(count=len(selected))
         self._combo.setCurrentIndex(-1)
         self._combo.setEditText(summary)

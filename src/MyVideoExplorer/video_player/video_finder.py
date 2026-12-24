@@ -65,13 +65,17 @@ class VideoFinder:
         directories = [folder]
         while directories:
             if cancel_event is not None and cancel_event.is_set():
-                return recursive_discovery_result.RecursiveDiscoveryResult(status="cancelled")
+                return recursive_discovery_result.RecursiveDiscoveryResult(
+                    status="cancelled"
+                )
             current_directory = directories.pop()
             try:
                 with os.scandir(current_directory) as entries:
                     for entry in entries:
                         if cancel_event is not None and cancel_event.is_set():
-                            return recursive_discovery_result.RecursiveDiscoveryResult(status="cancelled")
+                            return recursive_discovery_result.RecursiveDiscoveryResult(
+                                status="cancelled"
+                            )
                         try:
                             entry_stat = entry.stat(follow_symlinks=False)
                             if stat.S_ISDIR(entry_stat.st_mode):
@@ -104,7 +108,9 @@ class VideoFinder:
                 error=str(first_error),
             )
 
-        return recursive_discovery_result.RecursiveDiscoveryResult(status="complete", videos=ordered_videos)
+        return recursive_discovery_result.RecursiveDiscoveryResult(
+            status="complete", videos=ordered_videos
+        )
 
     def _normalize_discovered_videos(self, videos: list[Path]) -> tuple[str, ...]:
         videos.sort(key=self._video_sort_key)

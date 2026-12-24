@@ -278,9 +278,7 @@ class MediaNavSearchWidget(QWidget):
         if person_field:
             query = options.person_inputs[person_field].text().strip()
             if query:
-                label = self.lang.ui.media_nav_search.search_field_labels[
-                    person_field
-                ]
+                label = self.lang.ui.media_nav_search.search_field_labels[person_field]
                 criteria.append(
                     (
                         f"{label}: {query}",

@@ -62,9 +62,7 @@ class TestVideoPlayer:
         self, video_player, tmp_path
     ):
         with pytest.raises(FileNotFoundError):
-            video_player.video_finder.find_videos_in_folder(
-                str(tmp_path / "missing")
-            )
+            video_player.video_finder.find_videos_in_folder(str(tmp_path / "missing"))
 
     def test_find_videos_in_folder_when_listing_fails_should_raise_error(
         self, video_player, tmp_path, monkeypatch

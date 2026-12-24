@@ -52,6 +52,5 @@ def get_media_info_toolbar_section_definitions(
         MEDIA_INFO_SECTION_ACTORS: media_info_strings.section_actors,
     }
     return [
-        (section_id, labels_by_section_id[section_id])
-        for section_id in section_ids
+        (section_id, labels_by_section_id[section_id]) for section_id in section_ids
     ]

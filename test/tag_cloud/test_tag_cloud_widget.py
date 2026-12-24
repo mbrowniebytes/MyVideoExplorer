@@ -73,8 +73,7 @@ def test_tag_cloud_widget_uses_injected_language_for_copy(qtbot):
         for button in chip.findChildren(QToolButton)
     )
     assert any(
-        button.toolTip() == "Remove Action"
-        for button in chip.findChildren(QToolButton)
+        button.toolTip() == "Remove Action" for button in chip.findChildren(QToolButton)
     )
 
     widget.set_tags(

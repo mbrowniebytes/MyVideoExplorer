@@ -81,12 +81,8 @@ def test_tag_picker_dialog_uses_injected_language_for_copy(qtbot):
 
     assert dialog.lang is lang
     assert dialog.windowTitle() == "Choose labels"
-    assert any(
-        label.text() == "Chosen labels" for label in dialog.findChildren(QLabel)
-    )
-    assert any(
-        label.text() == "Other labels" for label in dialog.findChildren(QLabel)
-    )
+    assert any(label.text() == "Chosen labels" for label in dialog.findChildren(QLabel))
+    assert any(label.text() == "Other labels" for label in dialog.findChildren(QLabel))
     assert dialog.new_tag_edit is not None
     assert dialog.new_tag_edit.placeholderText() == "New label"
     assert dialog.create_button is not None

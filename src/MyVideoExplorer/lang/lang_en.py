@@ -789,7 +789,7 @@ class _TagCloudStrings:
         self.close_tooltip = "Close"
         self.randomize_selection_tooltip = "Randomize selection"
         self.number_of_times_played = "Number of times played"
-        self.change_color_tooltip = "Change {tag} color"
+        self.change_color_tooltip = "Change color for {tag}"
         self.remove_from_media_tooltip = "Remove {tag} from this media"
         self.edit_tag_named_tooltip = "Double-click to edit {tag}"
 

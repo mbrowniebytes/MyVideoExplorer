@@ -101,9 +101,7 @@ class TagCloudWidget(QWidget):
             self.lang.ui.tag_cloud.search_tags_placeholder
         )
         self.sort_combo = SelectComboBox(self)
-        self.sort_combo.addItem(
-            self.lang.ui.tag_cloud.sort_by_name, self.SORT_NAME
-        )
+        self.sort_combo.addItem(self.lang.ui.tag_cloud.sort_by_name, self.SORT_NAME)
         self.sort_combo.addItem(
             self.lang.ui.tag_cloud.sort_by_quantity, self.SORT_QUANTITY
         )
@@ -434,9 +432,7 @@ class TagCloudWidget(QWidget):
         )
         if self.editable:
             label.setToolTip(
-                self.lang.ui.tag_cloud.edit_tag_named_tooltip.format(
-                    tag=tag["tag"]
-                )
+                self.lang.ui.tag_cloud.edit_tag_named_tooltip.format(tag=tag["tag"])
             )
             label.double_clicked.connect(lambda: self._edit_chip(chip, tag))
         layout.addWidget(label)
