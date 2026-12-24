@@ -14,7 +14,7 @@ from MyVideoExplorer.settings.settings_media_db import (
     sanitize_media_label,
     validate_media_label,
 )
-from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils, validate_path
 from MyVideoExplorer.utils.serialization.json_util import JsonUtil
 
 SETTINGS_MEDIA_FILE = Path("cfg") / "settings_media.json"
@@ -109,8 +109,6 @@ def media_settings_payload(state: Any) -> dict[str, Any]:
 
 def validate_media_configs_slice(media_configs: list[dict[str, Any]]) -> list[str]:
     """Validate media folder configs; returns human-readable errors."""
-    from MyVideoExplorer.utils.filesystem.file_util import validate_path
-
     errors: list[str] = []
     seen_names: set[str] = set()
     seen_paths: set[str] = set()

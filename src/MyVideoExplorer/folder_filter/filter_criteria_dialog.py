@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import QModelIndex, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QColor, QFont, QStandardItemModel
@@ -33,6 +33,7 @@ from MyVideoExplorer.db.db_filter_worker import (
     DbFilterWorker,
     retain_db_filter_worker,
 )
+from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
@@ -50,9 +51,6 @@ from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (
 )
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 from MyVideoExplorer.widgets.labels.name_widget import NameWidget
-
-if TYPE_CHECKING:
-    from MyVideoExplorer.db.db_tags import DbTags
 
 logger = logging.getLogger(__name__)
 

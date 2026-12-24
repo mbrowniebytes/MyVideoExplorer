@@ -15,7 +15,7 @@ class FontUtil:
 
         self.log_util.debug(f"__init__ {self.__class__.__name__}")
 
-    def load_custom_fonts(self):
+    def load_custom_fonts(self) -> None:
         """Loads all .ttf and .otf fonts from the specified directory."""
         path_to_fonts = self.file_util.get_resource_path("asset/fonts")
         fonts_dir = Path(path_to_fonts)
@@ -25,8 +25,17 @@ class FontUtil:
 
         self.log_util.debug(f"Loading fonts from: {fonts_dir}")
 
-        loaded_fonts = []
-        for font_file in fonts_dir.glob("*.ttf"):
+        font_files = sorted(
+            (
+                font_file
+                for font_file in fonts_dir.iterdir()
+                if font_file.is_file()
+                and font_file.suffix.lower() in {".ttf", ".otf"}
+            ),
+            key=lambda font_file: font_file.name.casefold(),
+        )
+        loaded_fonts: list[str] = []
+        for font_file in font_files:
             if QFontDatabase.addApplicationFont(str(font_file)) != -1:
                 loaded_fonts.append(font_file.name)
 

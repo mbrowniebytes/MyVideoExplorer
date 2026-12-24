@@ -322,6 +322,10 @@ class TestImageList:
         assert image_list.images == []
         assert image_list.selected_image_index == -1
         assert image_list.selected_image_path == ""
+        image_list.image_list_view.show_empty_state.assert_called_with(
+            "Unable to load images from this folder.\n"
+            "Check that the folder is accessible and try again."
+        )
 
     def test_apply_theme_should_propagate_to_view(self, image_list):
         image_list.apply_theme()

@@ -181,7 +181,7 @@ class CompareTab(SettingsBaseTab):
         filter_layout.setSpacing(10)
 
         self._status_label = QLabel(self.lang.ui.compare.status)
-        self._status_checkbox = CheckboxComboBox(self)
+        self._status_checkbox = CheckboxComboBox(self, lang=self.lang)
         self._status_checkbox.set_items(["missing", "match", "similar"])
         self._status_checkbox.selection_changed.connect(self._on_status_changed)
 

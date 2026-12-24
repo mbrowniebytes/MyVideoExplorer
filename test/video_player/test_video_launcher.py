@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from MyVideoExplorer.video_player.launch_outcome import LaunchOutcome
 from MyVideoExplorer.video_player.video_launcher import (
-    LaunchOutcome,
     VideoLauncher,
     parse_player_arguments,
 )

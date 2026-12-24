@@ -47,6 +47,18 @@ def style_painter_button(button: QToolButton, color: str) -> None:
     )
 
 
-def validate_tag_name(name: str) -> tuple[bool, str]:
+def validate_tag_name(
+    name: str,
+    *,
+    empty_error: str | None = None,
+    invalid_error: str | None = None,
+) -> tuple[bool, str]:
     """Validate a tag name using the shared name validation pattern."""
-    return validate_name(name)
+    is_valid, error = validate_name(name)
+    if is_valid:
+        return is_valid, error
+    if not name.strip() and empty_error is not None:
+        return False, empty_error
+    if invalid_error is not None:
+        return False, invalid_error
+    return False, error

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from random import choice
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
@@ -21,10 +20,6 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
 )
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
-
-if TYPE_CHECKING:
-    from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
-
 
 # Preset definitions: (display_text, tooltip, value_key)
 _QTY_PLAYED_PRESETS = [
@@ -52,7 +47,7 @@ class FilterQtyPlayedWidget(QWidget):
 
     def __init__(
         self,
-        table: FolderFilterTable,
+        table: QWidget,
         readonly: bool = False,
         parent: QWidget | None = None,
     ) -> None:

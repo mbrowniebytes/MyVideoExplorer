@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
@@ -27,8 +28,6 @@ def sanitize_media_label(label: Any) -> str:
 
 def validate_media_label(label: str) -> tuple[bool, str]:
     """Validate a media folder label using the shared name validation."""
-    from MyVideoExplorer.tag_cloud.tag_util import validate_name
-
     return validate_name(label)
 
 

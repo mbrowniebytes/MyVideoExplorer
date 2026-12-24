@@ -10,6 +10,8 @@ from MyVideoExplorer.theme.theme import APP_THEME
 
 
 class ThemableMixin:
+    _theme_hook_mixin = True
+
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         apply_theme = cls.__dict__.get("apply_theme")

@@ -36,6 +36,73 @@ class TestSimpleTable:
         assert simple_table.model.rowCount() == 2
         assert simple_table.model.columnCount() == 2
 
+    @pytest.mark.parametrize(
+        ("cols", "headers", "resize_modes"),
+        [
+            (
+                ["col1"],
+                ["Header 1", "Header 2"],
+                [
+                    QHeaderView.ResizeMode.Stretch,
+                    QHeaderView.ResizeMode.ResizeToContents,
+                ],
+            ),
+            (
+                ["col1"],
+                ["Header 1"],
+                [
+                    QHeaderView.ResizeMode.Stretch,
+                    QHeaderView.ResizeMode.ResizeToContents,
+                ],
+            ),
+            (
+                ["col1", "col2"],
+                ["Header 1"],
+                [QHeaderView.ResizeMode.Stretch],
+            ),
+        ],
+    )
+    def test_initialization_should_reject_mismatched_column_metadata(
+        self, qtbot, cols, headers, resize_modes
+    ):
+        with pytest.raises(ValueError, match="headers, keys, and resize modes"):
+            SimpleTableWidget([], cols, headers, resize_modes)
+
+    def test_update_rows_should_reject_mismatched_resize_modes_before_reset(
+        self, simple_table
+    ):
+        reset_events = []
+        simple_table.model.modelAboutToBeReset.connect(
+            lambda: reset_events.append(True)
+        )
+
+        with pytest.raises(ValueError, match="headers, keys, and resize modes"):
+            simple_table.update_rows(
+                [{"col1": "new1", "col2": "new2"}],
+                resize_modes=[QHeaderView.ResizeMode.Stretch],
+            )
+
+        assert reset_events == []
+        assert simple_table.model.rowCount() == 2
+        assert simple_table.model.data(simple_table.model.index(0, 0)) == "val1a"
+
+    def test_update_rows_should_apply_a_valid_complete_column_schema(
+        self, simple_table
+    ):
+        simple_table.update_rows(
+            [{"new_col": "new value"}],
+            headers=["New header"],
+            cols=["new_col"],
+            resize_modes=[QHeaderView.ResizeMode.Stretch],
+        )
+
+        assert simple_table.model.columnCount() == 1
+        assert simple_table.model.data(simple_table.model.index(0, 0)) == "new value"
+        assert (
+            simple_table.table.horizontalHeader().sectionResizeMode(0)
+            == QHeaderView.ResizeMode.Stretch
+        )
+
     def test_update_rows(self, simple_table):
         new_rows = [{"col1": "new1", "col2": "new2"}]
         simple_table.update_rows(new_rows)
@@ -107,4 +174,25 @@ def test_simple_table_sort_should_ignore_invalid_column():
 
     model.sort(1, Qt.SortOrder.AscendingOrder)
 
+    assert model.data(model.index(0, 0)) == "before"
+
+
+def test_model_initialization_should_reject_mismatched_headers_and_keys():
+    with pytest.raises(ValueError, match="headers and keys"):
+        SimpleTableModel([], ["Header"], [])
+
+
+def test_model_update_rows_should_reject_mismatched_schema_before_reset():
+    model = SimpleTableModel([{"value": "before"}], ["Value"], ["value"])
+    reset_events = []
+    model.modelAboutToBeReset.connect(lambda: reset_events.append(True))
+
+    with pytest.raises(ValueError, match="headers and keys"):
+        model.update_rows(
+            [{"value": "after"}], headers=["Value", "Extra"]
+        )
+
+    assert reset_events == []
+    assert model.rowCount() == 1
+    assert model.columnCount() == 1
     assert model.data(model.index(0, 0)) == "before"

@@ -26,6 +26,7 @@ class SettingsBaseTab(QWidget, ThemableMixin):
         self.log_util = log_util
         self._ui_utils = UIUtils()
         self.is_dirty: bool = False
+        self._save_all_in_progress: bool = False
         self.save_btn: QPushButton | None = None
         self.reset_btn: QPushButton | None = None
 
@@ -108,9 +109,12 @@ class SettingsBaseTab(QWidget, ThemableMixin):
         lang = getattr(self, "lang", None)
         settings_strings = getattr(getattr(lang, "ui", None), "settings", None)
         title = getattr(settings_strings, "save_failed_title", "Settings Save Failed")
+        message_key = (
+            "save_failed_partial" if self._save_all_in_progress else "save_failed"
+        )
         message = getattr(
             settings_strings,
-            "save_failed",
+            message_key,
             "Unable to save settings: {error}",
         )
         QMessageBox.critical(self, title, message.format(error=error))

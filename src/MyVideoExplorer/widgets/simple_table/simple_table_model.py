@@ -16,9 +16,15 @@ class SimpleTableModel(QAbstractTableModel):
         self, rows: list[dict[str, Any]], headers: list[str], cols: list[str]
     ) -> None:
         super().__init__()
+        self._validate_column_schema(headers, cols)
         self._rows: list[dict[str, Any]] = deepcopy(rows)
         self._headers = list(headers)  # human-readable column labels
         self._cols = list(cols)  # keys to access dict values
+
+    @staticmethod
+    def _validate_column_schema(headers: list[str], cols: list[str]) -> None:
+        if len(headers) != len(cols):
+            raise ValueError("Column headers and keys must have matching lengths.")
 
     def rowCount(
         self, parent: QModelIndex | QPersistentModelIndex | None = None
@@ -61,12 +67,15 @@ class SimpleTableModel(QAbstractTableModel):
         headers: list[str] | None = None,
         cols: list[str] | None = None,
     ) -> None:
+        new_headers = list(headers) if headers is not None else self._headers
+        new_cols = list(cols) if cols is not None else self._cols
+        self._validate_column_schema(new_headers, new_cols)
+        new_rows = deepcopy(rows)
+
         self.beginResetModel()
-        self._rows = deepcopy(rows)
-        if headers is not None:
-            self._headers = list(headers)
-        if cols is not None:
-            self._cols = list(cols)
+        self._rows = new_rows
+        self._headers = new_headers
+        self._cols = new_cols
         self.endResetModel()
 
     def sort(

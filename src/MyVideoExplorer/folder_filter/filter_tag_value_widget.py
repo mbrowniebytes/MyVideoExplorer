@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import cast
 
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-if TYPE_CHECKING:
-    from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
-
+from MyVideoExplorer.folder_filter.folder_filter_table_protocol import (
+    FolderFilterTableProtocol,
+)
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.theme.theme import APP_THEME
@@ -29,11 +29,11 @@ class FilterTagValueWidget(QWidget):
 
     def __init__(
         self,
-        table: FolderFilterTable,
+        table: FolderFilterTableProtocol,
         readonly: bool = False,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__(parent or table)
+        super().__init__(parent or cast(QWidget, table))
         self.table = table
         self.readonly = readonly
         self._tags: list[str] = []

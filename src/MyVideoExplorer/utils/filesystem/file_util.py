@@ -5,6 +5,7 @@ import ntpath
 import os
 import posixpath
 import re
+import stat
 import sys
 import threading
 import unicodedata
@@ -15,6 +16,9 @@ from typing import Any, Protocol
 
 from PySide6.QtCore import Qt, QThread
 
+from MyVideoExplorer.utils.filesystem.file_util_directory_listing import (
+    FileUtilDirectoryListing,
+)
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
 from MyVideoExplorer.utils.filesystem.file_util_worker import (
@@ -211,37 +215,101 @@ class FileUtil:
                 return sorted(entries, key=lambda entry: entry.name)
         except OSError as e:
             if self.log_util:
-                self.log_util.error(f"Failed to scan directory {path}: {e}")
+                normalized_path = self.path_utils.normalize_path(path)
+                self.log_util.error(f"Failed to scan directory {normalized_path}: {e}")
             raise
 
-    def list_directory(self, path: str) -> list[FileUtilModel]:
-        """Return direct children for a folder, sorted by name."""
+    def list_directory_result(self, path: str) -> FileUtilDirectoryListing:
+        """Return direct children and preserve directory-listing failures."""
         target = Path(path)
-        if not target.is_dir():
-            return []
+        try:
+            target_stat = target.stat()
+        except FileNotFoundError as error:
+            if self.log_util:
+                normalized_path = self.path_utils.normalize_path(target)
+                self.log_util.error(
+                    f"Directory does not exist {normalized_path}: {error}"
+                )
+            return FileUtilDirectoryListing([], "missing", error)
+        except NotADirectoryError as error:
+            if self.log_util:
+                normalized_path = self.path_utils.normalize_path(target)
+                self.log_util.error(
+                    f"Path is not a directory {normalized_path}: {error}"
+                )
+            return FileUtilDirectoryListing([], "not_directory", error)
+        except OSError as error:
+            if self.log_util:
+                normalized_path = self.path_utils.normalize_path(target)
+                self.log_util.error(
+                    f"Failed to inspect directory {normalized_path}: {error}"
+                )
+            return FileUtilDirectoryListing([], "unreadable", error)
+
+        if not stat.S_ISDIR(target_stat.st_mode):
+            return FileUtilDirectoryListing([], "not_directory")
 
         items: list[FileUtilModel] = []
         try:
             entries = self._scan_directory(target)
-        except OSError:
-            return []
+        except OSError as error:
+            return FileUtilDirectoryListing([], "unreadable", error)
+
+        first_entry_error = None
+        skipped_entry_count = 0
         for entry in entries:
             try:
                 if entry.is_dir(follow_symlinks=False):
                     items.append(self.build_folder_item(entry.path, depth=0))
                 elif entry.is_file(follow_symlinks=False):
                     items.append(self.build_file_item(entry.path, depth=0))
-            except OSError:
+            except OSError as error:
+                if first_entry_error is None:
+                    first_entry_error = error
+                skipped_entry_count += 1
+                if self.log_util:
+                    normalized_path = self.path_utils.normalize_path(entry.path)
+                    self.log_util.error(
+                        f"Failed to inspect directory entry {normalized_path}: {error}"
+                    )
                 continue
-        return items
+
+        status = "partial" if skipped_entry_count else "ok"
+        return FileUtilDirectoryListing(
+            items, status, first_entry_error, skipped_entry_count
+        )
+
+    def list_directory(self, path: str) -> list[FileUtilModel]:
+        """Return direct children for a folder, sorted by name."""
+        return self.list_directory_result(path).items
+
+    def get_child_dirs_result(self, path: str) -> FileUtilDirectoryListing:
+        """Return directory children with the listing status preserved."""
+        result = self.list_directory_result(path)
+        return FileUtilDirectoryListing(
+            [item for item in result.items if item.is_dir],
+            result.status,
+            result.error,
+            result.skipped_entry_count,
+        )
 
     def get_child_dirs(self, path: str) -> list[FileUtilModel]:
         """Return only directory children of a path."""
-        return [item for item in self.list_directory(path) if item.is_dir]
+        return self.get_child_dirs_result(path).items
+
+    def get_child_files_result(self, path: str) -> FileUtilDirectoryListing:
+        """Return file children with the listing status preserved."""
+        result = self.list_directory_result(path)
+        return FileUtilDirectoryListing(
+            [item for item in result.items if item.is_file],
+            result.status,
+            result.error,
+            result.skipped_entry_count,
+        )
 
     def get_child_files(self, path: str) -> list[FileUtilModel]:
         """Return only file children of a path."""
-        return [item for item in self.list_directory(path) if item.is_file]
+        return self.get_child_files_result(path).items
 
     def _get_files_from_path(
         self,

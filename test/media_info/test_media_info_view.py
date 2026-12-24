@@ -55,7 +55,7 @@ class TestMediaInfoView:
         empty_labels = [
             label
             for label in media_info_view.findChildren(QLabel)
-            if label.text() == "No NFO data found"
+            if label.text() == media_info_view.lang.ui.media_info.empty_nfo
         ]
 
         assert len(empty_labels) == 1
@@ -64,6 +64,19 @@ class TestMediaInfoView:
             button.isChecked()
             for button in media_info_view.toolbar_widget.section_toggle_buttons_by_id.values()
         )
+
+    def test_empty_placeholder_should_use_injected_language_text(
+        self, media_info_view
+    ):
+        empty_nfo_text = "Localized empty NFO"
+        media_info_view.lang.ui.media_info.empty_nfo = empty_nfo_text
+
+        media_info_view.clear_nfo()
+
+        placeholder = media_info_view.scroll_content_widget.section_layout.itemAt(
+            0
+        ).widget()
+        assert placeholder.text() == empty_nfo_text
 
     def test_section_build_timer_is_owned_by_view(self, media_info_view):
         assert media_info_view._section_build_timer.parent() is media_info_view
@@ -91,7 +104,7 @@ class TestMediaInfoView:
         empty_labels = [
             label
             for label in media_info_view.findChildren(QLabel)
-            if label.text() == "No NFO data found"
+            if label.text() == media_info_view.lang.ui.media_info.empty_nfo
         ]
         assert media_info_view.movie_info is None
         assert not media_info_view._section_build_timer.isActive()
@@ -139,7 +152,7 @@ class TestMediaInfoView:
         assert media_info_view.scroll_content_widget.section_layout.count() == 1
         assert media_info_view.scroll_content_widget.section_layout.itemAt(
             0
-        ).widget().text() == ("No NFO data found")
+        ).widget().text() == media_info_view.lang.ui.media_info.empty_nfo
 
         media_info_view.build_from_movie_info(mock_nfo_data)
         qtbot.waitUntil(
@@ -150,7 +163,7 @@ class TestMediaInfoView:
         )
 
         assert not any(
-            label.text() == "No NFO data found"
+            label.text() == media_info_view.lang.ui.media_info.empty_nfo
             for label in media_info_view.findChildren(QLabel)
         )
 

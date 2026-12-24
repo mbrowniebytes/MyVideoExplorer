@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtTest import QSignalSpy
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_cloud_media import TagCloudMedia
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
@@ -125,3 +126,36 @@ def test_committed_tag_creation_should_assign_when_snapshot_reload_fails(qtbot):
 
     store.add_catalog_tag.assert_called_once_with("NewTag")
     assert added.count() == 1
+
+
+def test_media_tag_cloud_uses_injected_language_for_copy(qtbot):
+    lang = LangEn()
+    strings = lang.ui.tag_cloud
+    strings.media_tags_title = "Assigned labels"
+    strings.add_tag_accessible_name = "Attach label"
+    strings.sort_by_name = "Label name"
+    strings.sort_by_quantity = "Label count"
+    strings.sort_tags_tooltip = "Order labels"
+    strings.tag_colors_database_required = "A tag database is needed for colors"
+
+    media = TagCloudMedia(lang=lang)
+    qtbot.addWidget(media)
+
+    assert media.lang is lang
+    assert media.title_label.text() == "Assigned labels"
+    assert media.add_button.accessibleName() == "Attach label"
+    assert media.sort_combo.itemText(0) == "Label name"
+    assert media.sort_combo.itemText(1) == "Label count"
+    assert media.sort_combo.toolTip() == "Order labels"
+    assert media.sort_combo.itemData(0) == TagCloudWidget.SORT_NAME
+    assert media.sort_combo.itemData(1) == TagCloudWidget.SORT_QUANTITY
+
+    media._build_popup()
+    assert media._popup is not None
+    assert media._popup.lang is lang
+    assert media._popup.cloud.lang is lang
+
+    media._change_catalog_tag_color("Action", "#00ff00")
+    assert media._popup.operation_status_label.text() == (
+        "A tag database is needed for colors"
+    )

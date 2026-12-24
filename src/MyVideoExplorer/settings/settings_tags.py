@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import QStandardPaths
-from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QMessageBox,
+    QProgressBar,
+    QVBoxLayout,
+    QWidget,
+)
 
 from MyVideoExplorer.app.app_version import (
     __version__ as app_version,
@@ -29,9 +35,6 @@ from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QProgressBar
-
 
 class SettingsTagsTab(SettingsBaseTab):
     """Settings tab for managing tags, with export and import support."""
@@ -48,7 +51,9 @@ class SettingsTagsTab(SettingsBaseTab):
         self.state = state
         self.lang = lang
         self.tag_store = tag_store
-        self.tag_cloud_settings = TagCloudSettings(state, tag_store, self)
+        self.tag_cloud_settings = TagCloudSettings(
+            state, tag_store, self, lang=lang
+        )
 
         self._export_worker: SettingsExportWorker | None = None
         self._import_worker: SettingsImportWorker | None = None
@@ -268,8 +273,6 @@ class SettingsTagsTab(SettingsBaseTab):
         self._import_btn.setEnabled(enabled)
 
     def _show_progress(self, current: int, total: int) -> None:
-        from PySide6.QtWidgets import QProgressBar
-
         if self._progress_bar is None:
             self._progress_bar = QProgressBar(self)
             layout = QVBoxLayout(self)

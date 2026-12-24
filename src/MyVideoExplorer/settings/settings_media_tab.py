@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QFont
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -58,9 +59,6 @@ from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
-
-if TYPE_CHECKING:
-    from PySide6.QtWidgets import QProgressBar
 
 
 class SettingsMediaTab(SettingsBaseTab):
@@ -480,8 +478,6 @@ class SettingsMediaTab(SettingsBaseTab):
         self._on_media_scan_state_changed()
 
     def _show_progress(self, current: int, total: int) -> None:
-        from PySide6.QtWidgets import QProgressBar
-
         if self._progress_bar is None:
             self._progress_bar = QProgressBar(self)
             layout = QVBoxLayout(self)
@@ -924,6 +920,39 @@ class SettingsMediaTab(SettingsBaseTab):
 
         self.highlight_save_button()
 
+    def _rollback_media_db_renames(
+        self,
+        media_configs_before_rename: list[dict[str, Any]],
+        media_configs_in_state_before_save: list[dict[str, Any]],
+    ) -> OSError | ValueError | None:
+        rollback_configs = deepcopy(self.media_configs)
+        for config, original_config in zip(
+            rollback_configs, media_configs_before_rename
+        ):
+            previous_label = str(original_config.get("_previous_label", "")).strip()
+            current_label = str(config.get("label", "")).strip()
+            if previous_label and previous_label != current_label:
+                config["label"] = previous_label
+                config["_previous_label"] = current_label
+
+        rollback_error = None
+        try:
+            self.state.sync_db_file_names(rollback_configs)
+        except (OSError, ValueError) as error:
+            rollback_error = error
+        finally:
+            for config, original_config in zip(
+                self.media_configs, media_configs_before_rename
+            ):
+                original_previous_label = original_config.get("_previous_label")
+                if original_previous_label is None:
+                    config.pop("_previous_label", None)
+                else:
+                    config["_previous_label"] = original_previous_label
+            self.state.media_configs = deepcopy(media_configs_in_state_before_save)
+
+        return rollback_error
+
     def _save_media_settings(self) -> bool:
         """Save only Media tab settings."""
         if self._warn_media_operation_in_progress():
@@ -947,6 +976,8 @@ class SettingsMediaTab(SettingsBaseTab):
             )
             return False
 
+        media_configs_in_state_before_save = deepcopy(self.state.media_configs)
+        media_configs_before_rename = deepcopy(self.media_configs)
         try:
             self.state.sync_db_file_names(self.media_configs)
         except (OSError, ValueError) as exc:
@@ -960,7 +991,22 @@ class SettingsMediaTab(SettingsBaseTab):
         self.state.media_configs = deepcopy(self.media_configs)
         self.state.set_db_enabled(self._db_enabled_draft)
         self.state.scan_media_option = self._scan_media_option_draft
-        if not self._save_with_feedback(self.state.save_media):
+
+        def save_media_with_rollback() -> None:
+            try:
+                self.state.save_media()
+            except OSError as save_error:
+                rollback_error = self._rollback_media_db_renames(
+                    media_configs_before_rename, media_configs_in_state_before_save
+                )
+                if rollback_error is not None:
+                    raise OSError(
+                        f"{save_error} Media database rename rollback also failed: "
+                        f"{rollback_error}"
+                    ) from save_error
+                raise
+
+        if not self._save_with_feedback(save_media_with_rollback):
             return False
         self.reset_save_button()
 

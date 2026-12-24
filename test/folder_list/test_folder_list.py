@@ -476,7 +476,12 @@ class TestFolderList:
 
     def test_help_tooltip(self, folder_list):
         """Verify the help tooltip contains expected information."""
-        # Need to patch settings in the fixture or the test
+        strings = folder_list.lang.ui.folder_list
+        strings.folder = "localized folder"
+        strings.folders = "localized folders"
+        strings.database = "localized database"
+        strings.databases = "localized databases"
+        strings.file_system = "localized file system"
         folder_list.settings.settings_data_model.media_configs = [
             {"label": "M1", "path": "/p1"},
             {"label": "M2", "path": "/p2"},
@@ -486,14 +491,23 @@ class TestFolderList:
         folder_list._update_help_tooltip()
 
         tooltip = folder_list.help_icon.toolTip()
-        assert "Checking 2 media folders" in tooltip
-        assert "Loading from: 2 Databases" in tooltip
+        assert f"Checking 2 media {strings.folders}" in tooltip
+        assert f"Loading from: 2 {strings.databases}" in tooltip
+
+        folder_list.settings.settings_data_model.media_configs = [
+            {"label": "M1", "path": "/p1"}
+        ]
+        folder_list._update_help_tooltip()
+
+        tooltip = folder_list.help_icon.toolTip()
+        assert f"Checking 1 media {strings.folder}" in tooltip
+        assert f"Loading from: 1 {strings.database}" in tooltip
 
         folder_list.settings.settings_data_model.db_enabled.return_value = False
         folder_list._update_help_tooltip()
 
         tooltip = folder_list.help_icon.toolTip()
-        assert "Loading from: File System" in tooltip
+        assert f"Loading from: {strings.file_system}" in tooltip
 
     def test_help_tooltip_updates_on_signal(self, folder_list):
         """Verify the help tooltip updates when settings_changed is emitted."""

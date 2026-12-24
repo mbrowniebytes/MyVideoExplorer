@@ -25,9 +25,11 @@ class RightAlignedTabBar(QTabBar):
             pass
         self.setExpanding(False)
         self._spacer_index = spacer_index
+        self._spacer_tab_state: tuple[int, bool] | None = None
 
     def setSpacerIndex(self, index: int) -> None:
         if self._spacer_index != index:
+            self._restore_spacer_tab_state()
             self._spacer_index = index
             self.updateGeometry()
             self.update()
@@ -35,7 +37,25 @@ class RightAlignedTabBar(QTabBar):
 
         spacer_index = self._resolved_spacer_index()
         if spacer_index is not None:
+            if (
+                self._spacer_tab_state is not None
+                and self._spacer_tab_state[0] != spacer_index
+            ):
+                self._restore_spacer_tab_state()
+            if self._spacer_tab_state is None:
+                self._spacer_tab_state = (
+                    spacer_index,
+                    self.isTabEnabled(spacer_index),
+                )
             self.setTabEnabled(spacer_index, False)
+
+    def _restore_spacer_tab_state(self) -> None:
+        if self._spacer_tab_state is None:
+            return
+        index, was_enabled = self._spacer_tab_state
+        if 0 <= index < self.count():
+            self.setTabEnabled(index, was_enabled)
+        self._spacer_tab_state = None
 
     def tabSizeHint(self, index: int) -> QSize:
         """

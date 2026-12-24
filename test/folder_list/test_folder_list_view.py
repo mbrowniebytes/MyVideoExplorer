@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
@@ -24,9 +25,27 @@ def _folders(count: int) -> list[FileUtilModel]:
 class TestFolderListView:
     @pytest.fixture
     def view(self, qtbot):
-        widget = FolderListView(log_util=MagicMock())
+        widget = FolderListView(log_util=MagicMock(), lang=LangEn())
         qtbot.addWidget(widget)
         return widget
+
+    def test_loading_state_should_use_language_catalog(self, view):
+        view.lang.ui.folder_list.loading = "Localized loading"
+
+        view.show_loading_state()
+
+        assert "Localized loading" in view.item(0).text()
+
+    def test_empty_states_should_use_language_catalog(self, view):
+        strings = view.lang.ui.folder_list
+        strings.empty_state = "Localized empty state"
+        strings.empty_state_under_root = "Localized empty state under {root}"
+
+        view.show_empty_state()
+        assert view.item(0).text() == "Localized empty state"
+
+        view.show_empty_state("/root/empty")
+        assert view.item(0).text() == "Localized empty state under /root/empty"
 
     def test_clear_items_with_items_should_hand_items_back_to_python(self, view):
         view.populate_view(_folders(3))
@@ -194,6 +213,7 @@ class TestFolderListView:
         self, view, qtbot
     ):
         missing_path = "/root/Missing"
+        view.lang.ui.folder_list.inaccessible_tooltip = "Localized rescan guidance"
         view.populate_view(
             [FileUtilModel(type="dir", name="Missing", full_path=missing_path)]
         )
@@ -202,7 +222,7 @@ class TestFolderListView:
         assert item is not None
         qtbot.waitUntil(lambda: item.foreground().color() == QColor("gray"))
         assert item.foreground().color() == QColor("gray")
-        assert "Settings → Media" in item.toolTip()
+        assert item.toolTip() == "Localized rescan guidance"
 
     def test_populate_view_should_not_wait_for_slow_accessibility_check(
         self, view, qtbot, monkeypatch

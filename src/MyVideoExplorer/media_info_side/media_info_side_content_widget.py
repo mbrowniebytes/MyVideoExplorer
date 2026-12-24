@@ -194,7 +194,9 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
             "0000-00-00"
         )
         self.last_played_date_edit.setFixedWidth(date_text_width + 49)
-        self.tag_cloud_widget = TagCloudMedia(tag_state, tag_store, self.meta_widget)
+        self.tag_cloud_widget = TagCloudMedia(
+            tag_state, tag_store, self.meta_widget, lang=self.lang
+        )
         self.meta_body_layout.addWidget(self.played_label)
         self.meta_body_layout.addWidget(
             self.played_spin_box, 0, Qt.AlignmentFlag.AlignRight
@@ -275,10 +277,7 @@ class MediaInfoSideContentWidget(QWidget, ThemableMixin):
         self, nfo_collapsed: bool, meta_collapsed: bool
     ) -> None:
         """Apply default collapse states from settings."""
-        self.header_widget.collapse_button.blockSignals(True)
-        self.header_widget.collapse_button.setChecked(nfo_collapsed)
-        self.header_widget.collapse_button.blockSignals(False)
-        self.header_widget._update_collapse_button(nfo_collapsed)
+        self.header_widget.set_collapsed(nfo_collapsed)
         self._set_nfo_collapsed(nfo_collapsed)
 
         self.meta_collapse_button.blockSignals(True)

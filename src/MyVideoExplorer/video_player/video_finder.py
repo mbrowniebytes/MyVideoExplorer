@@ -4,21 +4,11 @@ import os
 import re
 import stat
 import threading
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
-
-
-@dataclass(frozen=True)
-class RecursiveDiscoveryResult:
-    """Outcome of recursive video discovery, including partial traversal results."""
-
-    status: Literal["complete", "partial", "error", "cancelled"]
-    videos: tuple[str, ...] = ()
-    error: str | None = None
+from MyVideoExplorer.video_player import recursive_discovery_result
 
 
 class VideoFinder:
@@ -38,7 +28,7 @@ class VideoFinder:
     ) -> list[str]:
         """Return videos directly inside a folder in natural filename order."""
         folder = Path(folder_path) if folder_path else None
-        if folder is None or not folder.is_dir():
+        if folder is None:
             return []
 
         try:
@@ -46,11 +36,14 @@ class VideoFinder:
             for item in folder.iterdir():
                 if cancel_event is not None and cancel_event.is_set():
                     return []
-                if item.is_file() and item.suffix.lower() in self.VIDEO_EXTS:
+                if (
+                    stat.S_ISREG(item.stat().st_mode)
+                    and item.suffix.lower() in self.VIDEO_EXTS
+                ):
                     videos.append(item)
         except OSError as error:
             self.log_util.error(f"Error listing videos in {folder_path}: {error}")
-            return []
+            raise
 
         videos.sort(key=self._video_sort_key)
         return [FileUtils.normalize_path(video) for video in videos]
@@ -59,11 +52,11 @@ class VideoFinder:
         self,
         folder_path: str | None,
         cancel_event: threading.Event | None = None,
-    ) -> RecursiveDiscoveryResult:
+    ) -> recursive_discovery_result.RecursiveDiscoveryResult:
         """Discover videos recursively and report whether traversal completed."""
         folder = Path(folder_path) if folder_path else None
         if folder is None:
-            return RecursiveDiscoveryResult(
+            return recursive_discovery_result.RecursiveDiscoveryResult(
                 status="error", error="Folder does not exist"
             )
 
@@ -72,13 +65,13 @@ class VideoFinder:
         directories = [folder]
         while directories:
             if cancel_event is not None and cancel_event.is_set():
-                return RecursiveDiscoveryResult(status="cancelled")
+                return recursive_discovery_result.RecursiveDiscoveryResult(status="cancelled")
             current_directory = directories.pop()
             try:
                 with os.scandir(current_directory) as entries:
                     for entry in entries:
                         if cancel_event is not None and cancel_event.is_set():
-                            return RecursiveDiscoveryResult(status="cancelled")
+                            return recursive_discovery_result.RecursiveDiscoveryResult(status="cancelled")
                         try:
                             entry_stat = entry.stat(follow_symlinks=False)
                             if stat.S_ISDIR(entry_stat.st_mode):
@@ -105,13 +98,13 @@ class VideoFinder:
             self.log_util.error(
                 f"Error listing videos recursively in {folder}: {first_error}"
             )
-            return RecursiveDiscoveryResult(
+            return recursive_discovery_result.RecursiveDiscoveryResult(
                 status="partial" if ordered_videos else "error",
                 videos=ordered_videos,
                 error=str(first_error),
             )
 
-        return RecursiveDiscoveryResult(status="complete", videos=ordered_videos)
+        return recursive_discovery_result.RecursiveDiscoveryResult(status="complete", videos=ordered_videos)
 
     def _normalize_discovered_videos(self, videos: list[Path]) -> tuple[str, ...]:
         videos.sort(key=self._video_sort_key)
@@ -166,7 +159,7 @@ class VideoFinder:
                 return FileUtils.normalize_path(matching_video)
             folder_path_obj = parent
 
-        if not folder_path_obj.is_dir():
+        if not stat.S_ISDIR(folder_path_obj.stat().st_mode):
             self.log_util.warning(f"{folder_path} not a dir")
             return None
 

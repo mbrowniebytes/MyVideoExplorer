@@ -131,6 +131,67 @@ class TestFileUtil:
             os.name == "nt"
         )
 
+    @pytest.mark.parametrize("path_kind", ["missing", "not_directory"])
+    def test_directory_listing_result_should_preserve_invalid_path_status(
+        self, file_util, tmp_path, path_kind
+    ):
+        path = tmp_path / "missing"
+        if path_kind == "not_directory":
+            path = tmp_path / "file.txt"
+            path.touch()
+
+        result = file_util.list_directory_result(str(path))
+
+        assert result.status == path_kind
+        assert result.items == []
+
+    def test_directory_listing_result_should_preserve_scan_failure(
+        self, file_util, monkeypatch, tmp_path
+    ):
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        scan_error = PermissionError("access denied")
+        monkeypatch.setattr(
+            file_util,
+            "_scan_directory",
+            lambda _path: (_ for _ in ()).throw(scan_error),
+        )
+
+        result = file_util.list_directory_result(str(folder))
+
+        assert result.status == "unreadable"
+        assert result.error is scan_error
+        assert result.items == []
+
+    def test_directory_listing_result_should_keep_items_after_entry_failure(
+        self, file_util, monkeypatch, tmp_path
+    ):
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        valid_file = MockDirEntry("file", "valid.mkv", str(folder / "valid.mkv"))
+
+        class FailingDirEntry:
+            name = "unavailable.mkv"
+            path = str(folder / name)
+
+            def is_dir(self, **_kwargs):
+                return False
+
+            def is_file(self, **_kwargs):
+                raise PermissionError("entry access denied")
+
+        monkeypatch.setattr(
+            file_util,
+            "_scan_directory",
+            lambda _path: [valid_file, FailingDirEntry()],
+        )
+
+        result = file_util.list_directory_result(str(folder))
+
+        assert result.status == "partial"
+        assert result.skipped_entry_count == 1
+        assert [item.name for item in result.items] == ["valid.mkv"]
+
     def test_build_file_item_normalizes_to_posix(self, file_util, tmp_path):
         target = tmp_path / "movie.mp4"
         target.write_bytes(b"x")

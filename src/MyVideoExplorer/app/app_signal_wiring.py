@@ -74,10 +74,6 @@ class AppSignalWiring:
             lambda p: self._controller.set_root_folders(p.data),
         )
         self._connect(
-            self._folder_nav.selected_folder_changed,
-            lambda p: self._controller.set_current_folder(p.data),
-        )
-        self._connect(
             self._folder_list.folder_selected_intent,
             lambda p: self._controller.set_current_folder(p.data),
         )
@@ -234,9 +230,5 @@ class AppSignalWiring:
         )
         self._connect(
             self._folder_list.enqueue_playlist_requested,
-            self._interaction_handler.enqueue_filtered_playlist,
-        )
-        self._connect(
-            self._folder_nav.enqueue_playlist_requested,
             self._interaction_handler.enqueue_filtered_playlist,
         )

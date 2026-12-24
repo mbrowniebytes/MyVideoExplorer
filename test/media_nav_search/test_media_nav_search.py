@@ -12,14 +12,19 @@ from PySide6.QtWidgets import QToolButton, QWidget
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
     media_nav_search_criteria_as_filters,
 )
+from MyVideoExplorer.media_nav_search.media_nav_search_options_dialog import (
+    MediaNavSearchOptionsDialog,
+)
 from MyVideoExplorer.media_nav_search.media_nav_search_widget import (
     MediaNavSearchWidget,
 )
+from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 
 
@@ -740,6 +745,52 @@ def test_options_radio_groups_year_options_and_placeholder(qtbot):
     assert options.qty_value.lineEdit().text() == "12345"
 
 
+def test_search_field_surfaces_use_injected_labels(qtbot):
+    lang = LangEn()
+    media_search = lang.ui.media_nav_search
+    media_search.search_field_labels = {
+        "movie_name": "Película",
+        "folder_name": "Carpeta",
+        "file_name": "Archivo",
+        "actor": "Actriz",
+        "director": "Realizador",
+    }
+    media_search.search_placeholder_dynamic = "Buscar {field}"
+    media_search.search_person_placeholder = "Buscar {label}"
+    widget = MediaNavSearchWidget(_WidgetSettings(), lang=lang)
+    qtbot.addWidget(widget)
+    options = widget.options_dialog
+
+    assert widget.media_nav_search_box.placeholderText() == "Buscar película"
+    assert [radio.text() for radio in options.name_radios.values()] == [
+        "Película",
+        "Carpeta",
+        "Archivo",
+    ]
+    assert [radio.text() for radio in options.person_radios.values()] == [
+        "Actriz",
+        "Realizador",
+    ]
+    assert options.person_inputs["actor"].placeholderText() == "Buscar actriz"
+
+    options.name_radios["folder_name"].setChecked(True)
+    options.person_radios["actor"].setChecked(True)
+    options.person_inputs["actor"].setText("Alicia")
+
+    assert widget.media_nav_search_box.placeholderText() == "Buscar carpeta"
+    chip_item = widget.criteria_summary.flow_layout.itemAt(0)
+    assert chip_item is not None
+    chip = chip_item.widget()
+    assert isinstance(chip, QToolButton)
+    assert chip.text() == "Actriz: Alicia"
+
+    with qtbot.waitSignal(widget.search_requested) as blocker:
+        widget.search_button.click()
+    criteria = blocker.args[0]
+    assert criteria.name_field == "folder_name"
+    assert criteria.secondary_field == "actor"
+
+
 def test_tags_are_visible_in_dialog_and_summary_and_removable(qtbot):
     widget = MediaNavSearchWidget(_WidgetSettings())
     qtbot.addWidget(widget)
@@ -874,3 +925,47 @@ def test_empty_search_restores_all_and_blank_query_keeps_active_filters(qtbot):
 class _WidgetSettings:
     settings_data_model = SimpleNamespace(tags=[{"tag": "Drama", "color": "#ff0000"}])
     tag_store = None
+
+
+def test_options_dialog_refreshes_theme_without_losing_search_state(qtbot, monkeypatch):
+    dialog = MediaNavSearchOptionsDialog()
+    qtbot.addWidget(dialog)
+    dialog.name_radios["folder_name"].setChecked(True)
+    dialog.person_radios["director"].setChecked(True)
+    dialog.person_inputs["director"].setText("A. Director")
+    dialog.set_tag_colors({"drama": "#13579b"})
+    dialog.set_selected_tags(["Drama"])
+
+    previous_item = dialog.selected_tags_container.flow_layout.itemAt(0)
+    assert previous_item is not None
+    previous_chip = previous_item.widget()
+    assert previous_chip is not None
+    previous_close_button = previous_chip.findChild(QToolButton)
+    assert previous_close_button is not None
+    previous_close_style = previous_close_button.styleSheet()
+
+    selected_text_color = "#ab12cd"
+    selected_color = "#12ab34"
+    monkeypatch.setattr(APP_THEME.config, "color_interaction_selected_text", selected_text_color)
+    monkeypatch.setattr(APP_THEME.config, "color_interaction_selected", selected_color)
+    criteria_changes: list[None] = []
+    dialog.criteria_changed.connect(lambda: criteria_changes.append(None))
+
+    APP_THEME.refresh_theme(dialog)
+
+    assert f"QRadioButton:checked {{\n                color: {selected_text_color};" in dialog.styleSheet()
+    assert f"background-color: {selected_color};" in dialog.styleSheet()
+    assert dialog.selected_name_field() == "folder_name"
+    assert dialog.selected_person_field() == "director"
+    assert dialog.person_inputs["director"].text() == "A. Director"
+    assert dialog.selected_tags == ["Drama"]
+    assert criteria_changes == []
+
+    refreshed_item = dialog.selected_tags_container.flow_layout.itemAt(0)
+    assert refreshed_item is not None
+    refreshed_chip = refreshed_item.widget()
+    assert refreshed_chip is not None
+    assert refreshed_chip.styleSheet() == previous_chip.styleSheet()
+    refreshed_close_button = refreshed_chip.findChild(QToolButton)
+    assert refreshed_close_button is not None
+    assert refreshed_close_button.styleSheet() == previous_close_style

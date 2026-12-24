@@ -104,7 +104,7 @@ class FolderFilters(QWidget, ThemableMixin):
             icon_name="fa6s.video",
             tooltip=self.lang.ui.folder_filter.filter_by_media,
         )
-        self.media_filter_combo = CheckboxComboBox(self)
+        self.media_filter_combo = CheckboxComboBox(self, lang=self.lang)
         self._media_label_to_paths: dict[str, list[str]] = {}
 
         # Filter group button with dropdown menu

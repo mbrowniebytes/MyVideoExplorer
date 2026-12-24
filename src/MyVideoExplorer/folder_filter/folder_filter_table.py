@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-
-if TYPE_CHECKING:
-    from MyVideoExplorer.db.db_tags import DbTags
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
@@ -23,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.folder_filter.filter_last_played_widget import (
     FilterLastPlayedWidget,
 )
@@ -32,7 +30,11 @@ from MyVideoExplorer.folder_filter.filter_qty_played_widget import (
 from MyVideoExplorer.folder_filter.filter_tag_value_widget import (
     FilterTagValueWidget,
 )
+from MyVideoExplorer.folder_filter.folder_filter_table_protocol import (
+    TagCloudProtocol,
+)
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
@@ -737,10 +739,8 @@ class FolderFilterTable(QTableWidget):
         return ""
 
     def _open_tag_picker(
-        self, anchor_widget: QWidget, tag_cloud: FilterTagValueWidget
+        self, anchor_widget: QWidget, tag_cloud: TagCloudProtocol
     ) -> None:
-        from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
-
         popup = TagPickerDialog(self.window(), allow_create=False, allow_delete=False)
         catalog_tags, tag_colors, counts = self._get_tag_catalog()
         current_tags = list(tag_cloud.get_tags())

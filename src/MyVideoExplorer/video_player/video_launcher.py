@@ -10,11 +10,11 @@ import sys
 import tempfile
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
+from MyVideoExplorer.video_player import launch_outcome
 
 # Debug aid: capture player stdout/stderr and the exit code, and wait for the
 # player to exit before returning. Disabled by default because waiting blocks the
@@ -30,19 +30,6 @@ WINDOWS_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PLAYLIST_RETENTION_SECONDS = 30 * 24 * 60 * 60
 WINDOWS_COMMAND_LIMIT = 30_000
 POSIX_COMMAND_LIMIT = 128 * 1024
-
-
-@dataclass(frozen=True)
-class LaunchOutcome:
-    """Reports process creation separately from evidence of actual playback."""
-
-    started: bool
-    error: str | None = None
-    return_code: int | None = None
-
-    @property
-    def successful(self) -> bool:
-        return self.started and self.error is None and self.return_code in (None, 0)
 
 
 def parse_player_arguments(arguments: str | Sequence[str]) -> list[str]:
@@ -125,7 +112,9 @@ class VideoLauncher:
     def __init__(self, log_util: LogUtil) -> None:
         self.log_util = log_util
 
-    async def play_via_external_app(self, video_path: str) -> LaunchOutcome:
+    async def play_via_external_app(
+        self, video_path: str
+    ) -> launch_outcome.LaunchOutcome:
         """Opens the video using the operating system's default application."""
         normalized_path = FileUtils.normalize_path(video_path)
         if IS_WINDOWS:
@@ -138,7 +127,7 @@ class VideoLauncher:
 
     async def play_videos_via_external_app(
         self, video_paths: list[str]
-    ) -> LaunchOutcome:
+    ) -> launch_outcome.LaunchOutcome:
         """Open an ordered playlist with the operating system's default application.
 
         For a single video, passes the file directly to avoid playlist format
@@ -146,7 +135,7 @@ class VideoLauncher:
         unique M3U playlist retained for a bounded period for delayed consumers.
         """
         if not video_paths:
-            return LaunchOutcome(False, "No videos were supplied")
+            return launch_outcome.LaunchOutcome(False, "No videos were supplied")
         if len(video_paths) == 1:
             return await self.play_via_external_app(video_paths[0])
 
@@ -164,14 +153,14 @@ class VideoLauncher:
             self.log_util.error(f"Failed to create or open video playlist: {error}")
             if playlist_path is not None:
                 self._remove_playlist(playlist_path)
-            return LaunchOutcome(False, str(error))
+            return launch_outcome.LaunchOutcome(False, str(error))
 
     async def play_via_player(
         self,
         executable: str,
         video_path: str,
         arguments: str | Sequence[str] = "",
-    ) -> LaunchOutcome:
+    ) -> launch_outcome.LaunchOutcome:
         """Launch a configured player directly with the selected video file."""
         return await self.play_videos_via_player(executable, [video_path], arguments)
 
@@ -180,13 +169,13 @@ class VideoLauncher:
         executable: str,
         video_paths: list[str],
         arguments: str | Sequence[str] = "",
-    ) -> LaunchOutcome:
+    ) -> launch_outcome.LaunchOutcome:
         """Launch a configured player with an ordered list of media files."""
         try:
             if not executable.strip():
-                return LaunchOutcome(False, "No player executable is configured")
+                return launch_outcome.LaunchOutcome(False, "No player executable is configured")
             if not video_paths:
-                return LaunchOutcome(False, "No videos were supplied")
+                return launch_outcome.LaunchOutcome(False, "No videos were supplied")
             player_arguments = parse_player_arguments(arguments)
             launch_video_paths = [
                 os.path.normpath(FileUtils.normalize_path(video_path))
@@ -200,7 +189,7 @@ class VideoLauncher:
                     return await self._enqueue_via_playlist(
                         executable, video_paths, player_arguments
                     )
-                return LaunchOutcome(
+                return launch_outcome.LaunchOutcome(
                     False,
                     "The player command exceeds the safe argument limit and "
                     "this player has no configured playlist capability",
@@ -214,21 +203,21 @@ class VideoLauncher:
             self.log_util.error(
                 f"Failed to launch configured player '{executable}': {e}"
             )
-            return LaunchOutcome(False, str(e))
+            return launch_outcome.LaunchOutcome(False, str(e))
 
     async def enqueue_via_player(
         self,
         executable: str,
         video_paths: list[str],
         arguments: str | Sequence[str] = "",
-    ) -> LaunchOutcome:
+    ) -> launch_outcome.LaunchOutcome:
         """Enqueue videos to a configured player.
 
         Creates a unique M3U playlist in the app's tmp/ folder to avoid CLI
         argument length limits and ensure consistent behavior across players.
         """
         if not video_paths:
-            return LaunchOutcome(False, "No videos were supplied")
+            return launch_outcome.LaunchOutcome(False, "No videos were supplied")
         return await self._enqueue_via_playlist(executable, video_paths, arguments)
 
     @staticmethod
@@ -310,12 +299,12 @@ class VideoLauncher:
         executable: str,
         video_paths: list[str],
         arguments: str | Sequence[str] = "",
-    ) -> LaunchOutcome:
+    ) -> launch_outcome.LaunchOutcome:
         """Launch a player with a unique, retained M3U playlist."""
         playlist_path: Path | None = None
         try:
             if not executable.strip():
-                return LaunchOutcome(False, "No player executable is configured")
+                return launch_outcome.LaunchOutcome(False, "No player executable is configured")
             player_name = self._playlist_player_name(executable)
             playlist_path = self._write_playlist(video_paths, player_name)
             self.log_util.info(
@@ -341,7 +330,7 @@ class VideoLauncher:
             self.log_util.error(f"Failed to launch player with playlist: {e}")
             if playlist_path is not None:
                 self._remove_playlist(playlist_path)
-            return LaunchOutcome(False, str(e))
+            return launch_outcome.LaunchOutcome(False, str(e))
 
     @staticmethod
     def _clean_environment() -> dict[str, str]:
@@ -358,7 +347,7 @@ class VideoLauncher:
         *,
         clean_environment: bool = True,
         capture_output: bool = False,
-    ) -> LaunchOutcome:
+    ) -> launch_outcome.LaunchOutcome:
         """Report successful process creation, not whether playback actually began."""
         started = False
         return_code: int | None = None
@@ -413,10 +402,10 @@ class VideoLauncher:
             )
             if error is not None:
                 self.log_util.error(error)
-            return LaunchOutcome(started, error, return_code)
+            return launch_outcome.LaunchOutcome(started, error, return_code)
         except Exception as e:  # noqa: BLE001 - subprocess spawning raises varied errors
             self.log_util.error(f"Failed to launch process '{command[0]}': {e}")
-            return LaunchOutcome(started, str(e), return_code)
+            return launch_outcome.LaunchOutcome(started, str(e), return_code)
 
     @staticmethod
     def _launch_windows_process(

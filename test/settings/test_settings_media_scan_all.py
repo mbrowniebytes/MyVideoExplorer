@@ -10,6 +10,7 @@ from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.settings.settings_media_db import sync_db_file_names
 from MyVideoExplorer.settings.settings_media_folder_browser_section import (
     SettingsMediaFolderBrowserSection,
 )
@@ -86,6 +87,71 @@ class TestSettingsMediaScanAll:
         assert media_tab._save_media_settings()
 
         assert media_tab.state.scan_media_option == "new_only"
+
+    def test_failed_media_persistence_should_restore_database_rename(
+        self, media_tab, monkeypatch, tmp_path
+    ):
+        state = media_tab.state
+        section = media_tab.folder_nav_content.findChildren(
+            SettingsMediaFolderBrowserSection
+        )[0]
+        db_dir = tmp_path / "db"
+        db_dir.mkdir()
+        old_db = db_dir / "media_Movies.db"
+        old_db.write_text("database content")
+        new_db = db_dir / "media_Renamed Movies.db"
+        monkeypatch.chdir(tmp_path)
+        state.sync_db_file_names.side_effect = sync_db_file_names
+        state.save_media.side_effect = OSError("settings write failed")
+        monkeypatch.setattr(
+            "MyVideoExplorer.settings.settings_base_tab.QMessageBox.critical",
+            lambda *_args: None,
+        )
+        section.label_edit.setText("Renamed Movies")
+
+        assert media_tab._save_media_settings() is False
+
+        assert old_db.read_text() == "database content"
+        assert not new_db.exists()
+        assert section.media_config["label"] == "Renamed Movies"
+        assert section.media_config["_previous_label"] == "Movies"
+        assert state.media_configs[0]["label"] == "Movies"
+
+    def test_failed_database_rollback_should_report_both_errors(
+        self, media_tab, monkeypatch, tmp_path
+    ):
+        state = media_tab.state
+        section = media_tab.folder_nav_content.findChildren(
+            SettingsMediaFolderBrowserSection
+        )[0]
+        db_dir = tmp_path / "db"
+        db_dir.mkdir()
+        old_db = db_dir / "media_Movies.db"
+        old_db.write_text("database content")
+        new_db = db_dir / "media_Renamed Movies.db"
+        monkeypatch.chdir(tmp_path)
+        state.sync_db_file_names.side_effect = sync_db_file_names
+
+        def fail_save_with_occupied_old_path():
+            old_db.write_text("occupied database path")
+            raise OSError("settings write failed")
+
+        state.save_media.side_effect = fail_save_with_occupied_old_path
+        messages = []
+        monkeypatch.setattr(
+            "MyVideoExplorer.settings.settings_base_tab.QMessageBox.critical",
+            lambda _parent, _title, message: messages.append(message),
+        )
+        section.label_edit.setText("Renamed Movies")
+
+        assert media_tab._save_media_settings() is False
+
+        assert old_db.read_text() == "occupied database path"
+        assert new_db.read_text() == "database content"
+        assert section.media_config["_previous_label"] == "Movies"
+        assert state.media_configs[0]["label"] == "Movies"
+        assert "settings write failed" in messages[0]
+        assert "rollback also failed" in messages[0]
 
     def test_local_db_off_should_disable_scan_controls_and_tabs(self, media_tab):
         media_tab.db_enabled_dropdown.setCurrentText(

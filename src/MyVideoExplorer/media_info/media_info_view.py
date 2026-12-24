@@ -70,15 +70,19 @@ class MediaInfoView(QWidget, ThemableMixin):
 
         # Create child widgets with this view as parent to avoid top-level windows
         self.toolbar_widget = MediaInfoToolbarWidget(self.lang, parent=self)
-        self.scroll_content_widget = MediaInfoScrollContentWidget(log_util, parent=self)
+        self.scroll_content_widget = MediaInfoScrollContentWidget(
+            log_util, self.lang, parent=self
+        )
 
-        self.common_section = MediaInfoCommonSection(self.str_util, parent=self)
+        self.common_section = MediaInfoCommonSection(
+            self.str_util, self.lang, parent=self
+        )
         self.plot_section = MediaInfoPlotSection(self.lang, parent=self)
-        self.ids_section = MediaInfoDetailsSection(parent=self)
-        self.videos_section = MediaInfoDetailsSection(parent=self)
-        self.audios_section = MediaInfoDetailsSection(parent=self)
-        self.subtitles_section = MediaInfoDetailsSection(parent=self)
-        self.actors_section = MediaInfoActorsSection(parent=self)
+        self.ids_section = MediaInfoDetailsSection(self.lang, parent=self)
+        self.videos_section = MediaInfoDetailsSection(self.lang, parent=self)
+        self.audios_section = MediaInfoDetailsSection(self.lang, parent=self)
+        self.subtitles_section = MediaInfoDetailsSection(self.lang, parent=self)
+        self.actors_section = MediaInfoActorsSection(self.lang, parent=self)
         self._section_visibility_by_id = {
             MEDIA_INFO_SECTION_COMMON: True,
             MEDIA_INFO_SECTION_PLOT: True,

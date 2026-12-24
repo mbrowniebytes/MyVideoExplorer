@@ -17,22 +17,18 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search.media_nav_search_chip_container import (
     MediaNavSearchChipContainer,
 )
+from MyVideoExplorer.media_nav_search.media_nav_search_chip_factory import (
+    MediaNavSearchChipFactory,
+)
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
     media_nav_search_criteria_as_filters,
 )
 from MyVideoExplorer.media_nav_search.media_nav_search_options_dialog import (
-    _PERSON_LABELS,
     MediaNavSearchOptionsDialog,
 )
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
-
-_NAME_LABELS = {
-    "movie_name": "Movie name",
-    "folder_name": "Folder name",
-    "file_name": "File name",
-}
 
 
 class _SearchSettingsData(Protocol):
@@ -74,8 +70,11 @@ class MediaNavSearchWidget(QWidget):
 
         self.media_nav_search_box = QLineEdit(self)
         self.media_nav_search_box.setObjectName("media_nav_search_box")
+        media_search_lang = self.lang.ui.media_nav_search
         self.media_nav_search_box.setPlaceholderText(
-            self.lang.ui.media_nav_search.search_placeholder
+            media_search_lang.search_placeholder_dynamic.format(
+                field=media_search_lang.search_field_labels["movie_name"].lower()
+            )
         )
         self.media_nav_search_box.returnPressed.connect(self.submit_search)
 
@@ -226,9 +225,10 @@ class MediaNavSearchWidget(QWidget):
 
     def _update_search_placeholder(self, *_args) -> None:
         field = self.options_dialog.selected_name_field()
+        media_search_lang = self.lang.ui.media_nav_search
         self.media_nav_search_box.setPlaceholderText(
-            self.lang.ui.media_nav_search.search_placeholder_dynamic.format(
-                field=_NAME_LABELS[field].lower()
+            media_search_lang.search_placeholder_dynamic.format(
+                field=media_search_lang.search_field_labels[field].lower()
             )
         )
 
@@ -278,7 +278,9 @@ class MediaNavSearchWidget(QWidget):
         if person_field:
             query = options.person_inputs[person_field].text().strip()
             if query:
-                label = _PERSON_LABELS[person_field]
+                label = self.lang.ui.media_nav_search.search_field_labels[
+                    person_field
+                ]
                 criteria.append(
                     (
                         f"{label}: {query}",
@@ -308,7 +310,7 @@ class MediaNavSearchWidget(QWidget):
             maximum_qty = max(tag_counts.values()) if tag_counts else 0
             for tag in options.selected_tags:
                 qty = tag_counts.get(tag.casefold(), 0)
-                font_size = MediaNavSearchOptionsDialog._compute_tag_font_size(
+                font_size = MediaNavSearchChipFactory.compute_tag_font_size(
                     qty, maximum_qty
                 )
                 criteria.append(
@@ -354,7 +356,7 @@ class MediaNavSearchWidget(QWidget):
             font_size = item[3]
             is_tag = item[4]
             if is_tag:
-                chip = MediaNavSearchOptionsDialog._make_tag_chip(
+                chip = MediaNavSearchChipFactory.make_tag_chip(
                     label,
                     tooltip,
                     callback,
@@ -362,7 +364,7 @@ class MediaNavSearchWidget(QWidget):
                     font_size=font_size,
                 )
             else:
-                chip = MediaNavSearchOptionsDialog._make_chip(
+                chip = MediaNavSearchChipFactory.make_chip(
                     label,
                     tooltip,
                     callback,

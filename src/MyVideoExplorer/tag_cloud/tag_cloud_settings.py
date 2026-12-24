@@ -7,6 +7,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import TagCloudWidget
 
@@ -20,10 +21,13 @@ class TagCloudSettings(QWidget):
         state: SettingsState,
         tag_store: DbTags | None = None,
         parent: QWidget | None = None,
+        *,
+        lang: LangEn | None = None,
     ) -> None:
         super().__init__(parent)
         self.state = state
         self.tag_store = tag_store
+        self.lang = lang or LangEn()
         self._catalog_tags: list[dict[str, str]] = []
         self._tag_counts: dict[str, int] = {}
         self._suspend_refresh = 0
@@ -38,6 +42,7 @@ class TagCloudSettings(QWidget):
             confirm_delete_at_count=10,
             min_font_size=12,
             max_font_size=32,
+            lang=self.lang,
             parent=self,
         )
         layout.addWidget(self.cloud)
@@ -101,7 +106,9 @@ class TagCloudSettings(QWidget):
         finally:
             self._suspend_refresh -= 1
         if saved is False:
-            self.cloud.report_operation_error("The tag change could not be saved.")
+            self.cloud.report_operation_error(
+                self.lang.ui.tag_cloud.tag_change_save_error
+            )
             return False
         self.cloud.clear_operation_error()
         self.refresh(preserve_editor=False)

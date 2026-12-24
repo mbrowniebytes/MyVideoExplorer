@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 
@@ -17,11 +18,13 @@ from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 class FolderPickerWidget(QWidget):
     sig_selected_folder = Signal(object)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, lang: LangEn | None = None
+    ) -> None:
         super().__init__(parent=parent)
         self._selected_folder = ""
         self._ui_utils = UIUtils()
-        self.lang = LangEn()
+        self.lang = lang or LangEn()
         self._setup_ui()
 
     def _setup_ui(self) -> None:
@@ -32,7 +35,6 @@ class FolderPickerWidget(QWidget):
             icon_name="fa6s.folder-open",
             tooltip=self.lang.ui.widgets.select_folder_tooltip,
         )
-        self.pick_button.setCheckable(True)
         self.pick_button.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
         )
@@ -49,6 +51,7 @@ class FolderPickerWidget(QWidget):
 
     @selected_folder.setter
     def selected_folder(self, value: str) -> None:
+        value = FileUtils.normalize_path(value)
         if self._selected_folder == value:
             return
         self._selected_folder = value
@@ -65,7 +68,7 @@ class FolderPickerWidget(QWidget):
         """Open a dialog to select a folder and store the result."""
         selected_folder = QFileDialog.getExistingDirectory(
             self,
-            "Select a folder",
+            self.lang.ui.widgets.select_folder_dialog_title,
             dir=self._selected_folder,
         )
         if not selected_folder:

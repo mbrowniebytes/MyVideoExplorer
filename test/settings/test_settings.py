@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import contextlib
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import duckdb
 import pytest
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QTabWidget, QWidget
 
+from MyVideoExplorer.db.db_scan import DbScanUtil
+from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.theme import APP_THEME
@@ -109,6 +113,38 @@ class TestSettings:
         tag_store.invalidate_tag_counts.assert_called_once_with()
         refresh.assert_called_once_with()
 
+    def test_library_scan_success_should_refresh_counts_after_pruning(self, settings):
+        media_root = Path(settings.settings_data_model.media_configs[0]["path"])
+        media_root = media_root / "scanned_media"
+        media_root.mkdir()
+        media_path = media_root.as_posix()
+        media_db_path = settings.settings_data_model.get_db_path(
+            settings.settings_data_model.media_configs[0]
+        )
+        scan_util = DbScanUtil(media_db_path)
+        with duckdb.connect(scan_util.db_path) as con:
+            con.execute(
+                "INSERT INTO media_file (id, media_path, file_path, user_tags) "
+                "VALUES (?, ?, ?, ?)",
+                (1, media_path, (media_root / "removed.mkv").as_posix(), ["Favorite"]),
+            )
+
+        tag_store = DbTags(
+            settings.settings_data_model,
+            Path(media_db_path).parent / "tag_catalog.db",
+        )
+        settings.tag_store = tag_store
+        assert tag_store.get_tag_counts() == {"favorite": 1}
+
+        scan_util.save_media([], media_path)
+        assert tag_store.get_tag_counts() == {"favorite": 1}
+
+        settings.media_settings_tab.library_scan_succeeded.emit(
+            settings.settings_data_model.media_configs[0]
+        )
+
+        assert tag_store.get_tag_counts() == {}
+
     def test_settings_state_batch_filter_updates_should_emit_once(self, settings):
         state = settings.settings_data_model
         spy = QSignalSpy(state.settings_changed)
@@ -179,6 +215,52 @@ class TestSettings:
 
         save_ui.assert_not_called()
         save_player.assert_not_called()
+
+    def test_save_all_failure_should_report_prior_store_writes(
+        self, settings, tmp_path
+    ):
+        state = settings.settings_data_model
+        media_tab = settings.media_settings_tab
+        app_settings_path = tmp_path / "cfg" / "settings_app.json"
+        app_settings_before = (
+            app_settings_path.read_bytes() if app_settings_path.exists() else None
+        )
+
+        def save_media() -> bool:
+            state.save_media()
+            return True
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(state, "_ensure_defaults"))
+            stack.enter_context(
+                patch.object(media_tab, "_save_media_settings", side_effect=save_media)
+            )
+            if media_tab.meta_tab is not None:
+                stack.enter_context(
+                    patch.object(
+                        media_tab.meta_tab, "_save_meta_settings", return_value=True
+                    )
+                )
+            stack.enter_context(
+                patch.object(state, "save_app", side_effect=OSError("disk full"))
+            )
+            show_failure = stack.enter_context(
+                patch("MyVideoExplorer.settings.settings_base_tab.QMessageBox.critical")
+            )
+
+            assert settings.save_all_settings() is False
+
+        config_dir = tmp_path / "cfg"
+        assert (config_dir / "settings_media.json").exists()
+        app_settings_after = (
+            app_settings_path.read_bytes() if app_settings_path.exists() else None
+        )
+        assert app_settings_after == app_settings_before
+        assert not (config_dir / "settings_ui.json").exists()
+        assert not (config_dir / "settings_player.json").exists()
+        assert (
+            "Earlier settings stores may remain saved" in show_failure.call_args.args[2]
+        )
 
     def test_add_folder(self, settings):
         initial_count = len(settings.media_settings_tab.media_configs)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -12,19 +12,19 @@ from PySide6.QtWidgets import (
     QLayout,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.tag_cloud.assigned_tags_container import AssignedTagsContainer
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
-from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
-    TagCloudWidget,
+from MyVideoExplorer.tag_cloud.tag_cloud_sort_model import (
     connect_tag_cloud_sort_mode_changed,
     get_tag_cloud_sort_mode,
 )
+from MyVideoExplorer.tag_cloud.tag_cloud_widget import TagCloudWidget
 from MyVideoExplorer.tag_cloud.tag_util import (
     get_contrast_text_color,
     validate_tag_name,
@@ -33,54 +33,6 @@ from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.labels.name_widget import NameWidget
-from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
-
-
-class AssignedTagsContainer(QWidget):
-    """Container for assigned tags that wraps items in a flow layout and dynamically expands in height."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.flow_layout = FlowLayout(self, spacing=4)
-        self.flow_layout.setContentsMargins(0, 0, 0, 0)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Minimum,
-        )
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return max(self.flow_layout.heightForWidth(width), 24)
-
-    def sizeHint(self) -> QSize:
-        w = self.width()
-        parent = self.parentWidget()
-        if w <= 50 and parent is not None:
-            w = parent.width() - 20
-        if w <= 50:
-            w = 400
-        h = self.flow_layout.heightForWidth(w)
-        return QSize(w, max(h, 24))
-
-    def minimumSizeHint(self) -> QSize:
-        return self.sizeHint()
-
-    def relayout(self) -> None:
-        w = self.width()
-        parent = self.parentWidget()
-        if w <= 50 and parent is not None:
-            w = parent.width() - 20
-        if w <= 50:
-            w = 400
-        h = self.flow_layout.heightForWidth(w)
-        self.flow_layout.setGeometry(QRect(0, 0, max(w, 50), max(h, 24)))
-        self.updateGeometry()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self.flow_layout.setGeometry(self.rect())
 
 
 class TagPickerDialog(QDialog):
@@ -96,15 +48,16 @@ class TagPickerDialog(QDialog):
         self,
         parent: QWidget | None = None,
         *,
+        lang: LangEn | None = None,
         allow_create: bool = True,
         allow_delete: bool = True,
         allow_remove: bool | None = None,
         allow_catalog_edit: bool = True,
     ) -> None:
         super().__init__(parent)
-        self.lang = LangEn()
+        self.lang = lang or LangEn()
         self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.WindowStaysOnTopHint)
-        self.setWindowTitle("Select Tags")
+        self.setWindowTitle(self.lang.ui.tag_cloud.select_tags_title)
         self.setStyleSheet(APP_THEME.container_qss())
         self.resize(520, 420)
         self.setMinimumSize(450, 350)
@@ -121,7 +74,9 @@ class TagPickerDialog(QDialog):
         layout = QVBoxLayout(self)
 
         header_layout = QHBoxLayout()
-        header_layout.addWidget(QLabel("Current tags", self))
+        header_layout.addWidget(
+            QLabel(self.lang.ui.tag_cloud.current_tags_heading, self)
+        )
         header_layout.addStretch(1)
 
         self.close_button = ActionButton(
@@ -146,13 +101,14 @@ class TagPickerDialog(QDialog):
         self.assigned_layout = self.assigned_container.flow_layout
         layout.addWidget(self.assigned_container)
 
-        layout.addWidget(QLabel("Available tags", self))
+        layout.addWidget(QLabel(self.lang.ui.tag_cloud.available_tags_heading, self))
         self.cloud = TagCloudWidget(
             editable=self.allow_catalog_edit,
             selectable=True,
             color_editable=self.allow_catalog_edit,
             min_font_size=8,
             max_font_size=18,
+            lang=self.lang,
             parent=self,
         )
         self.cloud.tag_selected.connect(self._on_cloud_tag_selected)
@@ -169,8 +125,12 @@ class TagPickerDialog(QDialog):
         if self.allow_create:
             create_row = QHBoxLayout()
             self.new_tag_edit = NameWidget(self)
-            self.new_tag_edit.setPlaceholderText("Create a new tag")
-            self.create_button = QPushButton("Create and Add", self)
+            self.new_tag_edit.setPlaceholderText(
+                self.lang.ui.tag_cloud.create_tag_placeholder
+            )
+            self.create_button = QPushButton(
+                self.lang.ui.tag_cloud.create_and_add_tag, self
+            )
             self.create_button.clicked.connect(self._on_create_and_add)
             self.new_tag_edit.returnPressed.connect(self._on_create_and_add)
             create_row.addWidget(self.new_tag_edit, 1)
@@ -199,7 +159,7 @@ class TagPickerDialog(QDialog):
         self.clear_operation_error()
 
     def report_operation_error(self, message: str) -> None:
-        error = message or "The tag change could not be saved."
+        error = message or self.lang.ui.tag_cloud.tag_change_save_error
         self.operation_status_label.setText(error)
         self.operation_status_label.show()
         self.cloud.report_operation_error(error)
@@ -246,7 +206,9 @@ class TagPickerDialog(QDialog):
             label = TagButton(row_widget)
             label.setText(f"{tag} ({count})")
             label.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            label.setToolTip(f"Double-click to edit {tag}")
+            label.setToolTip(
+                self.lang.ui.tag_cloud.edit_tag_named_tooltip.format(tag=tag)
+            )
             label.setCursor(Qt.CursorShape.PointingHandCursor)
             label.setStyleSheet(APP_THEME.colored_button_qss(color, padding="2px 4px"))
             if self.allow_catalog_edit:
@@ -261,7 +223,7 @@ class TagPickerDialog(QDialog):
                 row_widget,
                 icon_name="fa6s.palette",
                 icon_color=get_contrast_text_color(color),
-                tooltip=f"Change color for {tag}",
+                tooltip=self.lang.ui.tag_cloud.change_color_tooltip.format(tag=tag),
                 icon_size=14,
             )
             color_button.setProperty("preserve_custom_style", True)
@@ -288,7 +250,9 @@ class TagPickerDialog(QDialog):
                 remove_button.setStyleSheet(
                     APP_THEME.transparent_icon_button_qss(border=False)
                 )
-                remove_button.setToolTip(f"Remove {tag} from this media")
+                remove_button.setToolTip(
+                    self.lang.ui.tag_cloud.remove_from_media_tooltip.format(tag=tag)
+                )
                 remove_button.clicked.connect(
                     lambda checked=False, name=tag: self.tag_removed.emit(name)
                 )
@@ -369,7 +333,9 @@ class TagPickerDialog(QDialog):
 
     def _choose_popup_tag_color(self, button: QToolButton) -> None:
         color = QColorDialog.getColor(
-            QColor(str(button.property("tag_color"))), self, "Choose Tag Color"
+            QColor(str(button.property("tag_color"))),
+            self,
+            self.lang.ui.tag_cloud.choose_tag_color_title,
         )
         if not color.isValid():
             return
@@ -388,7 +354,9 @@ class TagPickerDialog(QDialog):
         )
 
     def _choose_assigned_color(self, tag: str, current_color: str) -> None:
-        color = QColorDialog.getColor(QColor(current_color), self, "Choose Tag Color")
+        color = QColorDialog.getColor(
+            QColor(current_color), self, self.lang.ui.tag_cloud.choose_tag_color_title
+        )
         if color.isValid():
             self.tag_color_changed.emit(tag, color.name())
 
@@ -396,7 +364,12 @@ class TagPickerDialog(QDialog):
         self, old_name: str, name_edit: NameWidget, color_button: QToolButton
     ) -> None:
         new_name = name_edit.text().strip()
-        is_valid, error_msg = validate_tag_name(new_name)
+        strings = self.lang.ui.tag_cloud
+        is_valid, error_msg = validate_tag_name(
+            new_name,
+            empty_error=strings.empty_tag_name_error,
+            invalid_error=strings.invalid_tag_name_error,
+        )
         if not is_valid:
             name_edit.set_validation_error(error_msg)
             return
@@ -406,7 +379,7 @@ class TagPickerDialog(QDialog):
             and item["tag"].casefold() != old_name.casefold()
             for item in self._all_catalog_tags
         ):
-            name_edit.set_validation_error("Enter a unique tag name.")
+            name_edit.set_validation_error(strings.unique_tag_name_error)
             return
 
         color = str(color_button.property("tag_color"))
@@ -437,7 +410,12 @@ class TagPickerDialog(QDialog):
         if self.new_tag_edit is None:
             return
         tag = self.new_tag_edit.text().strip()
-        is_valid, error_msg = validate_tag_name(tag)
+        strings = self.lang.ui.tag_cloud
+        is_valid, error_msg = validate_tag_name(
+            tag,
+            empty_error=strings.empty_tag_name_error,
+            invalid_error=strings.invalid_tag_name_error,
+        )
         if not is_valid:
             self.new_tag_edit.set_validation_error(error_msg)
             return

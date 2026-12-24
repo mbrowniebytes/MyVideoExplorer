@@ -217,13 +217,14 @@ class ThemeManager:
         ):
             self._refresh_recursive(child, font)
 
-        if self._is_custom_widget(widget):
-            from MyVideoExplorer.theme.themable_mixin import ThemableMixin
-
-            if isinstance(widget, ThemableMixin):
+        if self._is_custom_widget(widget) and getattr(
+            type(widget), "_theme_hook_mixin", False
+        ):
+            theme_hook = getattr(widget, "apply_theme", None)
+            if callable(theme_hook):
                 self._current_hook_widget = widget
                 try:
-                    widget.apply_theme()
+                    theme_hook()
                 finally:
                     self._current_hook_widget = None
 

@@ -3,8 +3,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
-from PySide6.QtWidgets import QToolButton
+from PySide6.QtWidgets import QLabel, QToolButton
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
@@ -63,6 +64,44 @@ def test_tag_picker_dialog_set_data_and_signals(qtbot, monkeypatch):
     dialog.new_tag_edit.setText("SciFi")
     dialog.create_button.click()
     tag_created.assert_called_with("SciFi")
+
+
+def test_tag_picker_dialog_uses_injected_language_for_copy(qtbot):
+    lang = LangEn()
+    strings = lang.ui.tag_cloud
+    strings.select_tags_title = "Choose labels"
+    strings.current_tags_heading = "Chosen labels"
+    strings.available_tags_heading = "Other labels"
+    strings.create_tag_placeholder = "New label"
+    strings.create_and_add_tag = "Create label"
+    strings.remove_from_media_tooltip = "Detach {tag}"
+
+    dialog = TagPickerDialog(lang=lang)
+    qtbot.addWidget(dialog)
+
+    assert dialog.lang is lang
+    assert dialog.windowTitle() == "Choose labels"
+    assert any(
+        label.text() == "Chosen labels" for label in dialog.findChildren(QLabel)
+    )
+    assert any(
+        label.text() == "Other labels" for label in dialog.findChildren(QLabel)
+    )
+    assert dialog.new_tag_edit is not None
+    assert dialog.new_tag_edit.placeholderText() == "New label"
+    assert dialog.create_button is not None
+    assert dialog.create_button.text() == "Create label"
+    assert dialog.cloud.lang is lang
+
+    dialog.set_data(
+        tags=["Action"],
+        tag_colors={"action": "#ff0000"},
+        all_catalog_tags=[{"tag": "Action", "color": "#ff0000"}],
+        tag_counts={"action": 1},
+    )
+    remove_button = dialog.assigned_container.findChild(DelayedDeleteButton)
+    assert remove_button is not None
+    assert remove_button.toolTip() == "Detach Action"
 
 
 def test_tag_picker_empty_name_shows_validation_outline(qtbot):

@@ -16,16 +16,12 @@ class FolderNav(QWidget, ThemableMixin):
 
     Root and genre changes are forwarded from `FolderFilters`, while filter
     results are published only for the latest request. Root refresh failures
-    are logged and reported through `root_refresh_failed`. The
-    `selected_folder_changed` and `enqueue_playlist_requested` signals remain
-    declared for `AppContainer` connections, but no current action emits them.
+    are logged and reported through `root_refresh_failed`.
     """
 
     root_folder_changed = Signal(object)
-    selected_folder_changed = Signal(object)
     filtered_items_updated = Signal(object)
     genre_changed = Signal(object)
-    enqueue_playlist_requested = Signal()
     root_refresh_failed = Signal(str)
     filter_failed = Signal(str)
 

@@ -53,6 +53,15 @@ class _ThemeHookProbe(QWidget, ThemableMixin):
         super().apply_theme()
 
 
+class _UnmarkedThemeHookProbe(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.hook_count = 0
+
+    def apply_theme(self) -> None:
+        self.hook_count += 1
+
+
 class TestTheme:
     @pytest.fixture
     def theme(self):
@@ -200,6 +209,15 @@ class TestTheme:
         assert "#123456" in parent.styleSheet()
         assert Theme().config.color_surface_primary != "#123456"
         assert "#fedcba" not in child.styleSheet()
+
+    def test_refresh_theme_should_skip_unmarked_custom_hooks(self, qtbot):
+        theme = Theme()
+        widget = _UnmarkedThemeHookProbe()
+        qtbot.addWidget(widget)
+
+        theme.refresh_theme(widget)
+
+        assert widget.hook_count == 0
 
     def test_failed_hook_should_restore_theme_context_and_allow_retry(self, qtbot):
         theme = Theme(ThemeConfig(color_surface_primary="#123456"))

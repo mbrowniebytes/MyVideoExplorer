@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from PySide6.QtWidgets import QHeaderView, QSizePolicy, QVBoxLayout, QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info.media_info_id_link_formatter import (
     MediaInfoIdLinkFormatter,
 )
@@ -27,23 +28,11 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
         "height",
         "format",
     ]
-    VIDEO_TABLE_COLUMN_HEADERS = [
-        "Resolution",
-        "Codec",
-        "Bitrate",
-        "Runtime",
-        "Language",
-        "Aspect",
-        "Width",
-        "Height",
-        "Format",
-    ]
     VIDEO_TABLE_COLUMN_RESIZE_MODES = [
         QHeaderView.ResizeMode.ResizeToContents,
     ] * len(VIDEO_TABLE_COLUMN_KEYS)
 
     AUDIO_TABLE_COLUMN_KEYS = ["channels", "codec", "bitrate", "language"]
-    AUDIO_TABLE_COLUMN_HEADERS = ["Channels", "Codec", "Bitrate", "Language"]
     AUDIO_TABLE_COLUMN_RESIZE_MODES = [
         QHeaderView.ResizeMode.ResizeToContents,
         QHeaderView.ResizeMode.ResizeToContents,
@@ -52,14 +41,17 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
     ]
 
     SUBTITLE_TABLE_COLUMN_KEYS = ["language"]
-    SUBTITLE_TABLE_COLUMN_HEADERS = ["Language"]
     SUBTITLE_TABLE_COLUMN_RESIZE_MODES = [QHeaderView.ResizeMode.Stretch]
 
     def __init__(
-        self, log_util: LogUtil | None = None, parent: QWidget | None = None
+        self,
+        lang: LangEn,
+        log_util: LogUtil | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.log_util = log_util or LogUtil()
+        self.lang = lang
         self._ui_utils = UIUtils()
 
         self._current_identifier_items: list[dict] | None = None
@@ -102,7 +94,12 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
         else:
             self._clear_details_section_layout()
             self.details_section_layout.addWidget(
-                LabelValueWidget("IDs:", identifiers_html, is_link=True, parent=self)
+                LabelValueWidget(
+                    self.lang.ui.media_info.ids_label,
+                    identifiers_html,
+                    is_link=True,
+                    parent=self,
+                )
             )
 
         self._current_identifier_items = identifier_snapshot
@@ -115,10 +112,20 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
             return
 
         self._build_or_update_table_section(
-            section_title="Videos",
+            section_title=self.lang.ui.media_info.section_videos,
             table_rows=video_snapshot,
             table_column_keys=self.VIDEO_TABLE_COLUMN_KEYS,
-            table_column_headers=self.VIDEO_TABLE_COLUMN_HEADERS,
+            table_column_headers=[
+                self.lang.ui.media_info.column_resolution,
+                self.lang.ui.media_info.column_codec,
+                self.lang.ui.media_info.column_bitrate,
+                self.lang.ui.media_info.column_runtime,
+                self.lang.ui.media_info.column_language,
+                self.lang.ui.media_info.column_aspect,
+                self.lang.ui.media_info.column_width,
+                self.lang.ui.media_info.column_height,
+                self.lang.ui.media_info.column_format,
+            ],
             table_column_resize_modes=self.VIDEO_TABLE_COLUMN_RESIZE_MODES,
         )
         self._current_video_items = video_snapshot
@@ -131,10 +138,15 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
             return
 
         self._build_or_update_table_section(
-            section_title="Audios",
+            section_title=self.lang.ui.media_info.section_audios,
             table_rows=audio_snapshot,
             table_column_keys=self.AUDIO_TABLE_COLUMN_KEYS,
-            table_column_headers=self.AUDIO_TABLE_COLUMN_HEADERS,
+            table_column_headers=[
+                self.lang.ui.media_info.column_channels,
+                self.lang.ui.media_info.column_codec,
+                self.lang.ui.media_info.column_bitrate,
+                self.lang.ui.media_info.column_language,
+            ],
             table_column_resize_modes=self.AUDIO_TABLE_COLUMN_RESIZE_MODES,
         )
         self._current_audio_items = audio_snapshot
@@ -148,10 +160,10 @@ class MediaInfoDetailsSection(QWidget, ThemableMixin):
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._build_or_update_table_section(
-            section_title="Subtitles",
+            section_title=self.lang.ui.media_info.section_subtitles,
             table_rows=subtitle_snapshot,
             table_column_keys=self.SUBTITLE_TABLE_COLUMN_KEYS,
-            table_column_headers=self.SUBTITLE_TABLE_COLUMN_HEADERS,
+            table_column_headers=[self.lang.ui.media_info.column_language],
             table_column_resize_modes=self.SUBTITLE_TABLE_COLUMN_RESIZE_MODES,
         )
         self._current_subtitle_items = subtitle_snapshot

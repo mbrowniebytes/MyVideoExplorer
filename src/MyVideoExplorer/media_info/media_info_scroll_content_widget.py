@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info_section.media_info_section_definitions import (
     MEDIA_INFO_SECTION_ACTORS,
     MEDIA_INFO_SECTION_AUDIOS,
@@ -27,9 +28,12 @@ from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class MediaInfoScrollContentWidget(QWidget, ThemableMixin):
-    def __init__(self, log_util: LogUtil, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, log_util: LogUtil, lang: LangEn, parent: QWidget | None = None
+    ) -> None:
         super().__init__(parent)
         self.log_util = log_util
+        self.lang = lang
         self._ui_utils = UIUtils()
 
         self.section_widgets_by_id: dict[str, QWidget] = {}
@@ -88,8 +92,9 @@ class MediaInfoScrollContentWidget(QWidget, ThemableMixin):
         self._clear_layout_without_deleting_persistent_widgets(self.section_layout)
         self.section_widgets_by_id.clear()
 
+        empty_nfo_text = self.lang.ui.media_info.empty_nfo
         self._empty_nfo_placeholder_label = QLabel(
-            "No NFO data found", parent=self.content_container_widget
+            empty_nfo_text, parent=self.content_container_widget
         )
         self._empty_nfo_placeholder_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_nfo_placeholder_label.setSizePolicy(
@@ -97,7 +102,7 @@ class MediaInfoScrollContentWidget(QWidget, ThemableMixin):
             QSizePolicy.Policy.Fixed,
         )
         self._empty_nfo_placeholder_label.setPixmap(QPixmap())
-        self._empty_nfo_placeholder_label.setText("No NFO data found")
+        self._empty_nfo_placeholder_label.setText(empty_nfo_text)
 
         self.section_layout.addWidget(self._empty_nfo_placeholder_label)
 

@@ -82,7 +82,7 @@ class MediaInfoSideView(QWidget, ThemableMixin):
 
         self.plot_section = MediaInfoPlotSection(self.lang)
         self.empty_nfo_placeholder_widget = QLabel(
-            self.lang.ui.media_info_side.empty_nfo, self
+            self.lang.ui.media_info.empty_nfo, self
         )
         self.empty_nfo_placeholder_widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_nfo_placeholder_widget.setStyleSheet(APP_THEME.secondary_label_qss())

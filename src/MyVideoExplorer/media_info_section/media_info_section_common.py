@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from PySide6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.logging.log_util import LogUtil
@@ -20,6 +21,7 @@ class MediaInfoCommonSection(QWidget, ThemableMixin):
     def __init__(
         self,
         str_util: StrUtil,
+        lang: LangEn,
         log_util: LogUtil | None = None,
         parent: QWidget | None = None,
     ):
@@ -29,6 +31,7 @@ class MediaInfoCommonSection(QWidget, ThemableMixin):
         self._current_view_mode: str | None = None
         self._current_nfo: dict | None = None
         self._field_widgets: list[LabelValueWidget] = []
+        self.lang = lang
         self.setObjectName("section_common")
         self.setStyleSheet(APP_THEME.bottom_border_qss())
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -49,36 +52,52 @@ class MediaInfoCommonSection(QWidget, ThemableMixin):
         if self._current_nfo == nfo_snapshot and self._current_view_mode == view_mode:
             return
         nfo = nfo_snapshot
+        media_info_strings = self.lang.ui.media_info
 
         if view_mode == "image_list":
             top_fields = [
                 [
-                    ("Year", nfo.get("year", "")),
-                    ("Score", nfo.get("rating", "")),
-                    ("Rating", nfo.get("mpaa", "")),
-                    ("Runtime", nfo.get("runtime", "")),
+                    (media_info_strings.field_year, nfo.get("year", "")),
+                    (media_info_strings.field_score, nfo.get("rating", "")),
+                    (media_info_strings.field_rating, nfo.get("mpaa", "")),
+                    (media_info_strings.field_runtime, nfo.get("runtime", "")),
                 ],
-                [("Tagline", nfo.get("tagline", ""))],
+                [(media_info_strings.field_tagline, nfo.get("tagline", ""))],
                 [
-                    ("Directors", self.str_util.join_strings(nfo.get("directors", []))),
-                    ("Genres", self.str_util.join_strings(nfo.get("genres", []))),
+                    (
+                        media_info_strings.field_directors,
+                        self.str_util.join_strings(nfo.get("directors", [])),
+                    ),
+                    (
+                        media_info_strings.field_genres,
+                        self.str_util.join_strings(nfo.get("genres", [])),
+                    ),
                 ],
             ]
         else:
             top_fields = [
-                [("Title", nfo.get("title", ""))],
+                [(media_info_strings.field_title, nfo.get("title", ""))],
                 [
-                    ("Year", nfo.get("year", "")),
-                    ("Score", nfo.get("rating", "")),
-                    ("Rating", nfo.get("mpaa", "")),
-                    ("Runtime", nfo.get("runtime", "")),
+                    (media_info_strings.field_year, nfo.get("year", "")),
+                    (media_info_strings.field_score, nfo.get("rating", "")),
+                    (media_info_strings.field_rating, nfo.get("mpaa", "")),
+                    (media_info_strings.field_runtime, nfo.get("runtime", "")),
                 ],
-                [("Tagline", nfo.get("tagline", ""))],
+                [(media_info_strings.field_tagline, nfo.get("tagline", ""))],
                 [
-                    ("Directors", self.str_util.join_strings(nfo.get("directors", []))),
-                    ("Genres", self.str_util.join_strings(nfo.get("genres", []))),
+                    (
+                        media_info_strings.field_directors,
+                        self.str_util.join_strings(nfo.get("directors", [])),
+                    ),
+                    (
+                        media_info_strings.field_genres,
+                        self.str_util.join_strings(nfo.get("genres", [])),
+                    ),
                 ],
-                [("Set", nfo.get("set", "")), ("Source", nfo.get("source", ""))],
+                [
+                    (media_info_strings.field_set, nfo.get("set", "")),
+                    (media_info_strings.field_source, nfo.get("source", "")),
+                ],
             ]
 
         flat_fields = []

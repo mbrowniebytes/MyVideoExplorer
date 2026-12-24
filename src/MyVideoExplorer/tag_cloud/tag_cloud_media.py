@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -15,9 +15,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-if TYPE_CHECKING:
-    from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.tag_item import TagStateProtocol
@@ -36,6 +33,7 @@ from MyVideoExplorer.tag_cloud.tag_util import (
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
+from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 __all__ = ["QColorDialog", "TagCloudMedia", "TagPickerDialog", "TagStateProtocol"]
 
@@ -50,9 +48,11 @@ class TagCloudMedia(QWidget):
         state: TagStateProtocol | None = None,
         tag_store: DbTags | None = None,
         parent: QWidget | None = None,
+        *,
+        lang: LangEn | None = None,
     ) -> None:
         super().__init__(parent)
-        self.lang = LangEn()
+        self.lang = lang or LangEn()
         self.state = state
         self.tag_store = tag_store
         self._tags: list[str] = []
@@ -69,11 +69,15 @@ class TagCloudMedia(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        self.title_label = QLabel("Tags", self)
+        self.title_label = QLabel(self.lang.ui.tag_cloud.media_tags_title, self)
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.sort_combo = SelectComboBox(self)
-        self.sort_combo.addItem("A-Z", TagCloudWidget.SORT_NAME)
-        self.sort_combo.addItem("0-9", TagCloudWidget.SORT_QUANTITY)
+        self.sort_combo.addItem(
+            self.lang.ui.tag_cloud.sort_by_name, TagCloudWidget.SORT_NAME
+        )
+        self.sort_combo.addItem(
+            self.lang.ui.tag_cloud.sort_by_quantity, TagCloudWidget.SORT_QUANTITY
+        )
         self.sort_combo.setCurrentIndex(
             self.sort_combo.findData(get_tag_cloud_sort_mode())
         )
@@ -84,7 +88,9 @@ class TagCloudMedia(QWidget):
             self, icon_name="fa6s.tag", tooltip=self.lang.ui.tag_cloud.add_tag
         )
         self.add_button.setObjectName("add_media_tag")
-        self.add_button.setAccessibleName("Add a tag")
+        self.add_button.setAccessibleName(
+            self.lang.ui.tag_cloud.add_tag_accessible_name
+        )
         self.add_button.clicked.connect(self._show_tag_cloud)
 
         self.tags_container = QWidget(self)
@@ -191,6 +197,7 @@ class TagCloudMedia(QWidget):
         owner = self.window()
         self._popup = TagPickerDialog(
             owner,
+            lang=self.lang,
             allow_create=self.tag_store is not None,
             allow_delete=self.tag_store is not None,
             allow_catalog_edit=self.tag_store is not None,
@@ -305,7 +312,9 @@ class TagCloudMedia(QWidget):
             return
         self.tag_removed.emit(tag)
         if tag.casefold() in {current.casefold() for current in self._tags}:
-            self._report_operation_error("The tag assignment could not be saved.")
+            self._report_operation_error(
+                self.lang.ui.tag_cloud.tag_assignment_save_error
+            )
         elif self._popup is not None:
             self._popup.clear_operation_error()
 
@@ -313,7 +322,7 @@ class TagCloudMedia(QWidget):
         store = self.tag_store
         if store is None:
             self._report_operation_error(
-                "Tag colors cannot be saved without a tag database."
+                self.lang.ui.tag_cloud.tag_colors_database_required
             )
             return
         self._persist_catalog_change(lambda: store.set_tag_color(tag, color))
@@ -322,7 +331,7 @@ class TagCloudMedia(QWidget):
         store = self.tag_store
         if store is None:
             self._report_operation_error(
-                "Tags cannot be edited without a tag database."
+                self.lang.ui.tag_cloud.tags_database_required
             )
             return
         self._persist_catalog_change(
@@ -369,13 +378,19 @@ class TagCloudMedia(QWidget):
                 self._popup.resolve_assignment(saved=True)
         elif self._popup is not None:
             self._popup.resolve_assignment(
-                saved=False, error="The tag assignment could not be saved."
+                saved=False,
+                error=self.lang.ui.tag_cloud.tag_assignment_save_error,
             )
 
     def _create_and_add_tag(self, tag: str) -> None:
         if not tag:
             return
-        is_valid, error_msg = validate_tag_name(tag)
+        strings = self.lang.ui.tag_cloud
+        is_valid, error_msg = validate_tag_name(
+            tag,
+            empty_error=strings.empty_tag_name_error,
+            invalid_error=strings.invalid_tag_name_error,
+        )
         if not is_valid:
             if self._popup is not None and self._popup.new_tag_edit is not None:
                 self._popup.new_tag_edit.set_validation_error(error_msg)
@@ -410,7 +425,8 @@ class TagCloudMedia(QWidget):
             self._popup.resolve_assignment(saved=True)
         else:
             self._popup.resolve_assignment(
-                saved=False, error="The tag assignment could not be saved."
+                saved=False,
+                error=self.lang.ui.tag_cloud.tag_assignment_save_error,
             )
 
     def _persist_catalog_change(
@@ -428,7 +444,9 @@ class TagCloudMedia(QWidget):
         finally:
             self._suspend_catalog_refresh -= 1
         if not saved:
-            self._report_operation_error("The tag change could not be saved.")
+            self._report_operation_error(
+                self.lang.ui.tag_cloud.tag_change_save_error
+            )
             return False
         if on_success is not None:
             on_success()

@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QComboBox, QMenu, QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.theme import APP_THEME
 
 
@@ -37,8 +38,11 @@ class CheckboxComboBox(QObject):
 
     selection_changed = Signal(list)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, lang: LangEn | None = None
+    ) -> None:
         super().__init__(parent)
+        self._strings = (lang or LangEn()).ui.widgets
         self._combo: _CheckboxCombo = _CheckboxCombo(parent)
         self._combo.custom_popup.connect(self._show_menu)
 
@@ -144,10 +148,12 @@ class CheckboxComboBox(QObject):
         """Update the combo box display text based on selected items."""
         selected = self.selected_items()
         if not selected or len(selected) == len(self._actions):
-            summary = "Any"
+            summary = self._strings.multi_select_any
         elif len(selected) == 1:
             summary = selected[0]
         else:
-            summary = f"{len(selected)} selected"
+            summary = self._strings.multi_select_selected.format(
+                count=len(selected)
+            )
         self._combo.setCurrentIndex(-1)
         self._combo.setEditText(summary)

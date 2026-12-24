@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from math import sqrt
 from typing import Any
 
-from PySide6.QtCore import QObject, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -19,6 +18,17 @@ from PySide6.QtWidgets import (
 from MyVideoExplorer.db.models.tag_item import TagItem
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
+from MyVideoExplorer.tag_cloud.tag_cloud_sort_model import (
+    TAG_CLOUD_SORT_NAME as _TAG_CLOUD_SORT_NAME,
+)
+from MyVideoExplorer.tag_cloud.tag_cloud_sort_model import (
+    TAG_CLOUD_SORT_QUANTITY as _TAG_CLOUD_SORT_QUANTITY,
+)
+from MyVideoExplorer.tag_cloud.tag_cloud_sort_model import (
+    connect_tag_cloud_sort_mode_changed,
+    get_tag_cloud_sort_mode,
+    set_tag_cloud_sort_mode,
+)
 from MyVideoExplorer.tag_cloud.tag_util import (
     get_contrast_text_color,
     style_painter_button,
@@ -32,32 +42,6 @@ from MyVideoExplorer.widgets.labels.name_widget import NameWidget
 from MyVideoExplorer.widgets.layouts.flow_layout import FlowLayout
 
 
-class _TagCloudSortModel(QObject):
-    changed = Signal(str)
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.mode = "Name"
-
-
-_TAG_CLOUD_SORT_MODEL = _TagCloudSortModel()
-
-
-def get_tag_cloud_sort_mode() -> str:
-    return _TAG_CLOUD_SORT_MODEL.mode
-
-
-def set_tag_cloud_sort_mode(mode: str) -> None:
-    if mode in (TagCloudWidget.SORT_NAME, TagCloudWidget.SORT_QUANTITY):
-        if mode != _TAG_CLOUD_SORT_MODEL.mode:
-            _TAG_CLOUD_SORT_MODEL.mode = mode
-            _TAG_CLOUD_SORT_MODEL.changed.emit(mode)
-
-
-def connect_tag_cloud_sort_mode_changed(slot: Callable[[str], None]) -> None:
-    _TAG_CLOUD_SORT_MODEL.changed.connect(slot)
-
-
 class TagCloudWidget(QWidget):
     """Reusable tag cloud with filtering, sorting, selection, and optional editing."""
 
@@ -69,8 +53,8 @@ class TagCloudWidget(QWidget):
     tag_color_changed = Signal(str, str)
     tag_search_requested = Signal(str)
 
-    SORT_NAME = "Name"
-    SORT_QUANTITY = "Quantity"
+    SORT_NAME = _TAG_CLOUD_SORT_NAME
+    SORT_QUANTITY = _TAG_CLOUD_SORT_QUANTITY
     MIN_FONT_SIZE = 10
     MAX_FONT_SIZE = 24
 
@@ -87,10 +71,11 @@ class TagCloudWidget(QWidget):
         confirm_delete_at_count: int | None = None,
         min_font_size: int = 10,
         max_font_size: int = 24,
+        lang: LangEn | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.lang = LangEn()
+        self.lang = lang or LangEn()
         self.editable = editable
         self.selectable = selectable
         self.color_editable = color_editable
@@ -112,15 +97,21 @@ class TagCloudWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         controls = QHBoxLayout()
         self.filter_edit = QLineEdit(self)
-        self.filter_edit.setPlaceholderText("Search tags")
+        self.filter_edit.setPlaceholderText(
+            self.lang.ui.tag_cloud.search_tags_placeholder
+        )
         self.sort_combo = SelectComboBox(self)
-        self.sort_combo.addItem("A-Z", self.SORT_NAME)
-        self.sort_combo.addItem("0-9", self.SORT_QUANTITY)
+        self.sort_combo.addItem(
+            self.lang.ui.tag_cloud.sort_by_name, self.SORT_NAME
+        )
+        self.sort_combo.addItem(
+            self.lang.ui.tag_cloud.sort_by_quantity, self.SORT_QUANTITY
+        )
         self.sort_combo.setCurrentIndex(
             self.sort_combo.findData(get_tag_cloud_sort_mode())
         )
         controls.addWidget(self.filter_edit, 1)
-        controls.addWidget(QLabel("Sort:", self))
+        controls.addWidget(QLabel(self.lang.ui.tag_cloud.sort_label, self))
         controls.addWidget(self.sort_combo)
         if self.show_add_button:
             self.add_tag_button = ActionButton(
@@ -211,7 +202,7 @@ class TagCloudWidget(QWidget):
 
     def report_operation_error(self, message: str) -> None:
         self.operation_status_label.setText(
-            message or "The tag change could not be saved."
+            message or self.lang.ui.tag_cloud.tag_change_save_error
         )
         self.operation_status_label.show()
 
@@ -442,7 +433,11 @@ class TagCloudWidget(QWidget):
             lambda checked=False, name=tag["tag"]: self._on_tag_selected(name, checked)
         )
         if self.editable:
-            label.setToolTip("Double-click to edit this tag")
+            label.setToolTip(
+                self.lang.ui.tag_cloud.edit_tag_named_tooltip.format(
+                    tag=tag["tag"]
+                )
+            )
             label.double_clicked.connect(lambda: self._edit_chip(chip, tag))
         layout.addWidget(label)
 
@@ -451,7 +446,9 @@ class TagCloudWidget(QWidget):
                 chip,
                 icon_name="fa6s.palette",
                 icon_color=self._text_color(tag["color"]),
-                tooltip=f"Change {tag['tag']} color",
+                tooltip=self.lang.ui.tag_cloud.change_color_tooltip.format(
+                    tag=tag["tag"]
+                ),
                 icon_size=14,
             )
             color_button.setProperty("tag_color", tag["color"])
@@ -469,7 +466,9 @@ class TagCloudWidget(QWidget):
                 chip,
                 icon_name="fa6s.palette",
                 icon_color=self._text_color(tag["color"]),
-                tooltip=f"Change {tag['tag']} color",
+                tooltip=self.lang.ui.tag_cloud.change_color_tooltip.format(
+                    tag=tag["tag"]
+                ),
                 icon_size=14,
             )
             edit_color_button.setProperty("tag_color", tag["color"])
@@ -486,7 +485,9 @@ class TagCloudWidget(QWidget):
             search_button = ActionButton(
                 chip,
                 icon_name="fa6s.magnifying-glass",
-                tooltip=f"Search for {tag['tag']}",
+                tooltip=self.lang.ui.tag_cloud.search_tag_tooltip.format(
+                    tag=tag["tag"]
+                ),
                 icon_size=14,
             )
             search_button.setObjectName("search_tag")
@@ -507,10 +508,11 @@ class TagCloudWidget(QWidget):
                 self.confirm_delete_at_count is not None
                 and tag["qty"] >= self.confirm_delete_at_count
             ):
-                confirm_title = "Delete tag?"
+                confirm_title = self.lang.ui.tag_cloud.delete_tag_confirmation_title
                 confirm_message = (
-                    f'The tag "{tag["tag"]}" is used by {tag["qty"]} media items. '
-                    "Are you sure you want to delete it?"
+                    self.lang.ui.tag_cloud.delete_tag_confirmation_message.format(
+                        tag=tag["tag"], count=tag["qty"]
+                    )
                 )
             delete_button = DelayedDeleteButton(
                 chip,
@@ -524,7 +526,9 @@ class TagCloudWidget(QWidget):
             delete_button.setStyleSheet(
                 APP_THEME.transparent_icon_button_qss(border=False)
             )
-            delete_button.setToolTip(f"Delete {tag['tag']}")
+            delete_button.setToolTip(
+                self.lang.ui.tag_cloud.delete_tag_tooltip.format(tag=tag["tag"])
+            )
             delete_button.clicked.connect(
                 lambda checked=False, name=tag["tag"]: self._delete_tag(name)
             )
@@ -615,7 +619,12 @@ class TagCloudWidget(QWidget):
         is_new: bool = False,
     ) -> None:
         new_name = name_edit.text().strip()
-        is_valid, error_msg = validate_tag_name(new_name)
+        strings = self.lang.ui.tag_cloud
+        is_valid, error_msg = validate_tag_name(
+            new_name,
+            empty_error=strings.empty_tag_name_error,
+            invalid_error=strings.invalid_tag_name_error,
+        )
         if not is_valid:
             self.report_operation_error(error_msg)
             name_edit.set_validation_error(error_msg)
@@ -625,8 +634,9 @@ class TagCloudWidget(QWidget):
             current is not tag and current["tag"].casefold() == new_name.casefold()
             for current in self._tags
         ):
-            self.report_operation_error("Enter a unique tag name.")
-            name_edit.set_validation_error("Enter a unique tag name.")
+            error = self.lang.ui.tag_cloud.unique_tag_name_error
+            self.report_operation_error(error)
+            name_edit.set_validation_error(error)
             return
 
         original_name = tag["tag"]
@@ -642,7 +652,9 @@ class TagCloudWidget(QWidget):
 
     def _choose_color(self, button: QToolButton) -> None:
         color = QColorDialog.getColor(
-            QColor(str(button.property("tag_color"))), self, "Choose Tag Color"
+            QColor(str(button.property("tag_color"))),
+            self,
+            self.lang.ui.tag_cloud.choose_tag_color_title,
         )
         if not color.isValid():
             return
@@ -654,7 +666,9 @@ class TagCloudWidget(QWidget):
 
     def _choose_tag_color(self, button: QToolButton, tag: dict[str, Any]) -> None:
         color = QColorDialog.getColor(
-            QColor(str(button.property("tag_color"))), self, "Choose Tag Color"
+            QColor(str(button.property("tag_color"))),
+            self,
+            self.lang.ui.tag_cloud.choose_tag_color_title,
         )
         if not color.isValid():
             return

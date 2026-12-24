@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.widgets.combo_boxes.checkbox_combo_box import CheckboxComboBox
 
 
@@ -77,6 +78,21 @@ def test_checkbox_combo_box_should_handle_duplicate_and_comma_labels(qtbot):
     )
     assert changes == [["Action, Comedy", "Drama"], ["Drama"], []]
     assert checkbox_combo.widget.currentText() == "Any"
+
+
+def test_checkbox_combo_box_should_use_injected_summary_strings(qtbot):
+    lang = LangEn()
+    lang.ui.widgets.multi_select_any = "All items"
+    lang.ui.widgets.multi_select_selected = "{count} chosen"
+    checkbox_combo = CheckboxComboBox(lang=lang)
+    qtbot.addWidget(checkbox_combo.widget)
+    checkbox_combo.set_items(["Alpha", "Beta", "Gamma"])
+
+    assert checkbox_combo.widget.currentText() == "All items"
+
+    checkbox_combo.set_selected_items(["Alpha", "Beta"])
+
+    assert checkbox_combo.widget.currentText() == "2 chosen"
 
 
 def test_checkbox_combo_box_should_open_menu_at_public_anchor(qtbot, monkeypatch):

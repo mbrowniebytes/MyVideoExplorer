@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from PySide6.QtWidgets import QHeaderView, QSizePolicy, QVBoxLayout, QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.logging.log_util import LogUtil
@@ -12,7 +13,6 @@ from MyVideoExplorer.widgets.labels.label_value_widget import LabelValueWidget
 from MyVideoExplorer.widgets.simple_table.simple_table_widget import SimpleTableWidget
 
 ACTOR_TABLE_COLUMN_KEYS = ["order", "name", "role", "thumb"]
-ACTOR_TABLE_COLUMN_HEADERS = ["#", "Name", "Role", "Thumb"]
 ACTOR_TABLE_COLUMN_RESIZE_MODES = [
     QHeaderView.ResizeMode.ResizeToContents,
     QHeaderView.ResizeMode.Stretch,
@@ -23,10 +23,14 @@ ACTOR_TABLE_COLUMN_RESIZE_MODES = [
 
 class MediaInfoActorsSection(ThemableMixin, QWidget):
     def __init__(
-        self, log_util: LogUtil | None = None, parent: QWidget | None = None
+        self,
+        lang: LangEn,
+        log_util: LogUtil | None = None,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.log_util = log_util
+        self.lang = lang
 
         self._current_actor_items: list[dict] | None = None
         self.actors_title_widget: LabelValueWidget | None = None
@@ -71,11 +75,19 @@ class MediaInfoActorsSection(ThemableMixin, QWidget):
         self.actors_section_layout.setSpacing(0)
 
     def _build_actors_table_section(self, actor_table_rows: list[dict]) -> None:
-        self.actors_title_widget = LabelValueWidget("Actors", parent=self)
+        media_info_strings = self.lang.ui.media_info
+        self.actors_title_widget = LabelValueWidget(
+            media_info_strings.section_actors, parent=self
+        )
         self.actors_table_widget = SimpleTableWidget(
             rows=actor_table_rows,
             cols=ACTOR_TABLE_COLUMN_KEYS,
-            headers=ACTOR_TABLE_COLUMN_HEADERS,
+            headers=[
+                media_info_strings.column_order,
+                media_info_strings.column_name,
+                media_info_strings.column_role,
+                media_info_strings.column_thumb,
+            ],
             resize_modes=ACTOR_TABLE_COLUMN_RESIZE_MODES,
         )
 

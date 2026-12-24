@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor  # noqa: F401
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
@@ -13,11 +12,14 @@ from PySide6.QtWidgets import QMainWindow
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
-from MyVideoExplorer.video_player.video_finder import (
+from MyVideoExplorer.video_player.launch_outcome import LaunchOutcome
+from MyVideoExplorer.video_player.recursive_discovery_result import (
     RecursiveDiscoveryResult,
+)
+from MyVideoExplorer.video_player.video_finder import (
     VideoFinder,
 )
-from MyVideoExplorer.video_player.video_launcher import LaunchOutcome, VideoLauncher
+from MyVideoExplorer.video_player.video_launcher import VideoLauncher
 
 
 class VideoPlayer(QObject):

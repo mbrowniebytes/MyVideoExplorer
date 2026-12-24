@@ -7,6 +7,7 @@ from PySide6.QtGui import QFont, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
 
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.media_info.media_info_toolbar_widget import MediaInfoToolbarWidget
 from MyVideoExplorer.media_info_section.media_info_section_actors import (
     MediaInfoActorsSection,
 )
@@ -14,8 +15,9 @@ from MyVideoExplorer.media_info_section.media_info_section_common import (
     MediaInfoCommonSection,
 )
 from MyVideoExplorer.media_info_section.media_info_section_definitions import (
-    MEDIA_INFO_CORE_SECTION_DEFINITIONS,
-    MEDIA_INFO_MEDIA_SECTION_DEFINITIONS,
+    MEDIA_INFO_SECTION_ACTORS,
+    MEDIA_INFO_SECTION_COMMON,
+    MEDIA_INFO_SECTION_VIDEOS,
     MEDIA_INFO_VIEW_MODE_IMAGE_LIST,
     get_media_info_toolbar_section_definitions,
 )
@@ -35,13 +37,15 @@ from MyVideoExplorer.widgets.simple_table.simple_table_widget import SimpleTable
 def test_actors_section_with_empty_then_populated_metadata_should_keep_empty_table(
     qtbot,
 ):
-    section = MediaInfoActorsSection()
+    section = MediaInfoActorsSection(LangEn())
     qtbot.addWidget(section)
 
     section.build([])
 
     assert section.actors_title_widget is not None
-    assert section.actors_title_widget.label_name.text() == "Actors"
+    assert section.actors_title_widget.label_name.text() == (
+        LangEn().ui.media_info.section_actors
+    )
     actor_table = section.actors_table_widget
     assert actor_table is not None
     assert actor_table.model.rowCount() == 0
@@ -50,14 +54,17 @@ def test_actors_section_with_empty_then_populated_metadata_should_keep_empty_tab
     section.build([])
 
     assert actor_table.model.rowCount() == 0
-    assert section.actors_title_widget.label_name.text() == "Actors"
+    assert section.actors_title_widget.label_name.text() == (
+        section.lang.ui.media_info.section_actors
+    )
 
 
 def test_empty_detail_builds_should_create_consistent_labels_and_tables(qtbot):
-    ids_section = MediaInfoDetailsSection()
-    videos_section = MediaInfoDetailsSection()
-    audios_section = MediaInfoDetailsSection()
-    subtitles_section = MediaInfoDetailsSection()
+    lang = LangEn()
+    ids_section = MediaInfoDetailsSection(lang)
+    videos_section = MediaInfoDetailsSection(lang)
+    audios_section = MediaInfoDetailsSection(lang)
+    subtitles_section = MediaInfoDetailsSection(lang)
     for section in (ids_section, videos_section, audios_section, subtitles_section):
         qtbot.addWidget(section)
 
@@ -71,9 +78,9 @@ def test_empty_detail_builds_should_create_consistent_labels_and_tables(qtbot):
     assert id_widget.label_value.text() == ""
     assert id_widget.label_value.openExternalLinks()
     for section, title in (
-        (videos_section, "Videos"),
-        (audios_section, "Audios"),
-        (subtitles_section, "Subtitles"),
+        (videos_section, lang.ui.media_info.section_videos),
+        (audios_section, lang.ui.media_info.section_audios),
+        (subtitles_section, lang.ui.media_info.section_subtitles),
     ):
         table = section.findChild(SimpleTableWidget)
         title_widget = section.findChild(LabelValueWidget)
@@ -84,7 +91,7 @@ def test_empty_detail_builds_should_create_consistent_labels_and_tables(qtbot):
 
 
 def test_section_rebuilds_after_nested_source_mutation(qtbot):
-    section = MediaInfoActorsSection()
+    section = MediaInfoActorsSection(LangEn())
     qtbot.addWidget(section)
     actor_items = [{"order": 1, "name": "Actor A", "role": "Hero"}]
 
@@ -103,7 +110,7 @@ def test_section_rebuilds_after_nested_source_mutation(qtbot):
 
 
 def test_id_section_rebuilds_after_nested_source_mutation(qtbot):
-    section = MediaInfoDetailsSection()
+    section = MediaInfoDetailsSection(LangEn())
     qtbot.addWidget(section)
     identifier_items = [{"type": "imdbid", "id": "tt1234567"}]
 
@@ -117,7 +124,7 @@ def test_id_section_rebuilds_after_nested_source_mutation(qtbot):
 
 
 def test_stream_section_rebuilds_after_nested_source_mutation(qtbot):
-    section = MediaInfoDetailsSection()
+    section = MediaInfoDetailsSection(LangEn())
     qtbot.addWidget(section)
     video_items = [{"resolution": "1920x1080"}]
 
@@ -133,7 +140,7 @@ def test_stream_section_rebuilds_after_nested_source_mutation(qtbot):
 
 
 def test_stream_table_sort_should_not_mutate_parsed_metadata(qtbot):
-    section = MediaInfoDetailsSection()
+    section = MediaInfoDetailsSection(LangEn())
     qtbot.addWidget(section)
     video_items = [
         {"resolution": "1920x1080"},
@@ -151,7 +158,7 @@ def test_stream_table_sort_should_not_mutate_parsed_metadata(qtbot):
 
 
 def test_id_section_should_escape_metadata_and_open_only_valid_provider_links(qtbot):
-    section = MediaInfoDetailsSection()
+    section = MediaInfoDetailsSection(LangEn())
     qtbot.addWidget(section)
     section.build_ids(
         [
@@ -183,7 +190,7 @@ def test_id_section_should_escape_metadata_and_open_only_valid_provider_links(qt
 def test_common_section_should_reuse_field_widgets_for_same_view_mode(qtbot):
     str_util = MagicMock(spec=StrUtil)
     str_util.join_strings.side_effect = lambda items: ", ".join(map(str, items))
-    section = MediaInfoCommonSection(str_util)
+    section = MediaInfoCommonSection(str_util, LangEn())
     qtbot.addWidget(section)
 
     section.build({"title": "First title", "year": 2024}, "media_info")
@@ -206,7 +213,7 @@ def test_common_section_should_reuse_field_widgets_for_same_view_mode(qtbot):
 def test_actor_section_theme_refresh_should_reapply_child_table_theme(
     qtbot, monkeypatch
 ):
-    section = MediaInfoActorsSection()
+    section = MediaInfoActorsSection(LangEn())
     qtbot.addWidget(section)
     section.build([{"order": 1, "name": "Actor A"}])
     table = section.actors_table_widget
@@ -223,7 +230,7 @@ def test_actor_section_theme_refresh_should_reapply_child_table_theme(
 def test_details_section_theme_refresh_should_reapply_child_table_theme(
     qtbot, monkeypatch
 ):
-    section = MediaInfoDetailsSection()
+    section = MediaInfoDetailsSection(LangEn())
     qtbot.addWidget(section)
     section.build_videos([])
     table = section.findChild(SimpleTableWidget)
@@ -286,15 +293,85 @@ def test_plot_section_sizing_should_account_for_width_and_explicit_lines(qtbot):
 
 
 def test_toolbar_section_definitions_should_match_each_view_mode():
-    assert get_media_info_toolbar_section_definitions("media_info") == [
-        *MEDIA_INFO_CORE_SECTION_DEFINITIONS,
-        *MEDIA_INFO_MEDIA_SECTION_DEFINITIONS,
-        ("section_actors", "Actors"),
+    lang = LangEn()
+    strings = lang.ui.media_info
+    assert get_media_info_toolbar_section_definitions("media_info", lang) == [
+        ("section_common", strings.section_common),
+        ("section_plot", strings.section_plot),
+        ("section_ids", strings.section_ids),
+        ("section_videos", strings.section_videos),
+        ("section_audios", strings.section_audios),
+        ("section_subtitles", strings.section_subtitles),
+        ("section_actors", strings.section_actors),
     ]
     image_list_definitions = get_media_info_toolbar_section_definitions(
-        MEDIA_INFO_VIEW_MODE_IMAGE_LIST
+        MEDIA_INFO_VIEW_MODE_IMAGE_LIST, lang
     )
     assert image_list_definitions == [
-        *MEDIA_INFO_CORE_SECTION_DEFINITIONS,
-        ("section_actors", "Actors"),
+        ("section_common", strings.section_common),
+        ("section_plot", strings.section_plot),
+        ("section_ids", strings.section_ids),
+        ("section_actors", strings.section_actors),
     ]
+
+
+def test_section_labels_should_use_injected_language_without_changing_data_keys(
+    qtbot,
+):
+    lang = LangEn()
+    strings = lang.ui.media_info
+    strings.section_common = "Basics"
+    strings.section_actors = "Cast"
+    strings.section_videos = "Streams"
+    strings.field_title = "Film"
+    strings.column_name = "Performer"
+    strings.column_resolution = "Frame size"
+
+    str_util = MagicMock(spec=StrUtil)
+    str_util.join_strings.side_effect = lambda items: ", ".join(map(str, items))
+    common_section = MediaInfoCommonSection(str_util, lang)
+    actors_section = MediaInfoActorsSection(lang)
+    videos_section = MediaInfoDetailsSection(lang)
+    for section in (common_section, actors_section, videos_section):
+        qtbot.addWidget(section)
+
+    common_section.build({"title": "Localized Movie"}, "media_info")
+    actors_section.build([{"order": 1, "name": "Actor A", "role": "Hero"}])
+    videos_section.build_videos([{"resolution": "1280x720"}])
+
+    toolbar_definitions = get_media_info_toolbar_section_definitions(
+        "media_info", lang
+    )
+    assert (MEDIA_INFO_SECTION_COMMON, "Basics") in toolbar_definitions
+    assert (MEDIA_INFO_SECTION_ACTORS, "Cast") in toolbar_definitions
+    assert (MEDIA_INFO_SECTION_VIDEOS, "Streams") in toolbar_definitions
+    common_title = common_section.findChild(LabelValueWidget)
+    assert common_title is not None
+    assert common_title.label_name.text() == "Film"
+    assert actors_section.actors_title_widget is not None
+    assert actors_section.actors_title_widget.label_name.text() == "Cast"
+    actor_table = actors_section.actors_table_widget
+    assert actor_table is not None
+    assert actor_table.model.headerData(
+        1, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+    ) == "Performer"
+
+    video_table = videos_section.findChild(SimpleTableWidget)
+    assert video_table is not None
+    assert video_table.model.headerData(
+        0, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+    ) == "Frame size"
+    assert video_table.model.data(
+        video_table.model.index(0, 0), Qt.ItemDataRole.DisplayRole
+    ) == "1280x720"
+    assert MediaInfoDetailsSection.VIDEO_TABLE_COLUMN_KEYS[0] == "resolution"
+
+    toolbar = MediaInfoToolbarWidget(lang)
+    qtbot.addWidget(toolbar)
+    toolbar.rebuild_for_view_mode("media_info")
+    assert toolbar.section_toggle_buttons_by_id[MEDIA_INFO_SECTION_COMMON].text() == (
+        "Basics"
+    )
+    assert toolbar.section_toggle_buttons_by_id[MEDIA_INFO_SECTION_ACTORS].text() == (
+        "Cast"
+    )

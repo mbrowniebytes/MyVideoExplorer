@@ -172,11 +172,6 @@ class TestFolderNav:
     def test_apply_filters_call(self, folder_nav, qtbot):
         """Verify apply_filters_requested propagates items from sub-widget."""
         mock_items = [MagicMock()]
-        inactive_signal_events = []
-        folder_nav.selected_folder_changed.connect(inactive_signal_events.append)
-        folder_nav.enqueue_playlist_requested.connect(
-            lambda: inactive_signal_events.append("enqueue")
-        )
 
         # Patch the real sub-widget's method to use a callback
         def side_effect(on_complete=None):
@@ -193,7 +188,10 @@ class TestFolderNav:
             assert blocker.args[0].data == mock_items
             assert blocker.args[0].sender == "FolderNav"
             assert blocker.args[0].flow is SignalFlow.USER_INPUT
-            assert inactive_signal_events == []
+
+    def test_inactive_signals_should_not_be_declared(self):
+        assert not hasattr(FolderNav, "selected_folder_changed")
+        assert not hasattr(FolderNav, "enqueue_playlist_requested")
 
     def test_signal_forwarding(self, folder_nav, qtbot):
         """Verify signals from sub-widgets are forwarded."""

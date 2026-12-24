@@ -187,7 +187,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
 
         layout.addLayout(row1_layout)
 
-        self.folder_picker = FolderPickerWidget(self)
+        self.folder_picker = FolderPickerWidget(self, lang=self.lang)
         self.folder_picker.setVisible(False)
         self.folder_picker.selected_folder = self.media_config["path"]
         self.folder_picker.sig_selected_folder.connect(

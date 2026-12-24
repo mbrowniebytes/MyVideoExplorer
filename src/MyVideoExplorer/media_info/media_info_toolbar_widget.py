@@ -34,7 +34,7 @@ class MediaInfoToolbarWidget(QWidget):
         self._clear_toolbar_layout()
 
         for section_id, section_label in get_media_info_toolbar_section_definitions(
-            view_mode
+            view_mode, self.lang
         ):
             self._add_section_toggle_button(section_id, section_label)
 

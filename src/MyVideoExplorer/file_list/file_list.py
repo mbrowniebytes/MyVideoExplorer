@@ -117,15 +117,34 @@ class FileList(QWidget, ThemableMixin):
             self.explorer_button.setVisible(False)
             return
 
-        items = self.file_util.get_child_files(folder_path)
+        listing = self.file_util.get_child_files_result(folder_path)
+        items = listing.items
         for item in items:
             self.file_list_view.add_file_item(item)
 
         count = len(items)
-        self.title_label.setText(
-            self.lang.ui.file_list.title_with_count.format(count=count)
-        )
-        tooltip = self.lang.ui.file_list.tooltip_with_count.format(count=count)
+        strings = self.lang.ui.file_list
+        if listing.status == "partial":
+            self.title_label.setText(
+                strings.title_with_partial_count.format(count=count)
+            )
+            tooltip = (
+                strings.tooltip_with_count.format(count=count)
+                + "\n\n"
+                + strings.error_partial
+            )
+        elif listing.status == "ok":
+            self.title_label.setText(strings.title_with_count.format(count=count))
+            tooltip = strings.tooltip_with_count.format(count=count)
+        else:
+            self.title_label.setText(strings.title_unavailable)
+            error_message = {
+                "missing": strings.error_missing,
+                "not_directory": strings.error_not_directory,
+                "unreadable": strings.error_unreadable,
+            }.get(listing.status, strings.error_unreadable)
+            tooltip = f"{strings.tooltip}\n\n{error_message}"
+
         self.help_icon.setToolTip(tooltip)
 
         self.explorer_button.setVisible(True)

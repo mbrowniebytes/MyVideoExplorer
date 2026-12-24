@@ -298,34 +298,49 @@ class Settings(QWidget, ThemableMixin):
         assert self._media_settings_tab is not None
         assert self._player_settings_tab is not None
 
-        if not self._media_settings_tab._save_media_settings():
-            return False
-        if (
-            self._media_settings_tab.meta_tab is not None
-            and not self._media_settings_tab.meta_tab._save_meta_settings()
-        ):
-            return False
-        if not self._app_settings_tab._save_app_settings():
-            return False
-        if not self._ui_settings_tab._save_ui_settings():
-            return False
-        if not self._player_settings_tab._save_player_settings():
-            return False
+        save_tabs = [
+            self._media_settings_tab,
+            self._app_settings_tab,
+            self._ui_settings_tab,
+            self._player_settings_tab,
+        ]
+        if self._media_settings_tab.meta_tab is not None:
+            save_tabs.append(self._media_settings_tab.meta_tab)
+        for tab in save_tabs:
+            tab._save_all_in_progress = True
+
         try:
-            self.settings_data_model.save_settings()
-        except Exception as error:  # noqa: BLE001 - surface failure to user in UI
-            self._app_settings_tab._show_save_failure(error)
+            if not self._media_settings_tab._save_media_settings():
+                return False
+            if (
+                self._media_settings_tab.meta_tab is not None
+                and not self._media_settings_tab.meta_tab._save_meta_settings()
+            ):
+                return False
+            if not self._app_settings_tab._save_app_settings():
+                return False
+            if not self._ui_settings_tab._save_ui_settings():
+                return False
+            if not self._player_settings_tab._save_player_settings():
+                return False
+            try:
+                self.settings_data_model.save_settings()
+            except Exception as error:  # noqa: BLE001 - surface failure to user in UI
+                self._app_settings_tab._show_save_failure(error)
+                for tab in self.managed_tabs:
+                    tab.highlight_save_button()
+                return False
+
             for tab in self.managed_tabs:
-                tab.highlight_save_button()
-            return False
+                if hasattr(tab, "reset_save_button"):
+                    tab.reset_save_button()
 
-        for tab in self.managed_tabs:
-            if hasattr(tab, "reset_save_button"):
-                tab.reset_save_button()
-
-        self.log_util.info("All Settings saved")
-        self._check_all_tabs_saved()
-        return True
+            self.log_util.info("All Settings saved")
+            self._check_all_tabs_saved()
+            return True
+        finally:
+            for tab in save_tabs:
+                tab._save_all_in_progress = False
 
     def open_add_filter(self, filters: list[FilterCriterion]) -> None:
         """Open the filter editor without exposing the settings tab layout."""

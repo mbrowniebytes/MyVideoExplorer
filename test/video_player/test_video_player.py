@@ -12,8 +12,10 @@ import pytest
 
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.video_player import video_finder as video_finder_module
-from MyVideoExplorer.video_player.video_finder import RecursiveDiscoveryResult
-from MyVideoExplorer.video_player.video_launcher import LaunchOutcome
+from MyVideoExplorer.video_player.launch_outcome import LaunchOutcome
+from MyVideoExplorer.video_player.recursive_discovery_result import (
+    RecursiveDiscoveryResult,
+)
 from MyVideoExplorer.video_player.video_player import VideoPlayer
 
 
@@ -50,6 +52,30 @@ class TestVideoPlayer:
             (tmp_path / "Episode 10.mkv").as_posix(),
             (tmp_path / "featurette.avi").as_posix(),
         ]
+
+    def test_find_videos_in_folder_when_directory_is_empty_should_return_empty_list(
+        self, video_player, tmp_path
+    ):
+        assert video_player.video_finder.find_videos_in_folder(str(tmp_path)) == []
+
+    def test_find_videos_in_folder_when_directory_is_missing_should_raise_error(
+        self, video_player, tmp_path
+    ):
+        with pytest.raises(FileNotFoundError):
+            video_player.video_finder.find_videos_in_folder(
+                str(tmp_path / "missing")
+            )
+
+    def test_find_videos_in_folder_when_listing_fails_should_raise_error(
+        self, video_player, tmp_path, monkeypatch
+    ):
+        def fail_iterdir(_folder):
+            raise PermissionError("access denied")
+
+        monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+
+        with pytest.raises(PermissionError, match="access denied"):
+            video_player.video_finder.find_videos_in_folder(str(tmp_path))
 
     def test_recursive_discovery_should_report_partial_after_traversal_error(
         self, video_player, tmp_path, monkeypatch
@@ -105,6 +131,21 @@ class TestVideoPlayer:
         assert video_player.video_finder.find_associated_video(str(tmp_path)) == (
             episode_two.as_posix()
         )
+
+    def test_associated_video_when_folder_stat_fails_should_raise_error(
+        self, video_player, tmp_path, monkeypatch
+    ):
+        original_stat = Path.stat
+
+        def fail_folder_stat(path, *args, **kwargs):
+            if path == tmp_path:
+                raise PermissionError("access denied")
+            return original_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", fail_folder_stat)
+
+        with pytest.raises(PermissionError, match="access denied"):
+            video_player.video_finder.find_associated_video(str(tmp_path))
 
     def test_associated_image_should_use_documented_extension_priority(
         self, video_player, tmp_path
@@ -336,6 +377,31 @@ class TestVideoPlayer:
 
         mock_play.assert_not_awaited()
         assert failures[0][0] == str(image_file)
+
+    @pytest.mark.asyncio
+    async def test_flat_folder_scan_error_should_emit_error_instead_of_no_video(
+        self, video_player, tmp_path, monkeypatch
+    ):
+        def fail_iterdir(_folder):
+            raise PermissionError("access denied")
+
+        monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+        failed = asyncio.Event()
+        failures = []
+        video_player.video_launch_failed.connect(
+            lambda path, message: (failures.append((path, message)), failed.set())
+        )
+
+        with patch.object(
+            video_player.video_launcher,
+            "play_videos_via_external_app",
+            new_callable=AsyncMock,
+        ) as mock_play:
+            assert video_player.play_folder_with_external_app(str(tmp_path))
+            await asyncio.wait_for(failed.wait(), timeout=2)
+
+        mock_play.assert_not_awaited()
+        assert failures == [(str(tmp_path), "access denied")]
 
     @pytest.mark.asyncio
     async def test_failed_process_creation_should_not_emit_started_or_played(

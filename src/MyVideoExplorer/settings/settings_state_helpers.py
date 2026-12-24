@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from MyVideoExplorer.tag_cloud.tag_util import VALID_NAME_PATTERN
+
 VIDEO_PLAYER_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
     # (player_id, label, is_default)
     ("os_default", "OS default", True),
@@ -20,8 +22,6 @@ VIDEO_PLAYER_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
 
 def is_valid_tag_name(tag: str) -> bool:
     """Check if a tag name matches the shared name validation pattern."""
-    from MyVideoExplorer.tag_cloud.tag_util import VALID_NAME_PATTERN
-
     return bool(VALID_NAME_PATTERN.fullmatch(tag.strip()))
 
 

@@ -66,6 +66,14 @@ class MediaInfoSideHeaderWidget(QWidget, ThemableMixin):
             APP_THEME.toggle_button_qss(self.collapse_button.objectName())
         )
 
+    def set_collapsed(self, collapsed: bool) -> None:
+        was_blocked = self.collapse_button.blockSignals(True)
+        try:
+            self.collapse_button.setChecked(collapsed)
+            self._update_collapse_button(collapsed)
+        finally:
+            self.collapse_button.blockSignals(was_blocked)
+
     def _update_collapse_button(self, collapsed: bool) -> None:
         label = (
             self.lang.ui.media_info_side.expand_nfo

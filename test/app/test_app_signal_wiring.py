@@ -87,9 +87,6 @@ def test_component_signals_should_connect_to_interaction_handler():
     ].enqueue_playlist_requested.connect.assert_called_once_with(
         handler.enqueue_filtered_playlist
     )
-    components["folder_nav"].enqueue_playlist_requested.connect.assert_called_once_with(
-        handler.enqueue_filtered_playlist
-    )
     components[
         "image_list_view"
     ].title_widget.set_video_players.assert_called_once_with(player_configs)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -36,7 +38,9 @@ class TestFileList:
 
     def test_update_file_list(self, file_list, mock_file_items):
         """Verify list population from path (mocked FileUtil)."""
-        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items, status="ok"
+        )
 
         file_list.update_file_list("/dummy/path")
 
@@ -54,7 +58,9 @@ class TestFileList:
 
     def test_set_selected_file(self, file_list, mock_file_items):
         """Verify programmatic selection of a file."""
-        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items, status="ok"
+        )
         file_list.update_file_list("/dummy/path")
 
         target_path = "/path/to/video2.mkv"
@@ -68,7 +74,9 @@ class TestFileList:
 
     def test_emit_file_selected(self, file_list, mock_file_items, qtbot):
         """Verify a user mouse selection emits the selected file."""
-        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items, status="ok"
+        )
         file_list.update_file_list("/dummy/path")
         file_list.show()
 
@@ -86,20 +94,28 @@ class TestFileList:
 
     def test_refresh(self, file_list, mock_file_items):
         """Verify refresh calls update_file_list."""
-        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items, status="ok"
+        )
 
         file_list.refresh("/refresh/path")
 
-        file_list.file_util.get_child_files.assert_called_with("/refresh/path")
+        cast(MagicMock, file_list.file_util.get_child_files_result).assert_called_with(
+            "/refresh/path"
+        )
         assert file_list.file_list_view.count() == 3
 
     def test_refresh_different_folder_should_reload(self, file_list, mock_file_items):
-        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items, status="ok"
+        )
 
         file_list.refresh("/first/path")
         file_list.refresh("/second/path")
 
-        assert file_list.file_util.get_child_files.call_count == 2
+        assert (
+            cast(MagicMock, file_list.file_util.get_child_files_result).call_count == 2
+        )
         assert file_list.file_list_view.property("current_folder") == "/second/path"
 
     def test_refresh_same_folder_should_reload_only_when_forced_and_restore_selection(
@@ -108,20 +124,27 @@ class TestFileList:
         added_item = FileUtilModel(
             type="file", name="video3.mp4", full_path="/path/to/video3.mp4"
         )
-        file_list.file_util.get_child_files.side_effect = [
-            mock_file_items,
-            [mock_file_items[1], mock_file_items[2], added_item],
-            [],
+        file_list.file_util.get_child_files_result.side_effect = [
+            SimpleNamespace(items=mock_file_items, status="ok"),
+            SimpleNamespace(
+                items=[mock_file_items[1], mock_file_items[2], added_item],
+                status="ok",
+            ),
+            SimpleNamespace(items=[], status="ok"),
         ]
 
         file_list.refresh("/refresh/path")
         file_list.set_selected_file("/path/to/video2.mkv")
         file_list.refresh("/refresh/path")
-        assert file_list.file_util.get_child_files.call_count == 1
+        assert (
+            cast(MagicMock, file_list.file_util.get_child_files_result).call_count == 1
+        )
 
         file_list.refresh("/refresh/path", force=True)
 
-        assert file_list.file_util.get_child_files.call_count == 2
+        assert (
+            cast(MagicMock, file_list.file_util.get_child_files_result).call_count == 2
+        )
         assert file_list.file_list_view.count() == 3
         assert {
             file_list.file_list_view.item(row).data(Qt.ItemDataRole.UserRole)
@@ -144,7 +167,9 @@ class TestFileList:
     def test_keyboard_selection_should_emit_once_and_programmatic_selection_should_not(
         self, file_list, mock_file_items, qtbot
     ):
-        file_list.file_util.get_child_files.return_value = mock_file_items
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items, status="ok"
+        )
         file_list.update_file_list("/dummy/path")
         view = file_list.file_list_view
         spy = QSignalSpy(file_list.file_selected_intent)
@@ -172,10 +197,10 @@ class TestFileList:
     def test_empty_folder_transitions_should_reset_and_restore_presentation(
         self, file_list, mock_file_items
     ):
-        file_list.file_util.get_child_files.side_effect = [
-            mock_file_items,
-            [],
-            mock_file_items,
+        file_list.file_util.get_child_files_result.side_effect = [
+            SimpleNamespace(items=mock_file_items, status="ok"),
+            SimpleNamespace(items=[], status="ok"),
+            SimpleNamespace(items=mock_file_items, status="ok"),
         ]
 
         file_list.update_file_list("/populated")
@@ -197,13 +222,51 @@ class TestFileList:
         assert file_list.title_label.text() == "Folder Contents: (3)"
         assert not file_list.explorer_button.isHidden()
 
+    def test_failed_directory_listing_should_not_look_like_empty_folder(
+        self, file_list
+    ):
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=[], status="unreadable"
+        )
+
+        file_list.update_file_list("/inaccessible")
+
+        assert file_list.title_label.text() == (
+            file_list.lang.ui.file_list.title_unavailable
+        )
+        assert file_list.lang.ui.file_list.error_unreadable in (
+            file_list.help_icon.toolTip()
+        )
+
+    def test_partial_directory_listing_should_show_incomplete_state(
+        self, file_list, mock_file_items
+    ):
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=mock_file_items[:1], status="partial"
+        )
+
+        file_list.update_file_list("/partially-readable")
+
+        assert file_list.file_list_view.count() == 1
+        assert file_list.title_label.text() == (
+            file_list.lang.ui.file_list.title_with_partial_count.format(count=1)
+        )
+        assert file_list.lang.ui.file_list.error_partial in (
+            file_list.help_icon.toolTip()
+        )
+
     def test_item_tooltip_should_use_localized_strings(self, file_list):
         strings = file_list.lang.ui.file_list
         strings.file_type_unknown = "Localized unknown"
         strings.tooltip_item = "Localized: {name}|{type}|{path}"
-        file_list.file_util.get_child_files.return_value = [
-            FileUtilModel(type="file", name="video.mkv", full_path="/videos/video.mkv")
-        ]
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=[
+                FileUtilModel(
+                    type="file", name="video.mkv", full_path="/videos/video.mkv"
+                )
+            ],
+            status="ok",
+        )
 
         file_list.update_file_list("/videos")
 

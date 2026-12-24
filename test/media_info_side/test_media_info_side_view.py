@@ -188,6 +188,43 @@ class TestMediaInfoSideView:
         assert not media_info_side_view.side_content_widget.nfo_widget.isHidden()
         assert not media_info_side_view.side_content_widget.nfo_body_widget.isHidden()
 
+    def test_header_set_collapsed_should_sync_state_without_emitting_toggle_signal(
+        self, media_info_side_view
+    ):
+        header = media_info_side_view.side_content_widget.header_widget
+        received = []
+        header.collapse_toggled.connect(received.append)
+
+        header.set_collapsed(True)
+
+        assert header.collapse_button.isChecked()
+        assert header.title_label.isHidden()
+        assert header.collapse_button.text() == "N"
+        assert not header.collapse_button.icon().isNull()
+        assert (
+            header.collapse_button.toolTip()
+            == header.lang.ui.media_info_side.expand_nfo
+        )
+        assert header.collapse_button.accessibleName() == (
+            header.lang.ui.media_info_side.expand_nfo
+        )
+        assert received == []
+
+        header.set_collapsed(False)
+
+        assert not header.collapse_button.isChecked()
+        assert not header.title_label.isHidden()
+        assert header.collapse_button.text() == ""
+        assert not header.collapse_button.icon().isNull()
+        assert (
+            header.collapse_button.toolTip()
+            == header.lang.ui.media_info_side.collapse_nfo
+        )
+        assert header.collapse_button.accessibleName() == (
+            header.lang.ui.media_info_side.collapse_nfo
+        )
+        assert received == []
+
     def test_meta_and_nfo_columns_collapse_and_expand(self, media_info_side_view):
         content = media_info_side_view.side_content_widget
         media_info_side_view.set_media_file_path("C:/movies/film.mkv")

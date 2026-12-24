@@ -48,12 +48,27 @@ class SimpleTableWidget(QWidget):
         rows: list[dict],
         headers: list[str] | None = None,
         cols: list[str] | None = None,
+        resize_modes: list[QHeaderView.ResizeMode] | None = None,
     ) -> None:
         """Updates the table data and adjusts the view accordingly."""
         if self.model is None or self.table is None:
             return
 
+        new_resize_modes = (
+            list(resize_modes) if resize_modes is not None else self._resize_modes
+        )
+        column_count = len(headers) if headers is not None else self.model.columnCount()
+        if column_count != len(new_resize_modes):
+            raise ValueError(
+                "Column headers, keys, and resize modes must have matching lengths."
+            )
+
         self.model.update_rows(rows=rows, headers=headers, cols=cols)
+        if resize_modes is not None:
+            header = self.table.horizontalHeader()
+            for index, resize_mode in enumerate(new_resize_modes):
+                header.setSectionResizeMode(index, resize_mode)
+            self._resize_modes = new_resize_modes
         self._update_table_height(len(rows))
         self.table.resizeColumnsToContents()
 
@@ -85,6 +100,7 @@ class SimpleTableWidget(QWidget):
         headers: list[str],
         resize_modes: list[QHeaderView.ResizeMode],
     ) -> None:
+        self._validate_column_metadata(headers, cols, resize_modes)
 
         self.table = QTableView()
         self.model = SimpleTableModel(rows, headers, cols)
@@ -98,6 +114,7 @@ class SimpleTableWidget(QWidget):
         header = self.table.horizontalHeader()
         for index, resize_mode in enumerate(resize_modes):
             header.setSectionResizeMode(index, resize_mode)
+        self._resize_modes = list(resize_modes)
         # prevent auto-stretch on last column
         header.setStretchLastSection(False)
         header.setFont(QFont(APP_THEME.font_family, APP_THEME.font_size))
@@ -111,6 +128,17 @@ class SimpleTableWidget(QWidget):
         )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.apply_theme()
+
+    @staticmethod
+    def _validate_column_metadata(
+        headers: list[str],
+        cols: list[str],
+        resize_modes: list[QHeaderView.ResizeMode],
+    ) -> None:
+        if not len(headers) == len(cols) == len(resize_modes):
+            raise ValueError(
+                "Column headers, keys, and resize modes must have matching lengths."
+            )
 
     def apply_theme(self) -> None:
         """Applies consistent styling and fonts from the application theme."""

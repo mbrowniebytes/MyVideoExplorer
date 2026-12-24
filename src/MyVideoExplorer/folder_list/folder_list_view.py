@@ -10,6 +10,7 @@ from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.folder_list.folder_accessibility_check import (
     FolderAccessibilityCheck,
 )
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
@@ -19,10 +20,9 @@ from MyVideoExplorer.utils.logging.log_util import LogUtil
 class FolderListView(QListWidget):
     folder_selected = Signal(object)
 
-    def __init__(self, log_util: LogUtil) -> None:
+    def __init__(self, log_util: LogUtil, lang: LangEn) -> None:
         super().__init__()
-        self._empty_state_text = "No folders found."
-        self._loading_state_text = "Loading..."
+        self.lang = lang
         self._signals_connected = False
         self._accessibility_generation = 0
         self._accessibility_workers: dict[int, FolderAccessibilityCheck] = {}
@@ -69,7 +69,7 @@ class FolderListView(QListWidget):
         self._accessibility_generation += 1
         self.setUpdatesEnabled(False)
         try:
-            text = self._loading_state_text
+            text = self.lang.ui.folder_list.loading
             if folders:
                 text += f"\n\n{',\n'.join(folders)}"
             loading_item = QListWidgetItem(f"\n\n\n {text}")
@@ -88,14 +88,15 @@ class FolderListView(QListWidget):
         """
         self.setUpdatesEnabled(False)
         try:
+            strings = self.lang.ui.folder_list
             self.clear_items()
             if message:
                 text = message
             elif root_path:
                 root_label = FileUtils.normalize_path(root_path)
-                text = f"No folders found under\n{root_label}"
+                text = strings.empty_state_under_root.format(root=root_label)
             else:
-                text = "No folders found."
+                text = strings.empty_state
 
             empty_item = QListWidgetItem(text)
             empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -128,17 +129,15 @@ class FolderListView(QListWidget):
             )
         self.addItem(list_item)
 
-    @staticmethod
-    def _set_accessibility_style(item: QListWidgetItem, is_accessible: bool) -> None:
+    def _set_accessibility_style(
+        self, item: QListWidgetItem, is_accessible: bool
+    ) -> None:
         if is_accessible:
             item.setForeground(QBrush())
             item.setToolTip("")
         else:
             item.setForeground(QColor("gray"))
-            item.setToolTip(
-                "This movie folder is missing or inaccessible. "
-                "Open Settings → Media and rescan your media folders."
-            )
+            item.setToolTip(self.lang.ui.folder_list.inaccessible_tooltip)
 
     def _check_accessibility_async(
         self, generation: int, folder_items: list[FileUtilModel]

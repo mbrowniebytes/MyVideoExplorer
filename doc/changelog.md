@@ -23,7 +23,10 @@
   - convert/cast before saving to db
   - update to python 3.15, pyside6 6.12, duckdb 2.0, and other packages
   - large internal folder/file/code re-organizations
-  - large internal optimizations (copilot, junie, lumo)
+  - light internal optimizations (copilot)
+  - light internal optimizations (lumo)
+  - large internal optimizations (junie)
+  - add performance tests
   - more tests, optimize tests
   - update docs
 

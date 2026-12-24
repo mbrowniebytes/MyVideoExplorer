@@ -22,9 +22,6 @@ from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.utils.text.str_util import StrUtil
 
-_EMPTY_STATE_NO_MEDIA_FOLDERS = ""
-_EMPTY_STATE_MISSING_MEDIA_FOLDER = ""
-
 
 class ImageList(QWidget, ThemableMixin):
     wheel_step = Signal(object)
@@ -296,7 +293,9 @@ class ImageList(QWidget, ThemableMixin):
             self._active_image_scan_cancel_event = None
             self._reset_image_state()
             self.log_util.error(f"Failed to discover images in {folder_path}: {error}")
-            self.image_list_view.show_empty_state()
+            self.image_list_view.show_empty_state(
+                self.lang.ui.image_list.empty_state_scan_failed
+            )
 
         def cancelled() -> None:
             if self._active_image_scan is worker:

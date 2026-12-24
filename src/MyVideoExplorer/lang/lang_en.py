@@ -42,14 +42,13 @@ class _UIStrings:
         # --- tag_cloud ---
         self.tag_cloud = _TagCloudStrings()
 
-        # --- folder_nav ---
-        self.folder_nav = _FolderNavStrings()
-
 
 class _FileListStrings:
     def __init__(self) -> None:
         self.title = "Folder Contents:"
         self.title_with_count = "Folder Contents: ({count})"
+        self.title_unavailable = "Folder Contents: Unavailable"
+        self.title_with_partial_count = "Folder Contents: ({count}, incomplete)"
         self.tooltip = (
             "File List Usage:\n"
             "- Double-click video to play it\n"
@@ -64,6 +63,10 @@ class _FileListStrings:
             "- Use the scrollbar or mouse wheel to browse files"
         )
         self.open_folder = "Open Folder"
+        self.error_missing = "This folder no longer exists."
+        self.error_not_directory = "The selected path is not a folder."
+        self.error_unreadable = "This folder could not be read."
+        self.error_partial = "Some folder entries could not be read."
         self.file_type_unknown = "Unknown"
         self.tooltip_item = "Name: {name}\nType: {type}\nPath: {path}"
 
@@ -106,6 +109,17 @@ class _FolderListStrings:
     def __init__(self) -> None:
         self.title = "Folders"
         self.loading = "Loading..."
+        self.empty_state = "No folders found."
+        self.empty_state_under_root = "No folders found under\n{root}"
+        self.inaccessible_tooltip = (
+            "This movie folder is missing or inaccessible. "
+            "Open Settings → Media and rescan your media folders."
+        )
+        self.folder = "folder"
+        self.folders = "folders"
+        self.database = "Database"
+        self.databases = "Databases"
+        self.file_system = "File System"
         self.empty_state_no_media = "No media folders configured.\nOpen Settings (Gear) → Media and add a media folder."
         self.scan_error = "Folder scan incomplete. {message}"
         self.tooltip = (
@@ -141,6 +155,10 @@ class _ImageListStrings:
             "This movie folder is missing or inaccessible.\n"
             "Open Settings → Media and rescan your media folders."
         )
+        self.empty_state_scan_failed = (
+            "Unable to load images from this folder.\n"
+            "Check that the folder is accessible and try again."
+        )
         self.no_image_found = (
             "No image found.\n"
             "Use the mouse wheel to select a folder,\n"
@@ -160,6 +178,7 @@ class _ImageListStrings:
 
 class _MediaInfoStrings:
     def __init__(self) -> None:
+        self.empty_nfo = "No NFO metadata available."
         # Section labels for toolbar buttons
         self.section_common = "Common"
         self.section_plot = "Plot"
@@ -169,12 +188,36 @@ class _MediaInfoStrings:
         self.section_subtitles = "Subtitles"
         self.section_actors = "Actors"
         self.plot_title = "P\nl\no\nt"
+        self.ids_label = "IDs:"
+        self.field_title = "Title"
+        self.field_year = "Year"
+        self.field_score = "Score"
+        self.field_rating = "Rating"
+        self.field_runtime = "Runtime"
+        self.field_tagline = "Tagline"
+        self.field_directors = "Directors"
+        self.field_genres = "Genres"
+        self.field_set = "Set"
+        self.field_source = "Source"
+        self.column_order = "#"
+        self.column_name = "Name"
+        self.column_role = "Role"
+        self.column_thumb = "Thumb"
+        self.column_resolution = "Resolution"
+        self.column_codec = "Codec"
+        self.column_bitrate = "Bitrate"
+        self.column_runtime = "Runtime"
+        self.column_language = "Language"
+        self.column_aspect = "Aspect"
+        self.column_width = "Width"
+        self.column_height = "Height"
+        self.column_format = "Format"
+        self.column_channels = "Channels"
 
 
 class _MediaInfoSideStrings:
     def __init__(self) -> None:
         self.nfo_title = "NFO"
-        self.empty_nfo = "No NFO metadata available."
         self.collapse_nfo = "Collapse NFO column"
         self.expand_nfo = "Expand NFO column"
         self.meta_title = "Meta"
@@ -224,6 +267,13 @@ class _MediaNavSearchStrings:
         self.file_name = "File name"
         self.actor = "Actor"
         self.director = "Director"
+        self.search_field_labels = {
+            "movie_name": self.movie_name,
+            "folder_name": self.folder_name,
+            "file_name": self.file_name,
+            "actor": self.actor,
+            "director": self.director,
+        }
         self.search_person_placeholder = "Search {label}"
         self.year = "Year"
         self.any_year = "- Any -"
@@ -284,6 +334,10 @@ class _SettingsStrings:
     def __init__(self) -> None:
         self.save_failed_title = "Settings Save Failed"
         self.save_failed = "Unable to save settings: {error}"
+        self.save_failed_partial = (
+            "Unable to save settings: {error}\n"
+            "Earlier settings stores may remain saved; Save All does not roll them back."
+        )
 
         # --- settings_app_tab ---
         self.app = _SettingsAppStrings()
@@ -651,6 +705,9 @@ class _WidgetStrings:
     def __init__(self) -> None:
         self.confirm_deletion = "Confirm deletion"
         self.select_folder_tooltip = "Select Folder"
+        self.select_folder_dialog_title = "Select a folder"
+        self.multi_select_any = "Any"
+        self.multi_select_selected = "{count} selected"
 
 
 class _CompareStrings:
@@ -690,24 +747,51 @@ class _CompareStrings:
 class _TagCloudStrings:
     def __init__(self) -> None:
         self.sort_tags_tooltip = "Sort tags by name or size"
+        self.search_tags_placeholder = "Search tags"
+        self.sort_label = "Sort:"
+        self.sort_by_name = "A-Z"
+        self.sort_by_quantity = "0-9"
+        self.media_tags_title = "Tags"
+        self.add_tag_accessible_name = "Add a tag"
+        self.select_tags_title = "Select Tags"
+        self.current_tags_heading = "Current tags"
+        self.available_tags_heading = "Available tags"
+        self.create_tag_placeholder = "Create a new tag"
+        self.create_and_add_tag = "Create and Add"
         self.add_tag = "Add a tag"
         self.add_new_tag = "Add new tag"
         self.edit_tag_tooltip = "Double-click to edit this tag"
+        self.edit_tag_named_tooltip = "Double-click to edit {tag}"
         self.choose_color_tooltip = "Choose tag color"
+        self.choose_tag_color_title = "Choose Tag Color"
         self.save_tag_tooltip = "Save tag"
         self.cancel_editing_tooltip = "Cancel editing"
         self.unique_tag_name_tooltip = "Enter a unique tag name."
+        self.unique_tag_name_error = "Enter a unique tag name."
+        self.empty_tag_name_error = "Tag name cannot be empty."
+        self.invalid_tag_name_error = (
+            "Tag name may only contain letters, numbers, spaces,\nand the symbols: "
+            "- _ | ! @ # $ % ^ & { } [ ] ( ) , . : + ~ * ="
+        )
+        self.tag_change_save_error = "The tag change could not be saved."
+        self.tag_assignment_save_error = "The tag assignment could not be saved."
+        self.tags_database_required = "Tags cannot be edited without a tag database."
+        self.tag_colors_database_required = (
+            "Tag colors cannot be saved without a tag database."
+        )
+        self.delete_tag_confirmation_title = "Delete tag?"
+        self.delete_tag_confirmation_message = (
+            'The tag "{tag}" is used by {count} media items. '
+            "Are you sure you want to delete it?"
+        )
+        self.search_tag_tooltip = "Search for {tag}"
+        self.delete_tag_tooltip = "Delete {tag}"
         self.close_tooltip = "Close"
         self.randomize_selection_tooltip = "Randomize selection"
         self.number_of_times_played = "Number of times played"
         self.change_color_tooltip = "Change {tag} color"
         self.remove_from_media_tooltip = "Remove {tag} from this media"
         self.edit_tag_named_tooltip = "Double-click to edit {tag}"
-
-
-class _FolderNavStrings:
-    def __init__(self) -> None:
-        pass
 
 
 class LangEn:

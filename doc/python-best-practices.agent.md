@@ -13,9 +13,10 @@ Apply these rules to MyVideoExplorer; for architecture and commands, see
 ## Structure and imports
 
 - Use one primary class per snake-case module; classes are `PascalCase`.
-- Start modules with `from __future__ import annotations`; keep imports at the
-  top, grouped by standard library, third party, and local modules. No
-  conditional imports or `__init__.py` files.
+- Start modules with `from __future__ import annotations`; 
+- keep imports at the top, grouped by standard library, third party, and local modules. 
+- No conditional imports or `__init__.py` files.
+- Do not add backward compatible imports, just use direct new imports
 
 ## Types
 

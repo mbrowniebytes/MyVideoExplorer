@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import duckdb
 
@@ -32,11 +32,21 @@ _TEXT_EXPRESSIONS = {
 }
 
 
+class _MediaNavSearchSettings(Protocol):
+    media_configs: list[dict[str, Any]]
+
+    def db_enabled(self) -> bool: ...
+
+    def get_db_path(self, config: dict[str, Any], /) -> str: ...
+
+
 class MediaNavSearch:
     """Search configured media databases and return matching parent folders."""
 
     def __init__(
-        self, settings_state: Any, path_utils: FileUtils | None = None
+        self,
+        settings_state: _MediaNavSearchSettings,
+        path_utils: FileUtils | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.path_utils = path_utils or FileUtils()

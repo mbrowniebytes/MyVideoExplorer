@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from math import sqrt
 from typing import Any
 
 from PySide6.QtCore import QDate, Qt, Signal
@@ -13,11 +11,9 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QRadioButton,
     QSpinBox,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -26,24 +22,25 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search.media_nav_search_chip_container import (
     MediaNavSearchChipContainer,
 )
+from MyVideoExplorer.media_nav_search.media_nav_search_chip_factory import (
+    MediaNavSearchChipFactory,
+)
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     DATE_OPERATORS,
     QTY_OPERATORS,
     MediaNavSearchCriteria,
     media_nav_search_criteria_as_filters,
 )
-from MyVideoExplorer.tag_cloud.tag_util import get_contrast_text_color
+from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
-from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
-_PERSON_LABELS = {"actor": "Actor", "director": "Director"}
 _YEAR_OPERATORS = {"=": "=", "!=": "!=", ">": ">", ">=": ">=", "<": "<", "<=": "<="}
 _UNSET_DATE = QDate(1900, 1, 1)
 
 
-class MediaNavSearchOptionsDialog(QDialog):
+class MediaNavSearchOptionsDialog(QDialog, ThemableMixin):
     criteria_changed = Signal()
     tag_remove_requested = Signal(str)
     create_filter_requested = Signal()
@@ -55,51 +52,20 @@ class MediaNavSearchOptionsDialog(QDialog):
         self.lang = lang or LangEn()
         self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.WindowStaysOnTopHint)
         self.setWindowTitle(self.lang.ui.media_nav_search.options_title)
-        self.setStyleSheet(APP_THEME.container_qss())
         self._selected_tags: list[str] = []
         self._tag_colors: dict[str, str] = {}
 
         layout = QVBoxLayout(self)
         layout.setSpacing(5)
-        self.setStyleSheet(
-            APP_THEME.container_qss()
-            + f"""
-            QRadioButton {{
-                color: {APP_THEME.text_color};
-                spacing: 8px;
-            }}
-            QRadioButton::indicator {{
-                width: 16px;
-                height: 16px;
-                border: 2px solid {APP_THEME.border_color};
-                border-radius: 9px;
-                background-color: {APP_THEME.background_color};
-            }}
-            QRadioButton::indicator:checked {{
-                border: 2px solid {APP_THEME.config.color_interaction_selected};
-                background-color: {APP_THEME.config.color_interaction_selected};
-            }}
-            QRadioButton:checked {{
-                color: {APP_THEME.config.color_interaction_selected_text};
-                font-weight: bold;
-            }}
-            """
-        )
+        self.setStyleSheet(self._options_dialog_stylesheet())
 
         self.name_radios: dict[str, QRadioButton] = {}
         self.name_group = QButtonGroup(self)
         self.name_group.setExclusive(True)
         name_row = QHBoxLayout()
+        field_labels = self.lang.ui.media_nav_search.search_field_labels
         for field in ("movie_name", "folder_name", "file_name"):
-            label = (
-                self.lang.ui.media_nav_search.movie_name
-                if field == "movie_name"
-                else (
-                    self.lang.ui.media_nav_search.folder_name
-                    if field == "folder_name"
-                    else self.lang.ui.media_nav_search.file_name
-                )
-            )
+            label = field_labels[field]
             radio = QRadioButton(label, self)
             radio.setObjectName(f"search_name_{field}")
             self.name_radios[field] = radio
@@ -115,7 +81,8 @@ class MediaNavSearchOptionsDialog(QDialog):
         self.person_group = QButtonGroup(self)
         self.person_group.setExclusive(True)
         person_row = QHBoxLayout()
-        for field, label in _PERSON_LABELS.items():
+        for field in ("actor", "director"):
+            label = field_labels[field]
             radio = QRadioButton(label, self)
             radio.setObjectName(f"search_person_{field}")
             query = QLineEdit(self)
@@ -250,6 +217,34 @@ class MediaNavSearchOptionsDialog(QDialog):
         self.date_start.dateChanged.connect(self.criteria_changed)
 
     @staticmethod
+    def _options_dialog_stylesheet() -> str:
+        return APP_THEME.container_qss() + f"""
+            QRadioButton {{
+                color: {APP_THEME.text_color};
+                spacing: 8px;
+            }}
+            QRadioButton::indicator {{
+                width: 16px;
+                height: 16px;
+                border: 2px solid {APP_THEME.border_color};
+                border-radius: 9px;
+                background-color: {APP_THEME.background_color};
+            }}
+            QRadioButton::indicator:checked {{
+                border: 2px solid {APP_THEME.config.color_interaction_selected};
+                background-color: {APP_THEME.config.color_interaction_selected};
+            }}
+            QRadioButton:checked {{
+                color: {APP_THEME.config.color_interaction_selected_text};
+                font-weight: bold;
+            }}
+            """
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(self._options_dialog_stylesheet())
+        self._render_selected_tags()
+
+    @staticmethod
     def _add_separator(layout: QVBoxLayout) -> None:
         separator = QFrame()
         separator.setFrameShape(QFrame.Shape.HLine)
@@ -325,6 +320,11 @@ class MediaNavSearchOptionsDialog(QDialog):
 
     def set_selected_tags(self, tags: list[str]) -> None:
         self._selected_tags = list(tags)
+        self._render_selected_tags()
+        self.criteria_changed.emit()
+
+    def _render_selected_tags(self) -> None:
+        tags = self._selected_tags
         self.selected_tags_container.clear()
         self.selected_tags_container.setVisible(bool(tags))
         colors = getattr(self, "_tag_colors", {})
@@ -333,8 +333,10 @@ class MediaNavSearchOptionsDialog(QDialog):
         for tag in tags:
             color = colors.get(tag.casefold(), "#808080")
             qty = counts.get(tag.casefold(), 0)
-            font_size = self._compute_tag_font_size(qty, maximum_qty)
-            chip = self._make_tag_chip(
+            font_size = MediaNavSearchChipFactory.compute_tag_font_size(
+                qty, maximum_qty
+            )
+            chip = MediaNavSearchChipFactory.make_tag_chip(
                 tag,
                 self.lang.ui.media_nav_search.remove_tag.format(tag=tag),
                 lambda current=tag: self.tag_remove_requested.emit(current),
@@ -343,7 +345,6 @@ class MediaNavSearchOptionsDialog(QDialog):
             )
             self.selected_tags_container.flow_layout.addWidget(chip)
         self.selected_tags_container.refresh_height()
-        self.criteria_changed.emit()
 
     def set_tag_colors(self, colors: dict[str, str]) -> None:
         self._tag_colors = dict(colors)
@@ -388,94 +389,3 @@ class MediaNavSearchOptionsDialog(QDialog):
     def _on_create_filter(self) -> None:
         """Ask the owning search widget to create filters from its criteria."""
         self.create_filter_requested.emit()
-
-    QUICK_SEARCH_MIN_FONT_SIZE = 7
-    QUICK_SEARCH_MAX_FONT_SIZE = 12
-
-    @staticmethod
-    def _make_chip(
-        label: str,
-        tooltip: str,
-        on_click: Callable[[], None],
-        *,
-        color: str | None = None,
-        font_size: int | None = None,
-    ) -> QToolButton:
-        chip = DelayedDeleteButton()
-        chip.setText(label)
-        chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        chip.setToolTip(tooltip)
-        if font_size is not None:
-            font = chip.font()
-            font.setPointSize(font_size)
-            chip.setFont(font)
-            # Scale the chip's minimum height to match the font size
-            min_h = font_size + 10
-            chip.setMinimumHeight(min_h)
-        if color:
-            chip.setStyleSheet(APP_THEME.colored_button_qss(color))
-        else:
-            chip.setStyleSheet(APP_THEME.neutral_chip_button_qss())
-        chip.clicked.connect(lambda _checked=False: on_click())
-        return chip
-
-    @staticmethod
-    def _make_tag_chip(
-        label: str,
-        tooltip: str,
-        on_click: Callable[[], None],
-        *,
-        color: str | None = None,
-        font_size: int | None = None,
-    ) -> QWidget:
-        """Create a tag chip with the tag name and an X remove button on the right."""
-        chip = QWidget()
-        layout = QHBoxLayout(chip)
-        layout.setContentsMargins(6, 2, 2, 2)
-        layout.setSpacing(2)
-
-        tag_label = QLabel(label, chip)
-        tag_label.setCursor(Qt.CursorShape.PointingHandCursor)
-        tag_label.setToolTip(tooltip)
-        if font_size is not None:
-            font = tag_label.font()
-            font.setPointSize(font_size)
-            tag_label.setFont(font)
-            min_h = font_size + 10
-            chip.setMinimumHeight(min_h)
-        if color:
-            tag_label.setStyleSheet(
-                f"QLabel {{ color: {get_contrast_text_color(color)}; }}"
-            )
-
-        x_button = QToolButton(chip)
-        x_button.setIcon(APP_THEME.icon("fa6s.xmark"))
-        x_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        x_button.setAutoRaise(True)
-        x_button.setToolTip(tooltip)
-        x_button.clicked.connect(lambda _checked=False: on_click())
-        if color:
-            x_button.setStyleSheet(
-                APP_THEME.colored_close_icon_button_qss(get_contrast_text_color(color))
-            )
-
-        layout.addWidget(tag_label)
-        layout.addWidget(x_button)
-
-        if color:
-            chip.setStyleSheet(APP_THEME.colored_chip_qss(color))
-        else:
-            chip.setStyleSheet(APP_THEME.neutral_chip_qss())
-        return chip
-
-    @staticmethod
-    def _compute_tag_font_size(
-        qty: int, maximum_qty: int, min_size: int = 7, max_size: int = 12
-    ) -> int:
-        """Compute a scaled font size for a tag chip based on its quantity."""
-        if qty == 0:
-            return max(min_size - 2, 5)
-        if maximum_qty == 0:
-            return min_size
-        size = round(min_size + (max_size - min_size) * sqrt(qty / maximum_qty))
-        return max(size, min_size)

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QLineEdit, QToolButton
+from PySide6.QtWidgets import QLabel, QLineEdit, QToolButton
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -56,6 +56,25 @@ def _make_state_and_store(tmp_path):
     state = SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
     store = DbTags(state, tmp_path / "tag_catalog.db")
     return state, store
+
+
+def test_settings_tag_cloud_should_use_injected_language(qtbot):
+    lang = LangEn()
+    lang.ui.tag_cloud.sort_label = "Label order"
+    state = MagicMock()
+    state.tags = []
+    state.tags_changed = MagicMock()
+    state.tag_counts_changed = MagicMock()
+
+    widget = SettingsTagsTab(state, MagicMock(), lang)
+    qtbot.addWidget(widget)
+
+    assert widget.tag_cloud_settings.lang is lang
+    assert widget.tag_cloud_settings.cloud.lang is lang
+    assert any(
+        label.text() == "Label order"
+        for label in widget.tag_cloud_settings.cloud.findChildren(QLabel)
+    )
 
 
 def test_tag_settings_edits_and_deletes_are_saved_immediately(

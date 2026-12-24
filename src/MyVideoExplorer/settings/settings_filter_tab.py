@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import duckdb
 from PySide6.QtCore import QModelIndex, QSize, QStandardPaths, Qt, QTimer
@@ -38,6 +38,7 @@ from MyVideoExplorer.app.app_version import (
     format_version_for_display,
 )
 from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
@@ -69,10 +70,6 @@ from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (
     GroupedComboBoxDelegate,
 )
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
-
-if TYPE_CHECKING:
-    from MyVideoExplorer.db.db_tags import DbTags
-
 
 GENRES = list(DEFAULT_GENRES)
 logger = logging.getLogger(__name__)
@@ -612,8 +609,6 @@ class SettingsFilterTab(SettingsBaseTab):
                 last_modified = filter_cfg.get("last_modified")
                 if last_modified is None:
                     return False
-                from datetime import datetime, timedelta
-
                 cutoff = datetime.now(UTC) - timedelta(days=7)
                 # last_modified might be a datetime or string
                 if isinstance(last_modified, str):

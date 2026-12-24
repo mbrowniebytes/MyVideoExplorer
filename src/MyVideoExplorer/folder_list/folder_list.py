@@ -61,7 +61,7 @@ class FolderList(QWidget, ThemableMixin):
         self.log_util = log_util
         self.lang = lang
         self._ui_utils = UIUtils()
-        self.folder_list_view = FolderListView(log_util=self.log_util)
+        self.folder_list_view = FolderListView(log_util=self.log_util, lang=self.lang)
         self.loading_label = QLabel(self.lang.ui.folder_list.loading, parent=self)
         self.loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.stack = QStackedWidget(self)
@@ -171,14 +171,16 @@ class FolderList(QWidget, ThemableMixin):
             return
 
         num_folders = len(self.settings.settings_data_model.media_configs)
+        strings = self.lang.ui.folder_list
         if self.settings.settings_data_model.db_enabled():
-            loading_source = f"{num_folders} Database{'s' if num_folders != 1 else ''}"
+            database_label = strings.database if num_folders == 1 else strings.databases
+            loading_source = f"{num_folders} {database_label}"
         else:
-            loading_source = "File System"
+            loading_source = strings.file_system
 
         tooltip = self.lang.ui.folder_list.tooltip.format(
             count=num_folders,
-            plural="folders" if num_folders != 1 else "folder",
+            plural=strings.folder if num_folders == 1 else strings.folders,
             source=loading_source,
         )
         self.help_icon.setToolTip(tooltip)
