@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from threading import Event
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import ANY, MagicMock
@@ -15,6 +17,10 @@ from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QComboBox, QLabel, QToolButton
 
 from MyVideoExplorer.db.db_filter import DbFilter
+from MyVideoExplorer.db.db_filter_worker import (
+    DbFilterWorker,
+    retain_db_filter_worker,
+)
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.filter_tag_value_widget import FilterTagValueWidget
@@ -493,6 +499,39 @@ class TestFolderNavFilters:
         )
         # No tag filters should be present
         assert not any(f["filter"] == "Tag" for f in filters)
+
+    def test_cancel_active_filter_query_should_bound_shutdown_wait(
+        self, nav_filters, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "MyVideoExplorer.folder_filter.folder_filter.FILTER_WORKER_SHUTDOWN_TIMEOUT_MS",
+            50,
+        )
+        operation_started = Event()
+        release_operation = Event()
+
+        def delayed_operation(_cancellation):
+            operation_started.set()
+            release_operation.wait()
+
+        worker = DbFilterWorker(1, delayed_operation)
+        nav_filters._active_filter_worker = worker
+        retain_db_filter_worker(worker)
+        worker.start()
+        assert operation_started.wait(timeout=1)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(nav_filters.cancel_active_filter_query)
+            try:
+                with pytest.raises(
+                    RuntimeError,
+                    match="Folder filter worker exceeded shutdown timeout",
+                ):
+                    future.result(timeout=1)
+            finally:
+                release_operation.set()
+
+        assert worker.wait(1000)
 
     def test_clear_search_button_clears_filter_text(self, nav_filters, qtbot):
         """Verify that clicking clear button clears the saved filters combo search text."""

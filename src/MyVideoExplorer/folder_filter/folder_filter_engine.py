@@ -11,6 +11,7 @@ import duckdb
 
 from MyVideoExplorer.db import db_query
 from MyVideoExplorer.db.models.media_file_metadata import MediaFileMetadata
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
@@ -46,10 +47,17 @@ class FolderFilterEngine:
         self,
         items: list[FileUtilModel],
         filters: Sequence[FilterCriterion],
+        cancellation: QueryCancellation | None = None,
     ) -> list[FileUtilModel]:
         validate_filter_criteria(filters)
+
+        def check_cancellation() -> None:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
+
+        check_cancellation()
         if not filters:
-            return self._default_folders(items)
+            return self._default_folders(items, cancellation)
 
         # Separate and group items by directory
 
@@ -59,12 +67,15 @@ class FolderFilterEngine:
         movie_info_by_path: dict[str, dict | None] = {}
 
         def get_movie_info(item: FileUtilModel) -> dict | None:
+            check_cancellation()
             path_key = self._path_identity(item.full_path)
             if path_key not in movie_info_by_path:
                 movie_info_by_path[path_key] = self._get_movie_info(item)
+            check_cancellation()
             return movie_info_by_path[path_key]
 
         for item in items:
+            check_cancellation()
             if item.is_dir:
                 posix_path = self._path_identity(item.full_path)
                 if posix_path not in dir_by_path:
@@ -79,6 +90,7 @@ class FolderFilterEngine:
         # If there are file items whose parent directories are not explicitly in dir_items,
         # create synthetic folder items for them so they can be matched and returned.
         for parent_posix, files in files_by_dir.items():
+            check_cancellation()
             if self._path_identity(parent_posix) not in dir_by_path and files:
                 first_file = files[0]
                 parent_path_orig = self.path_utils.parent(first_file.full_path)
@@ -95,6 +107,7 @@ class FolderFilterEngine:
         # Group filters by type
         grouped_filters = defaultdict(list)
         for f in filters:
+            check_cancellation()
             filter_name = f.get("filter")
             filter_value = f.get("value")
             if isinstance(filter_name, str) and filter_value is not None:
@@ -104,23 +117,27 @@ class FolderFilterEngine:
         seen_paths: set[str] = set()
 
         for dir_item in dir_items:
+            check_cancellation()
             dir_key = self._path_identity(dir_item.full_path)
             associated_files = files_by_dir.get(dir_key, [])
 
             # Check all filter type groups: directory must match all active filter types
             dir_matches = True
             for filter_type, values in grouped_filters.items():
+                check_cancellation()
                 type_match = False
                 for filter_value in values:
+                    check_cancellation()
                     if filter_type == "media":
                         if self._matches_media_filter(dir_item, filter_value):
                             type_match = True
                             break
-                        if any(
-                            self._matches_media_filter(f, filter_value)
-                            for f in associated_files
-                        ):
-                            type_match = True
+                        for item in associated_files:
+                            check_cancellation()
+                            if self._matches_media_filter(item, filter_value):
+                                type_match = True
+                                break
+                        if type_match:
                             break
 
                     elif filter_type == "folder":
@@ -131,11 +148,14 @@ class FolderFilterEngine:
                             break
 
                     elif filter_type == "file":
-                        if any(
-                            self._matches_file_filter(filter_type, f.name, filter_value)
-                            for f in associated_files
-                        ):
-                            type_match = True
+                        for item in associated_files:
+                            check_cancellation()
+                            if self._matches_file_filter(
+                                filter_type, item.name, filter_value
+                            ):
+                                type_match = True
+                                break
+                        if type_match:
                             break
                         if not associated_files and self._matches_file_filter(
                             filter_type, dir_item.name, filter_value
@@ -154,8 +174,9 @@ class FolderFilterEngine:
                         "last played",
                         "qty played",
                     }:
-                        for f in associated_files:
-                            movie_info = get_movie_info(f)
+                        for item in associated_files:
+                            check_cancellation()
+                            movie_info = get_movie_info(item)
                             if movie_info and self._matches_nfo_filter(
                                 filter_type, filter_value, movie_info
                             ):
@@ -176,6 +197,7 @@ class FolderFilterEngine:
                     break
 
             if dir_matches:
+                check_cancellation()
                 path_key = self._path_identity(dir_item.full_path)
                 if path_key not in seen_paths:
                     filtered_items.append(dir_item)
@@ -183,11 +205,17 @@ class FolderFilterEngine:
 
         return filtered_items
 
-    def _default_folders(self, items: list[FileUtilModel]) -> list[FileUtilModel]:
+    def _default_folders(
+        self,
+        items: list[FileUtilModel],
+        cancellation: QueryCancellation | None = None,
+    ) -> list[FileUtilModel]:
         filtered_items: list[FileUtilModel] = []
         seen_paths: set[str] = set()
 
         for item in items:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             if not item.is_dir:
                 continue
 

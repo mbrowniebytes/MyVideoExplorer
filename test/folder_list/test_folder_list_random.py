@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -19,14 +19,10 @@ class TestFolderListRandom:
 
         mock_log = MagicMock()
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            widget = FolderList(
-                file_util, settings=settings, log_util=mock_log, lang=LangEn()
-            )
-            widget.build()
+        widget = FolderList(
+            file_util, settings=settings, log_util=mock_log, lang=LangEn()
+        )
+        widget.build()
         qtbot.addWidget(widget)
         return widget
 

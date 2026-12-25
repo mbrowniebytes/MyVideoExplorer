@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import duckdb
 import pytest
 import shiboken6
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QHBoxLayout, QLabel
 
@@ -305,13 +305,57 @@ def test_import_failure_should_show_error_without_registering_database(
         def import_compare_db(self, _path, _name):
             raise RuntimeError("copy failed")
 
-    monkeypatch.setattr(compare_tab, "CompareService", FailingCompareService)
+    monkeypatch.setattr(compare_worker, "CompareService", FailingCompareService)
 
     compare_tab_widget._on_import_db()
+    qtbot.waitUntil(lambda: compare_tab_widget._import_worker is None, timeout=1000)
 
     assert "broken" not in compare_tab_widget._compare_dbs
     assert not compare_tab_widget._query_error_label.isHidden()
     assert "copy failed" in compare_tab_widget._query_error_label.text()
+
+
+def test_import_copy_should_keep_gui_event_loop_responsive(
+    compare_tab_widget, tmp_path, monkeypatch, qtbot
+):
+    qtbot.addWidget(compare_tab_widget)
+    source = tmp_path / "slow.db"
+    source.touch()
+    dialog = MagicMock()
+    dialog.getOpenFileName.return_value = (str(source), "")
+    monkeypatch.setattr(compare_tab, "QFileDialog", dialog)
+
+    copy_started = Event()
+    copy_finished = Event()
+    release_copy = Event()
+    dest = tmp_path / "tmp" / "compare_slow.db"
+
+    class DelayedCompareService:
+        def __init__(self, _path):
+            pass
+
+        def import_compare_db(self, _path, _name):
+            copy_started.set()
+            release_copy.wait(1)
+            copy_finished.set()
+            return dest
+
+    monkeypatch.setattr(compare_worker, "CompareService", DelayedCompareService)
+    heartbeat_during_copy = []
+    QTimer.singleShot(
+        0, lambda: heartbeat_during_copy.append(not copy_finished.is_set())
+    )
+
+    try:
+        compare_tab_widget._on_import_db()
+        qtbot.waitUntil(copy_started.is_set, timeout=1000)
+        qtbot.waitUntil(lambda: bool(heartbeat_during_copy), timeout=1000)
+        assert heartbeat_during_copy == [True]
+    finally:
+        release_copy.set()
+
+    qtbot.waitUntil(lambda: compare_tab_widget._import_worker is None, timeout=1000)
+    assert compare_tab_widget._compare_dbs["slow"] == dest
 
 
 def test_compare_job_while_running_should_preserve_paths_and_reject_overlap(

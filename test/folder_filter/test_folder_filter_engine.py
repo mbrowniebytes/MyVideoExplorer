@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import MagicMock
 
 import pytest
 
+from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
@@ -352,3 +355,56 @@ class TestFolderFilterEngine:
             )
             == 0
         )
+
+    def test_apply_filters_cancelled_during_nfo_read_should_skip_later_files(
+        self, filter_instance
+    ):
+        items = [
+            FileUtilModel("dir", "First", "/movies/first", depth=0),
+            FileUtilModel(
+                "file",
+                "first.nfo",
+                "/movies/first/first.nfo",
+                depth=1,
+                file_type="nfo",
+            ),
+            FileUtilModel("dir", "Second", "/movies/second", depth=0),
+            FileUtilModel(
+                "file",
+                "second.nfo",
+                "/movies/second/second.nfo",
+                depth=1,
+                file_type="nfo",
+            ),
+        ]
+        first_nfo_started = Event()
+        release_first_nfo = Event()
+        parsed_paths: list[str] = []
+
+        def parse_nfo(nfo_file: str) -> dict:
+            parsed_paths.append(nfo_file)
+            if len(parsed_paths) == 1:
+                first_nfo_started.set()
+                assert release_first_nfo.wait(timeout=2)
+            return {}
+
+        filter_instance.nfo_parse_util.parse_nfo.side_effect = parse_nfo
+        cancellation = QueryCancellation()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(
+                filter_instance.apply_filters,
+                items,
+                [{"filter": "Genre", "value": "Drama"}],
+                cancellation=cancellation,
+            )
+            try:
+                assert first_nfo_started.wait(timeout=2)
+                cancellation.cancel()
+            finally:
+                release_first_nfo.set()
+
+            with pytest.raises(QueryCancelledError):
+                future.result(timeout=2)
+
+        assert parsed_paths == ["/movies/first/first.nfo"]

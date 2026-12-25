@@ -24,8 +24,10 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.compare.compare_model import COMPARE_COLUMNS, CompareTableModel
-from MyVideoExplorer.compare.compare_service import CompareService
-from MyVideoExplorer.compare.compare_worker import CompareWorker
+from MyVideoExplorer.compare.compare_worker import (
+    CompareDbImportWorker,
+    CompareWorker,
+)
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.reports.report_media_compare_worker import (
     MediaCompareReportWorker,
@@ -73,6 +75,7 @@ class CompareTab(SettingsBaseTab):
         self.lang = lang
         self._compare_dbs: dict[str, Path] = {}
         self._worker: CompareWorker | None = None
+        self._import_worker: CompareDbImportWorker | None = None
         self._report_worker: MediaCompareReportWorker | None = None
         self._submitted_compare_db_path: Path | None = None
         self._results_db_path: Path | None = None
@@ -424,8 +427,9 @@ class CompareTab(SettingsBaseTab):
             for db_file in sorted(tmp_dir.glob("compare_*.db")):
                 # Extract the media name from the filename
                 media_name = db_file.stem.replace("compare_", "", 1)
-                display = f"{media_name}:{db_file}"
-                self._compare_db_combo.addItem(display, str(db_file))
+                normalized_db_file = FileUtils.normalize_path(db_file)
+                display = f"{media_name}:{normalized_db_file}"
+                self._compare_db_combo.addItem(display, normalized_db_file)
                 self._compare_dbs[media_name] = db_file
 
         if self._compare_dbs:
@@ -450,15 +454,24 @@ class CompareTab(SettingsBaseTab):
         compare_ok = self._get_selected_compare_db_path() is not None
         self._compare_btn.setEnabled(
             self._worker is None
+            and self._import_worker is None
             and self._report_worker is None
             and local_ok
             and compare_ok
+        )
+
+    def _update_import_button_state(self) -> None:
+        self._import_btn.setEnabled(
+            self._worker is None
+            and self._import_worker is None
+            and self._report_worker is None
         )
 
     def _update_report_button_state(self) -> None:
         self._report_btn.setEnabled(
             self._results_db_path is not None
             and self._worker is None
+            and self._import_worker is None
             and self._report_worker is None
         )
 
@@ -466,7 +479,7 @@ class CompareTab(SettingsBaseTab):
         """Keep selections stable while a comparison is running."""
         self._local_db_combo.setEnabled(not active)
         self._compare_db_combo.setEnabled(not active and bool(self._compare_dbs))
-        self._import_btn.setEnabled(not active)
+        self._update_import_button_state()
         if active:
             self._compare_btn.setEnabled(False)
         else:
@@ -475,6 +488,13 @@ class CompareTab(SettingsBaseTab):
 
     def _on_import_db(self) -> None:
         """Handle import database button click."""
+        if (
+            self._worker is not None
+            or self._import_worker is not None
+            or self._report_worker is not None
+        ):
+            return
+
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             self.lang.ui.compare.import_title,
@@ -484,28 +504,62 @@ class CompareTab(SettingsBaseTab):
         if not file_path:
             return
 
+        source_path = Path(FileUtils.normalize_path(file_path))
+        media_name = source_path.stem
+        worker = CompareDbImportWorker(source_path, media_name)
+        self._import_worker = worker
+        worker.finished.connect(self._on_import_worker_finished)
+        worker.retain_until_finished()
+        self._update_import_button_state()
+        self._update_compare_button_state()
+        self._update_report_button_state()
         try:
-            media_name = Path(file_path).stem
-            service = CompareService(Path())
-            dest = service.import_compare_db(Path(file_path), media_name)
+            worker.start()
+        except RuntimeError as error:
+            worker._release_after_finish()
+            self._import_worker = None
+            self._update_import_button_state()
+            self._update_compare_button_state()
+            self._update_report_button_state()
+            self._show_import_failure(str(error))
+
+    @Slot()
+    def _on_import_worker_finished(self) -> None:
+        """Register a successfully copied database or display the failure."""
+        worker = self.sender()
+        if (
+            not isinstance(worker, CompareDbImportWorker)
+            or worker is not self._import_worker
+        ):
+            return
+
+        self._import_worker = None
+        if worker.error is not None:
+            self._show_import_failure(worker.error)
+        elif worker.destination_path is not None:
+            media_name = worker.media_name
+            dest = worker.destination_path
             self._compare_dbs[media_name] = dest
             self._populate_compare_db_combo()
-            # Auto-select the newly imported database
-            idx = self._compare_db_combo.findData(str(dest))
+            idx = self._compare_db_combo.findData(FileUtils.normalize_path(dest))
             if idx >= 0:
                 self._compare_db_combo.setCurrentIndex(idx)
-            self._update_compare_button_state()
             self._query_error_label.clear()
             self._query_error_label.setVisible(False)
             if self.log_util:
                 self.log_util.info(f"Imported compare database: {dest}")
-        except Exception as e:  # noqa: BLE001 - user-triggered import, surfaces in UI
-            if self.log_util:
-                self.log_util.error(f"Failed to import database: {e}")
-            self._query_error_label.setText(
-                self.lang.ui.compare.import_error.format(error=e)
-            )
-            self._query_error_label.setVisible(True)
+
+        self._update_import_button_state()
+        self._update_compare_button_state()
+        self._update_report_button_state()
+
+    def _show_import_failure(self, error: str) -> None:
+        if self.log_util:
+            self.log_util.error(f"Failed to import database: {error}")
+        self._query_error_label.setText(
+            self.lang.ui.compare.import_error.format(error=error)
+        )
+        self._query_error_label.setVisible(True)
 
     def _on_compare(self) -> None:
         """Handle compare button click."""
@@ -597,6 +651,7 @@ class CompareTab(SettingsBaseTab):
         if (
             compare_db_path is None
             or self._worker is not None
+            or self._import_worker is not None
             or self._report_worker is not None
         ):
             return

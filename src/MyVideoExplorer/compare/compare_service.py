@@ -3,11 +3,12 @@ from __future__ import annotations
 import heapq
 import logging
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
-from rapidfuzz import fuzz
+from rapidfuzz import fuzz, process
 
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_VALUE_COLUMNS,
@@ -72,6 +73,7 @@ class CompareResult:
 _MediaFileSortKey = tuple[str, str, str, str, int, int]
 _MatchPriority = tuple[float, int, int, _MediaFileSortKey, _MediaFileSortKey]
 _MatchCandidate = tuple[_MatchPriority, int, int, float]
+_MAX_PRECOMPUTED_TITLE_CHOICE_ENTRIES = 500_000
 
 
 def build_compare_result(
@@ -134,7 +136,15 @@ class CompareService:
         tmp_dir = self._base_dir / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         dest = tmp_dir / f"compare_{media_name}.db"
-        shutil.copy2(source_path, dest)
+        with tempfile.NamedTemporaryFile(
+            dir=tmp_dir, prefix=f".{dest.name}.", suffix=".tmp", delete=False
+        ) as temp_file:
+            temp_dest = Path(temp_file.name)
+        try:
+            shutil.copy2(source_path, temp_dest)
+            temp_dest.replace(dest)
+        finally:
+            temp_dest.unlink(missing_ok=True)
         return dest
 
     def run_comparison(
@@ -264,10 +274,71 @@ class CompareService:
         matched_local_indices: set[int] = set()
         matched_compare_indices: set[int] = set()
 
+        def year_priority_key(
+            local_year: int | None, compare_year: int | None
+        ) -> tuple[int, int]:
+            if local_year is None or compare_year is None:
+                return 1, 0
+            if local_year == compare_year:
+                return 0, 0
+            return 2, abs(local_year - compare_year)
+
+        def make_candidate(
+            local_index: int, compare_index: int, score: float
+        ) -> _MatchCandidate:
+            local = local_files[local_index]
+            compare = compare_files[compare_index]
+            year_priority, year_distance = year_priority_key(local.year, compare.year)
+            priority = (
+                -score,
+                year_priority,
+                year_distance,
+                local_keys[local_index],
+                compare_keys[compare_index],
+            )
+            return priority, local_index, compare_index, score
+
+        local_years = {media.year for media in local_files}
+        choice_maps_by_year: dict[int | None, dict[int, str]] = {}
+        if len(local_years) * len(compare_files) <= (
+            _MAX_PRECOMPUTED_TITLE_CHOICE_ENTRIES
+        ):
+            compare_indices = range(len(compare_files))
+            for local_year in local_years:
+                ordered_compare_indices = sorted(
+                    compare_indices,
+                    key=lambda compare_index: (
+                        *year_priority_key(
+                            local_year, compare_files[compare_index].year
+                        ),
+                        compare_keys[compare_index],
+                    ),
+                )
+                choice_maps_by_year[local_year] = {
+                    compare_index: compare_files[compare_index].title
+                    for compare_index in ordered_compare_indices
+                }
+
         candidate_heap: list[_MatchCandidate] = []
 
         def queue_best_candidate(local_index: int) -> None:
             local = local_files[local_index]
+            choices = choice_maps_by_year.get(local.year)
+            if choices is not None:
+                best_match = process.extractOne(
+                    local.title,
+                    choices,
+                    scorer=fuzz.token_set_ratio,
+                    score_cutoff=60,
+                )
+                if best_match is not None:
+                    _, score, compare_index = best_match
+                    heapq.heappush(
+                        candidate_heap,
+                        make_candidate(local_index, compare_index, score),
+                    )
+                return
+
             best_candidate: _MatchCandidate | None = None
             for compare_index, compare in enumerate(compare_files):
                 if compare_index in matched_compare_indices:
@@ -277,25 +348,8 @@ class CompareService:
                 if score < 60:
                     continue
 
-                if local.year is None or compare.year is None:
-                    year_priority = 1
-                    year_distance = 0
-                elif local.year == compare.year:
-                    year_priority = 0
-                    year_distance = 0
-                else:
-                    year_priority = 2
-                    year_distance = abs(local.year - compare.year)
-
-                priority = (
-                    -score,
-                    year_priority,
-                    year_distance,
-                    local_keys[local_index],
-                    compare_keys[compare_index],
-                )
-                candidate = (priority, local_index, compare_index, score)
-                if best_candidate is None or priority < best_candidate[0]:
+                candidate = make_candidate(local_index, compare_index, score)
+                if best_candidate is None or candidate[0] < best_candidate[0]:
                     best_candidate = candidate
 
             if best_candidate is not None:
@@ -312,6 +366,8 @@ class CompareService:
                 queue_best_candidate(li)
                 continue
 
+            for choices in choice_maps_by_year.values():
+                choices.pop(ci, None)
             matched_local_indices.add(li)
             matched_compare_indices.add(ci)
             local = local_files[li]

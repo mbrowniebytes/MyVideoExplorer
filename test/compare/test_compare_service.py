@@ -460,6 +460,23 @@ class TestCompareServiceFuzzyMatch:
             has_subtitles=False,
         )
 
+    def test_fuzzy_match_when_choice_cache_is_disabled_should_use_fallback(
+        self, service, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "MyVideoExplorer.compare.compare_service._MAX_PRECOMPUTED_TITLE_CHOICE_ENTRIES",
+            0,
+        )
+        local = [self._media_file("/local/movie.mkv", "The Dark Knight", 2008)]
+        compare = [self._media_file("/compare/movie.mkv", "The Dark Knight", 2008)]
+
+        results = service._fuzzy_match_titles(local, compare)
+
+        assert len(results) == 1
+        assert results[0].local_file_path == "/local/movie.mkv"
+        assert results[0].compare_file_path == "/compare/movie.mkv"
+        assert results[0].match_score == 100
+
     def test_fuzzy_match_duplicate_titles_should_pair_matching_years_independent_of_input_order(
         self, service
     ):
@@ -819,8 +836,33 @@ class TestCompareServiceImportDb:
         assert dest.name == "compare_test.db"
         assert dest.exists()
         assert str(tmp_path) in str(dest.parent)
+        assert dest.read_text() == "test db content"
         # Cleanup
         dest.unlink()
+
+    def test_import_compare_db_should_keep_existing_destination_on_copy_failure(
+        self, tmp_path, monkeypatch
+    ):
+        source = tmp_path / "source.db"
+        source.write_text("source content")
+        dest_dir = tmp_path / "tmp"
+        dest_dir.mkdir()
+        dest = dest_dir / "compare_test.db"
+        dest.write_text("existing content")
+
+        def partial_copy(_source, destination):
+            Path(destination).write_text("partial content")
+            raise OSError("copy failed")
+
+        monkeypatch.setattr(
+            "MyVideoExplorer.compare.compare_service.shutil.copy2", partial_copy
+        )
+
+        with pytest.raises(OSError, match="copy failed"):
+            CompareService(tmp_path).import_compare_db(source, "test")
+
+        assert dest.read_text() == "existing content"
+        assert list(dest_dir.glob(".compare_test.db.*.tmp")) == []
 
 
 class TestCompareServiceRunComparison:

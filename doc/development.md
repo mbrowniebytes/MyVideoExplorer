@@ -154,6 +154,21 @@ signals, and event-loop behavior.
 Many tests were generated with Qwen, Junie, and Copilot; review generated tests
 as carefully as other contributions.
 
+## Performance test dataset
+
+Generate mock catalog data from the repository root:
+
+```text
+python test/performance/generate_dataset.py --count 1000
+python test/performance/generate_dataset.py --count 10000
+```
+
+The generator defaults to 10,000 movies; 1,000 is a quicker smoke-test size.
+Generated database and media files go under ignored `tmp/performance/` and
+should not be committed. Use `--force` to replace a dataset generated there.
+See the [performance dataset guide](../test/performance/README.md) for details
+and options.
+
 ## Quality tools and local CI
 
 Run Ruff checks and formatting:

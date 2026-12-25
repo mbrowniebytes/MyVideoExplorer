@@ -21,16 +21,12 @@ class TestFolderListIcons:
             {"path": "/path/to/Folder B", "icon": "fa6s.image"},
         ]
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            mock_log = MagicMock()
-            widget = FolderList(
-                file_util, settings=settings, log_util=mock_log, lang=LangEn()
-            )
-            with patch.object(widget, "refresh"):
-                widget.build()
+        mock_log = MagicMock()
+        widget = FolderList(
+            file_util, settings=settings, log_util=mock_log, lang=LangEn()
+        )
+        with patch.object(widget, "refresh"):
+            widget.build()
         qtbot.addWidget(widget)
         return widget
 
@@ -49,11 +45,7 @@ class TestFolderListIcons:
                 type="dir", name="Folder C", full_path="/path/to/Folder C", depth=0
             ),
         ]
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(items)
+        folder_list.update_folder_list_by_items(items)
 
         assert folder_list.folder_list_view.count() == 3
         # Folder A should have video icon
@@ -78,11 +70,7 @@ class TestFolderListIcons:
                 type="dir", name="Folder A", full_path="/path/to/Folder A", depth=0
             ),
         ]
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(items)
+        folder_list.update_folder_list_by_items(items)
         assert (
             folder_list.folder_list_view.item(0).data(Qt.ItemDataRole.UserRole + 1)
             == "fa6s.video"
@@ -106,11 +94,7 @@ class TestFolderListIcons:
                 type="dir", name="Folder A", full_path="/PATH/TO/FOLDER A", depth=0
             ),
         ]
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(items)
+        folder_list.update_folder_list_by_items(items)
 
         # It should match /path/to/Folder A from settings despite casing
         assert (
@@ -124,11 +108,7 @@ class TestFolderListIcons:
                 type="dir", name="Folder A", full_path="/path/to/Folder A", depth=0
             ),
         ]
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(items)
+        folder_list.update_folder_list_by_items(items)
 
         # We'll just verify that calling refresh_icons doesn't break anything
         # and icon name remains the same.

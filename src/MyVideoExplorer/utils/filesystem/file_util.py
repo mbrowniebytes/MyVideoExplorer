@@ -25,8 +25,13 @@ from MyVideoExplorer.utils.filesystem.file_util_worker import (
     FileScanFailure,
     FileScanHandle,
     FileScanIssue,
+    FileUtilMediaRootValidationDispatcher,
+    FileUtilMediaRootValidationWorker,
     FileUtilScanDispatcher,
     FileUtilWorker,
+    MediaRootValidationHandle,
+    MediaRootValidationIssue,
+    MediaRootValidationResult,
 )
 
 
@@ -419,20 +424,106 @@ class FileUtil:
         try:
             thread.start()
         except Exception:
-            self._forget_scan_task(thread)
+            self._forget_task(thread)
             worker.deleteLater()
+            dispatcher.deleteLater()
             thread.deleteLater()
             raise
         return handle
 
-    def _forget_scan_task(self, thread: QThread) -> None:
+    def validate_media_roots_async(
+        self,
+        paths: Sequence[str],
+        on_complete: Callable[[MediaRootValidationResult], None] | None = None,
+        *,
+        on_error: Callable[[Exception], None] | None = None,
+        on_cancelled: Callable[[], None] | None = None,
+    ) -> MediaRootValidationHandle:
+        """Asynchronously classify configured roots and report probe issues."""
+        if self._closed:
+            raise RuntimeError("FileUtil is closed")
+        normalized_paths = tuple(self.path_utils.normalize_path(path) for path in paths)
+        thread = QThread()
+        handle = MediaRootValidationHandle()
+        worker = FileUtilMediaRootValidationWorker(self, normalized_paths, handle)
+        dispatcher = FileUtilMediaRootValidationDispatcher(
+            self,
+            thread,
+            handle,
+            on_complete,
+            on_error,
+            on_cancelled,
+        )
+        worker.moveToThread(thread)
+
+        task = {
+            "thread": thread,
+            "worker": worker,
+            "dispatcher": dispatcher,
+            "handle": handle,
+        }
+        with self._scan_lock:
+            self.active_tasks.append(task)
+
+        thread.started.connect(worker.run)
+        worker.completed.connect(
+            dispatcher.set_completed, Qt.ConnectionType.DirectConnection
+        )
+        worker.failed.connect(dispatcher.set_failed, Qt.ConnectionType.DirectConnection)
+        worker.cancelled.connect(
+            dispatcher.set_cancelled, Qt.ConnectionType.DirectConnection
+        )
+        worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(dispatcher.dispatch)
+        thread.finished.connect(thread.deleteLater)
+        try:
+            thread.start()
+        except Exception:
+            self._forget_task(thread)
+            worker.deleteLater()
+            dispatcher.deleteLater()
+            thread.deleteLater()
+            raise
+        return handle
+
+    def _is_media_root(self, path: str) -> bool:
+        return Path(path).is_dir()
+
+    def _validate_media_roots(
+        self, paths: Sequence[str], handle: MediaRootValidationHandle
+    ) -> MediaRootValidationResult:
+        valid_roots: list[str] = []
+        invalid_roots: list[str] = []
+        issues: list[MediaRootValidationIssue] = []
+
+        for path in paths:
+            if handle.is_cancelled:
+                break
+            if not path:
+                invalid_roots.append(path)
+                continue
+            try:
+                if self._is_media_root(path):
+                    valid_roots.append(path)
+                else:
+                    invalid_roots.append(path)
+            except OSError as error:
+                invalid_roots.append(path)
+                issues.append(MediaRootValidationIssue(path, str(error)))
+
+        return MediaRootValidationResult(
+            tuple(valid_roots), tuple(invalid_roots), tuple(issues)
+        )
+
+    def _forget_task(self, thread: QThread) -> None:
         with self._scan_lock:
             self.active_tasks = [
                 task for task in self.active_tasks if task["thread"] is not thread
             ]
 
     def close(self) -> None:
-        """Cancel and join scans before application-owned dependencies are released."""
+        """Cancel and join filesystem tasks before dependencies are released."""
         if self._closed:
             return
         self._closed = True

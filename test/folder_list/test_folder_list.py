@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from MyVideoExplorer.folder_list.folder_list import FolderList
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -13,24 +14,32 @@ from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.filesystem.file_util_worker import (
     FileScanFailure,
     FileScanIssue,
+    MediaRootValidationResult,
 )
 
 
 class TestFolderList:
     @pytest.fixture
-    def folder_list(self, qtbot):
+    def folder_list(self, qtbot, tmp_path):
         file_util = MagicMock(spec=FileUtil)
         settings = MagicMock()
-        settings.media_configs = [{"label": "Test", "path": "/path/to"}]
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            mock_log = MagicMock()
-            widget = FolderList(file_util, settings, mock_log, LangEn())
-            # Prevent automatic refresh in build
-            with patch.object(widget, "refresh"):
-                widget.build()
+        media_root = tmp_path / "media"
+        media_root.mkdir()
+        settings.settings_data_model.media_configs = [
+            {"label": "Test", "path": str(media_root)}
+        ]
+
+        def validate_roots(paths, on_complete=None, **_callbacks):
+            if on_complete is not None:
+                on_complete(MediaRootValidationResult(tuple(paths), (), ()))
+            return MagicMock()
+
+        file_util.validate_media_roots_async.side_effect = validate_roots
+        mock_log = MagicMock()
+        widget = FolderList(file_util, settings, mock_log, LangEn())
+        # Prevent automatic refresh in build
+        with patch.object(widget, "refresh"):
+            widget.build()
         qtbot.addWidget(widget)
         return widget
 
@@ -142,11 +151,7 @@ class TestFolderList:
 
         folder_list.file_util.get_files_from_path_async.side_effect = side_effect
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_path("/dummy/path")
+        folder_list.update_folder_list_by_path("/dummy/path")
 
         # Only directories should be added (Folder A, Folder B)
         assert folder_list.folder_list_view.count() == 2
@@ -166,11 +171,7 @@ class TestFolderList:
 
         folder_list.file_util.get_files_from_path_async.side_effect = fail_scan
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_path("/media")
+        folder_list.update_folder_list_by_path("/media")
 
         assert folder_list.folder_list_view.count() == 1
         assert "Folder scan incomplete" in folder_list.folder_list_view.item(0).text()
@@ -178,21 +179,13 @@ class TestFolderList:
 
     def test_update_folder_list_by_items(self, folder_list, mock_folder_items):
         """Verify list population from provided items."""
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(mock_folder_items)
+        folder_list.update_folder_list_by_items(mock_folder_items)
         assert folder_list.folder_list_view.count() == 2
         assert "Folder A" in folder_list.folder_list_view.item(0).text()
 
     def test_set_selected_folder(self, folder_list, mock_folder_items):
         """Verify programmatic selection of a folder."""
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(mock_folder_items)
+        folder_list.update_folder_list_by_items(mock_folder_items)
         target_path = "/path/to/Folder B"
 
         folder_list.set_selected_folder(target_path)
@@ -217,11 +210,7 @@ class TestFolderList:
     def test_set_empty_selection_preserves_folder_history(
         self, folder_list, mock_folder_items
     ):
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(mock_folder_items)
+        folder_list.update_folder_list_by_items(mock_folder_items)
         selected_folder = "/path/to/Folder A"
         folder_list.set_selected_folder(selected_folder)
 
@@ -232,11 +221,7 @@ class TestFolderList:
 
     def test_select_next_folder(self, folder_list, mock_folder_items, qtbot):
         """Verify navigation to the next folder."""
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(mock_folder_items)
+        folder_list.update_folder_list_by_items(mock_folder_items)
         folder_list.folder_list_view.setCurrentRow(0)
 
         with qtbot.waitSignal(folder_list.folder_list_view.folder_selected) as blocker:
@@ -247,11 +232,7 @@ class TestFolderList:
 
     def test_on_folder_item_clicked(self, folder_list, mock_folder_items, qtbot):
         """Verify signal emission on item click."""
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(mock_folder_items)
+        folder_list.update_folder_list_by_items(mock_folder_items)
         item = folder_list.folder_list_view.item(0)
 
         with qtbot.waitSignal(folder_list.folder_list_view.folder_selected) as blocker:
@@ -261,11 +242,7 @@ class TestFolderList:
 
     def test_nested_folder_prefixes(self, folder_list, mock_nested_folder_items):
         """Verify that depth translates to prefixes in the list."""
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(mock_nested_folder_items)
+        folder_list.update_folder_list_by_items(mock_nested_folder_items)
         assert folder_list.folder_list_view.count() == 2
 
         # Root (depth 0)
@@ -332,18 +309,30 @@ class TestFolderList:
     def test_refresh_without_valid_media_should_show_active_empty_state(
         self, folder_list
     ):
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=False,
-        ):
-            folder_list.refresh("/root", force=True)
+        folder_list.settings.settings_data_model.media_configs = []
+
+        folder_list.refresh("/root", force=True)
 
         assert folder_list.stack.currentWidget() is folder_list.folder_list_view
         assert (
             folder_list.folder_list_view.item(0).text()
             == folder_list.lang.ui.folder_list.empty_state_no_media
         )
+        folder_list.file_util.validate_media_roots_async.assert_not_called()
         folder_list.file_util.get_files_from_path_async.assert_not_called()
+
+    def test_empty_population_without_configured_roots_should_show_no_media_state(
+        self, folder_list
+    ):
+        folder_list.settings.settings_data_model.media_configs = []
+
+        folder_list.populate_view([])
+
+        assert folder_list.folder_list_view.item(0).text() == (
+            folder_list.lang.ui.folder_list.empty_state_no_media
+        )
+        assert folder_list.stack.currentWidget() is folder_list.folder_list_view
+        folder_list.file_util.validate_media_roots_async.assert_not_called()
 
     def test_refresh_asynchronous(self, folder_list, qtbot):
         """Verify refresh owns both the loading and async population transitions."""
@@ -363,11 +352,7 @@ class TestFolderList:
 
         folder_list.file_util.get_files_from_path_async.side_effect = side_effect
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.refresh(test_path, force=True)
+        folder_list.refresh(test_path, force=True)
 
         folder_list.file_util.get_files_from_path_async.assert_called_once()
         assert folder_list.folder_list_view.item(0).text().find("Loading...") != -1
@@ -376,6 +361,131 @@ class TestFolderList:
 
         assert "Refreshed" in folder_list.folder_list_view.item(0).text()
         assert folder_list.folder_list_view.count() == 1
+
+    def test_refresh_should_wait_for_root_validation_before_scanning(self, folder_list):
+        pending_validations = []
+        validation_handle = MagicMock()
+
+        def defer_validation(paths, on_complete=None, **_callbacks):
+            pending_validations.append(on_complete)
+            return validation_handle
+
+        folder_list.file_util.validate_media_roots_async.side_effect = defer_validation
+
+        folder_list.refresh("/refresh/path", force=True)
+
+        folder_list.file_util.validate_media_roots_async.assert_called_once()
+        folder_list.file_util.get_files_from_path_async.assert_not_called()
+        assert folder_list._active_root_validation is validation_handle
+
+        root = folder_list.settings.settings_data_model.media_configs[0]["path"]
+        pending_validations[0](MediaRootValidationResult((root,), (), ()))
+
+        folder_list.file_util.get_files_from_path_async.assert_called_once()
+        assert folder_list.file_util.get_files_from_path_async.call_args.args[0] == (
+            "/refresh/path"
+        )
+        assert folder_list._active_root_validation is None
+
+    def test_refresh_with_only_invalid_roots_should_show_no_media_state(self, folder_list):
+        def invalid_roots(paths, on_complete=None, **_callbacks):
+            if on_complete is not None:
+                on_complete(MediaRootValidationResult((), tuple(paths), ()))
+            return MagicMock()
+
+        folder_list.file_util.validate_media_roots_async.side_effect = invalid_roots
+
+        folder_list.refresh("/refresh/path", force=True)
+
+        assert folder_list.folder_list_view.item(0).text() == (
+            folder_list.lang.ui.folder_list.empty_state_no_media
+        )
+        folder_list.file_util.get_files_from_path_async.assert_not_called()
+
+    def test_root_validation_failure_should_show_scan_error(self, folder_list):
+        pending_errors = []
+
+        def defer_validation(
+            _paths, on_error=None, **_callbacks
+        ):
+            pending_errors.append(on_error)
+            return MagicMock()
+
+        folder_list.file_util.validate_media_roots_async.side_effect = defer_validation
+
+        folder_list.refresh("/refresh/path", force=True)
+        pending_errors[0](OSError("share unavailable"))
+
+        assert "Folder scan incomplete" in folder_list.folder_list_view.item(0).text()
+        assert "share unavailable" in folder_list.folder_list_view.item(0).text()
+        folder_list.file_util.get_files_from_path_async.assert_not_called()
+
+    def test_refresh_should_discard_stale_root_validation(self, folder_list):
+        pending_validations = []
+
+        def defer_validation(paths, on_complete=None, **_callbacks):
+            handle = MagicMock()
+            pending_validations.append((on_complete, handle))
+            return handle
+
+        folder_list.file_util.validate_media_roots_async.side_effect = defer_validation
+        root = folder_list.settings.settings_data_model.media_configs[0]["path"]
+
+        folder_list.refresh("/old", force=True)
+        folder_list.refresh("/new", force=True)
+
+        pending_validations[0][1].cancel.assert_called_once()
+        pending_validations[0][0](MediaRootValidationResult((root,), (), ()))
+        folder_list.file_util.get_files_from_path_async.assert_not_called()
+        assert folder_list._active_root_validation is pending_validations[1][1]
+
+        pending_validations[1][0](MediaRootValidationResult((root,), (), ()))
+
+        folder_list.file_util.get_files_from_path_async.assert_called_once()
+        assert folder_list.file_util.get_files_from_path_async.call_args.args[0] == (
+            "/new"
+        )
+
+    def test_refresh_delayed_validation_keeps_ui_responsive(
+        self, qtbot, tmp_path, monkeypatch
+    ):
+        media_root = tmp_path / "media"
+        media_root.mkdir()
+        child = media_root / "Child"
+        child.mkdir()
+        settings = MagicMock()
+        settings.settings_data_model.media_configs = [
+            {"label": "Test", "path": str(media_root)}
+        ]
+        file_util = FileUtil(MagicMock())
+        widget = FolderList(file_util, settings, MagicMock(), LangEn())
+        widget.build()
+        qtbot.addWidget(widget)
+        original_probe = file_util._is_media_root
+        ticks = [0]
+        timer = QTimer()
+        timer.timeout.connect(lambda: ticks.__setitem__(0, ticks[0] + 1))
+        timer.start(5)
+
+        def delayed_probe(path: str) -> bool:
+            time.sleep(0.05)
+            return original_probe(path)
+
+        monkeypatch.setattr(file_util, "_is_media_root", delayed_probe)
+
+        try:
+            widget.refresh(str(media_root), force=True)
+
+            expected_path = file_util.path_utils.normalize_path(child)
+            qtbot.waitUntil(
+                lambda: widget.folder_list_view.folder_paths() == [expected_path],
+                timeout=5000,
+            )
+
+            assert ticks[0] > 0
+        finally:
+            timer.stop()
+            file_util.close()
 
     def test_refresh_new_root_should_discard_older_scan_completion(self, folder_list):
         pending_completions = []
@@ -391,12 +501,8 @@ class TestFolderList:
             type="dir", name="New", full_path="/new/New", depth=0
         )
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.refresh("/old", force=True)
-            folder_list.refresh("/new", force=True)
+        folder_list.refresh("/old", force=True)
+        folder_list.refresh("/new", force=True)
 
         pending_completions[0][1]([old_folder])
         assert folder_list.folder_list_view.item(0).text().find("Loading...") != -1
@@ -416,11 +522,7 @@ class TestFolderList:
             FileUtilModel(type="dir", name="C", full_path="/B/C", depth=1),
         ]
 
-        with patch(
-            "MyVideoExplorer.folder_list.folder_list.FolderList._has_valid_media_folders",
-            return_value=True,
-        ):
-            folder_list.update_folder_list_by_items(items)
+        folder_list.update_folder_list_by_items(items)
 
         # Expected order:
         # A (0)

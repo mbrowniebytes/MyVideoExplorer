@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
@@ -32,6 +32,8 @@ from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.filesystem.file_util_worker import (
     FileScanFailure,
     FileScanHandle,
+    MediaRootValidationHandle,
+    MediaRootValidationResult,
 )
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.ui.ui_utils import UIUtils
@@ -76,6 +78,7 @@ class FolderList(QWidget, ThemableMixin):
         self._filtered_items: list[FileUtilModel] = []
         self._folder_refresh_generation = 0
         self._active_folder_scan: FileScanHandle | None = None
+        self._active_root_validation: MediaRootValidationHandle | None = None
         self._container = QWidget(self)
         self.header = FolderListHeader(self.lang, parent=self)
         self.navigation_controller = FolderNavigationController()
@@ -153,11 +156,8 @@ class FolderList(QWidget, ThemableMixin):
         )
         self._update_help_tooltip()
 
-        if not self._has_valid_media_folders():
-            self.folder_list_view.show_empty_state(
-                message=self.lang.ui.folder_list.empty_state_no_media
-            )
-            self.stack.setCurrentWidget(self.folder_list_view)
+        if not self._get_configured_media_roots():
+            self._show_no_media_folders()
         else:
             self.folder_list_view.show_loading_state()
             self.stack.setCurrentWidget(self.loading_label)
@@ -196,39 +196,65 @@ class FolderList(QWidget, ThemableMixin):
         return container
 
     def refresh(self, folder_path: str, force: bool = False) -> None:
-        self._cancel_folder_scan()
-        # If there are no configured media folders or none are valid,
-        # show a helpful instruction to add media folders in Settings.
-        if not self._has_valid_media_folders():
-            self._folder_refresh_generation += 1
-            self.folder_list_view.show_empty_state(
-                message=self.lang.ui.folder_list.empty_state_no_media
-            )
-            self.stack.setCurrentWidget(self.folder_list_view)
-            self._update_button_states()
+        self._cancel_folder_tasks()
+        self._folder_refresh_generation += 1
+        generation = self._folder_refresh_generation
+        roots = self._get_configured_media_roots()
+        if not roots:
+            self._show_no_media_folders()
             return
 
-        if not folder_path:
-            self._folder_refresh_generation += 1
-            self.folder_list_view.show_empty_state()
-            self.stack.setCurrentWidget(self.folder_list_view)
-            self._update_button_states()
-            return
+        validation_handle: MediaRootValidationHandle | None = None
+        validation_finished = False
 
-        if not force and self.folder_list_view.count() > 0:
-            # If we already have items, just try to select the folder
-            # This avoids full refresh if the folder is already in the list
-            before_row = self.folder_list_view.currentRow()
-            self.folder_list_view.set_selected_folder(folder_path)
-            if self.folder_list_view.currentRow() >= 0:
-                self._folder_refresh_generation += 1
-                if self.folder_list_view.currentRow() != before_row:
-                    item = self.folder_list_view.currentItem()
-                    if item is not None:
-                        self.folder_list_view.scrollToItem(item)
+        def finish_validation() -> None:
+            nonlocal validation_finished
+            validation_finished = True
+            if self._active_root_validation is validation_handle:
+                self._active_root_validation = None
+
+        def _on_validation_complete(result: MediaRootValidationResult) -> None:
+            finish_validation()
+            if generation != self._folder_refresh_generation:
+                return
+            for issue in result.issues:
+                self.log_util.error(
+                    f"Could not validate media root {issue.path}: {issue.message}"
+                )
+            if not result.valid_roots:
+                self._show_no_media_folders()
+                return
+            if not folder_path:
+                self.folder_list_view.show_empty_state()
+                self.stack.setCurrentWidget(self.folder_list_view)
+                self._update_button_states()
                 return
 
-        self.update_folder_list_by_path(folder_path)
+            if not force and self.folder_list_view.count() > 0:
+                before_row = self.folder_list_view.currentRow()
+                self.folder_list_view.set_selected_folder(folder_path)
+                if self.folder_list_view.currentRow() >= 0:
+                    if self.folder_list_view.currentRow() != before_row:
+                        item = self.folder_list_view.currentItem()
+                        if item is not None:
+                            self.folder_list_view.scrollToItem(item)
+                    return
+
+            self.update_folder_list_by_path(folder_path)
+
+        def _on_validation_error(error: Exception) -> None:
+            finish_validation()
+            if generation == self._folder_refresh_generation:
+                self.show_scan_error(str(error))
+
+        validation_handle = self.file_util.validate_media_roots_async(
+            roots,
+            on_complete=_on_validation_complete,
+            on_error=_on_validation_error,
+            on_cancelled=finish_validation,
+        )
+        if not validation_finished:
+            self._active_root_validation = validation_handle
 
     def _handle_folder_selected_intent(self, payload: SignalPayload) -> None:
         self.folder_selected_intent.emit(payload)
@@ -262,23 +288,30 @@ class FolderList(QWidget, ThemableMixin):
     def refresh_icons(self) -> None:
         self.folder_list_view.refresh_icons(self._get_icon_for_path)
 
-    def _has_valid_media_folders(self) -> bool:
-        """Return True if settings contains at least one existing media folder path."""
+    def _get_configured_media_roots(self) -> tuple[str, ...]:
+        """Return a snapshot of non-empty configured root paths."""
         if not self.settings:
-            return False
-
+            return ()
+        roots: list[str] = []
         for config in self.settings.settings_data_model.media_configs:
-            p = config.get("path", "")
-            if p and Path(p).is_dir():
-                return True
-        return False
+            path = config.get("path", "")
+            if path:
+                roots.append(path)
+        return tuple(roots)
+
+    def _show_no_media_folders(self) -> None:
+        self.folder_list_view.show_empty_state(
+            message=self.lang.ui.folder_list.empty_state_no_media
+        )
+        self.stack.setCurrentWidget(self.folder_list_view)
+        self._update_button_states()
 
     # used by tests
     def update_folder_list_by_path(
         self, path: str, on_complete: Callable[[], None] | None = None
     ) -> None:
         """Loads folders from a path and updates the view."""
-        self._cancel_folder_scan()
+        self._cancel_folder_tasks()
         self._folder_refresh_generation += 1
         generation = self._folder_refresh_generation
         self.show_loading_state([path])
@@ -322,6 +355,15 @@ class FolderList(QWidget, ThemableMixin):
             self._active_folder_scan.cancel()
             self._active_folder_scan = None
 
+    def _cancel_root_validation(self) -> None:
+        if self._active_root_validation is not None:
+            self._active_root_validation.cancel()
+            self._active_root_validation = None
+
+    def _cancel_folder_tasks(self) -> None:
+        self._cancel_root_validation()
+        self._cancel_folder_scan()
+
     def show_scan_error(self, message: str) -> None:
         """Replace the loading state with an actionable incomplete-scan message."""
         self._folder_refresh_generation += 1
@@ -334,7 +376,7 @@ class FolderList(QWidget, ThemableMixin):
     # used by tests
     def update_folder_list_by_items(self, items: list[FileUtilModel]) -> None:
         """Updates the view with a list of items."""
-        self._cancel_folder_scan()
+        self._cancel_folder_tasks()
         self.populate_view(items)
 
     def apply_theme(self) -> None:
@@ -359,13 +401,9 @@ class FolderList(QWidget, ThemableMixin):
         """Sorts and populates the FolderListView."""
         self._folder_refresh_generation += 1
         self._filtered_items = items
-        if not items and not self._has_valid_media_folders():
-            self.folder_list_view.show_empty_state(
-                message=self.lang.ui.folder_list.empty_state_no_media
-            )
-            self.stack.setCurrentWidget(self.folder_list_view)
-            self._update_button_states()
-            if on_complete:
+        if not items and not self._get_configured_media_roots():
+            self._show_no_media_folders()
+            if on_complete is not None:
                 on_complete([])
             return []
 

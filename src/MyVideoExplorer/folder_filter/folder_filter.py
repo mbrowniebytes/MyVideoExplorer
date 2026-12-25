@@ -58,6 +58,7 @@ from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 _SHOW_ALL_FILTER_LABEL = "- Select a Filter (Showing All) -"
 _SHOW_ALL_GROUPS_LABEL = "- All Groups -"
+FILTER_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
 logger = logging.getLogger(__name__)
 
 
@@ -928,7 +929,9 @@ class FolderFilters(QWidget, ThemableMixin):
                 worker = DbFilterWorker(
                     request_id,
                     lambda cancellation: self._apply_saved_filter_sort(
-                        self._apply_filters_internal(list(items), filters),
+                        self._apply_filters_internal(
+                            list(items), filters, cancellation
+                        ),
                         filters,
                         sort_context,
                         cancellation,
@@ -1011,12 +1014,18 @@ class FolderFilters(QWidget, ThemableMixin):
             worker.cancel()
 
     def cancel_active_filter_query(self) -> None:
-        """Stop the current database filter query before app shutdown."""
+        """Stop the current filter worker before app shutdown."""
         self._filter_request_id += 1
         worker = self._active_filter_worker
         self._cancel_filter_worker()
-        if worker is not None and worker.isRunning():
-            worker.wait()
+        if (
+            worker is not None
+            and worker.isRunning()
+            and not worker.wait(FILTER_WORKER_SHUTDOWN_TIMEOUT_MS)
+        ):
+            error = "Folder filter worker exceeded shutdown timeout"
+            logger.error(error)
+            raise RuntimeError(error)
 
     def _on_filter_query_completed(self, request_id: int, result: object) -> None:
         if request_id != self._filter_request_id or not shiboken6.isValid(self):
@@ -1043,6 +1052,7 @@ class FolderFilters(QWidget, ThemableMixin):
         self,
         items: list[FileUtilModel],
         filters: Sequence[FilterCriterion] | None = None,
+        cancellation: QueryCancellation | None = None,
     ) -> list[FileUtilModel]:
         if filters is None:
             filters = self.filter_table.collect_filters()
@@ -1051,6 +1061,7 @@ class FolderFilters(QWidget, ThemableMixin):
         return self.folder_nav_filters_filter.apply_filters(
             items=items,
             filters=filters,
+            cancellation=cancellation,
         )
 
     def apply_theme(self) -> None:
