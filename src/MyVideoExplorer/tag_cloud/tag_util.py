@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QToolButton
 from MyVideoExplorer.utils.ui.contrast_util import get_contrast_text_color  # noqa: F401
 
 # Shared name validation pattern for tags, filters, and media folder names.
-# Allows alphanumeric characters, spaces, and common ASCII punctuation, excluding
+# Allows ASCII letters/digits, spaces, and selected ASCII punctuation; excludes
 # slashes, backslashes, quotes, and control characters for JSON safety.
 VALID_NAME_PATTERN = re.compile(r"^[A-Za-z0-9 _|!@#$%^&{}\[\](),.:+~*=\-]+$")
 
@@ -28,7 +28,7 @@ def validate_name(name: str) -> tuple[bool, str]:
         return (
             False,
             (
-                "Name may only contain letters, numbers, spaces,\nand the symbols: "
+                "Name may only contain ASCII letters, numbers, spaces,\nand the symbols: "
                 "- _ | ! @ # $ % ^ & { } [ ] ( ) , . : + ~ * ="
             ),
         )

@@ -67,8 +67,7 @@ def test_play_history_should_record_only_after_player_process_starts(
     container.db_play_history.record_playback = MagicMock(return_value=True)
     file_path = "C:/media/movie.mkv"
 
-    container.video_player.video_played.emit(file_path)
-    container.db_play_history.record_playback.assert_not_called()
+    assert not hasattr(container.video_player, "video_played")
 
     container.video_player.video_launch_started.emit(file_path)
     container.db_play_history.record_playback.assert_called_once_with(file_path)
@@ -86,6 +85,16 @@ def test_app_container_should_inject_settings_state_into_media_info_side_view(
 
     assert kwargs["settings_state"] is container.settings.settings_data_model
     assert kwargs["tag_state"] is container.settings.settings_data_model
+
+
+def test_app_container_should_inject_shared_database_service_into_tag_store(
+    container_patches,
+):
+    QApplication.instance() or QApplication([])
+    patches, _mock_log = container_patches
+    _, container = _make_container(patches)
+
+    assert container.db_tags.db_service is container.db_service
 
 
 def test_app_container_should_close_partial_resources_when_initialization_fails(

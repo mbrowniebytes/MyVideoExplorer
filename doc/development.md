@@ -111,6 +111,23 @@ MyVideoExplorer/
 Runtime directories and generated output are not source. Do not add databases,
 logs, `.venv`, `build/`, or `dist/` to source.
 
+## Language catalog convention
+
+`LangEn` intentionally centralizes feature-grouped English strings because
+English is the only supported language. This is an explicit exception to the
+one-primary-class-per-module convention; preserve the nested
+`LangEn.ui.<feature>` attribute contract used by widgets and tests.
+
+## Supported reusable widgets
+
+`CollapsibleBoxWidget` is a titled optional-section container. Construct it
+with the section label and initial collapsed state, add child widgets with
+`add_widget()`, and call `apply_theme()` when applying application styling.
+`LabelAngledWidget` is a compact rotated text label for badges or short
+category markers; set its `angle` property and place it in a layout, relying on
+its rotated size hints. The representative integration test is
+`test/widgets/test_reusable_widgets_integration.py`.
+
 ## Run the application
 
 ```text

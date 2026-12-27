@@ -1,18 +1,21 @@
 from __future__ import annotations
 
+import threading
+import time
 from datetime import date
 from shutil import copyfile
 from types import SimpleNamespace
 
 import duckdb
 import pytest
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QToolButton, QWidget
 
 from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.media_nav_search import media_nav_search as media_nav_search_module
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
@@ -142,6 +145,73 @@ def test_matching_file_paths_uses_the_same_criteria_as_folder_search(media_db):
     assert _search(media_db).matching_file_paths(criteria) == {
         "C:/Movies/Alpha/Alpha Film.mkv"
     }
+
+
+def test_media_search_should_reuse_writable_database_configuration(media_db):
+    criteria = MediaNavSearchCriteria(query="alpha", name_field="movie_name")
+
+    with duckdb.connect(str(media_db)):
+        assert _search(media_db).search(criteria)
+
+
+def test_matching_file_paths_fetches_rows_in_bounded_batches(media_db, monkeypatch):
+    with duckdb.connect(str(media_db)) as connection:
+        generator = SnowflakeIdGenerator()
+        connection.executemany(
+            """
+            INSERT INTO media_file (id, media_path, file_path, type, title)
+            VALUES (?, 'C:/Movies', ?, 'video', ?)
+            """,
+            [
+                (
+                    generator.generate(),
+                    f"C:/Movies/Batch/Movie {index:03d}.mkv",
+                    f"Batch Movie {index:03d}",
+                )
+                for index in range(3)
+            ],
+        )
+
+    fetchmany_calls = 0
+    original_connect = duckdb.connect
+
+    class _CursorProxy:
+        def __init__(self, cursor):
+            self.cursor = cursor
+
+        def fetchmany(self, size):
+            nonlocal fetchmany_calls
+            fetchmany_calls += 1
+            return self.cursor.fetchmany(size)
+
+        def fetchall(self):
+            raise AssertionError("Search should not materialize rows with fetchall")
+
+    class _ConnectionProxy:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            self.connection.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.connection.__exit__(*args)
+
+        def execute(self, query, parameters=()):
+            return _CursorProxy(self.connection.execute(query, parameters))
+
+    monkeypatch.setattr(
+        media_nav_search_module.duckdb,
+        "connect",
+        lambda *args, **kwargs: _ConnectionProxy(original_connect(*args, **kwargs)),
+    )
+    monkeypatch.setattr(media_nav_search_module, "_QUERY_FETCH_BATCH_SIZE", 1)
+
+    paths = _search(media_db).matching_file_paths(MediaNavSearchCriteria(query=""))
+
+    assert len(paths) == 5
+    assert fetchmany_calls >= 6
 
 
 @pytest.mark.parametrize(
@@ -694,13 +764,7 @@ def test_options_radio_groups_year_options_and_placeholder(qtbot):
         for index in range(1, options.year_combo.count())
     ]
     this_year = QDate.currentDate().year()
-    assert years == list(range(this_year, 1949, -1)) + [
-        1940,
-        1930,
-        1920,
-        1910,
-        1900,
-    ]
+    assert years == list(range(this_year, 1899, -1))
     assert [
         options.qty_operator.itemText(i) for i in range(options.qty_operator.count())
     ] == [
@@ -925,6 +989,87 @@ def test_empty_search_restores_all_and_blank_query_keeps_active_filters(qtbot):
 class _WidgetSettings:
     settings_data_model = SimpleNamespace(tags=[{"tag": "Drama", "color": "#ff0000"}])
     tag_store = None
+
+
+class _TagCountSettings(QObject):
+    tag_counts_changed = Signal()
+
+    def __init__(self, tag_store):
+        super().__init__()
+        self.settings_data_model = SimpleNamespace(tags=[])
+        self.tag_store = tag_store
+
+
+def test_initial_tag_counts_load_off_the_gui_thread(qtbot):
+    main_thread = threading.get_ident()
+    started = threading.Event()
+    finished = threading.Event()
+    worker_threads: list[int] = []
+
+    class _SlowTagStore:
+        @staticmethod
+        def list_tags():
+            return [{"tag": "Drama", "color": "#ff0000"}]
+
+        def get_tag_counts(self):
+            worker_threads.append(threading.get_ident())
+            started.set()
+            time.sleep(0.15)
+            finished.set()
+            return {"drama": 7}
+
+    settings = _TagCountSettings(_SlowTagStore())
+    widget = MediaNavSearchWidget(settings)
+    qtbot.addWidget(widget)
+    heartbeat: list[bool] = []
+    timer = QTimer(widget)
+    timer.timeout.connect(lambda: heartbeat.append(True))
+    timer.start(5)
+
+    assert started.wait(timeout=1)
+    assert not finished.is_set()
+    assert widget.options_dialog._tag_counts == {}
+    qtbot.waitUntil(finished.is_set, timeout=1000)
+    qtbot.waitUntil(
+        lambda: widget.options_dialog._tag_counts == {"drama": 7}, timeout=1000
+    )
+
+    assert worker_threads and worker_threads[0] != main_thread
+    assert heartbeat
+
+
+def test_stale_tag_count_result_is_replaced_after_invalidation(qtbot):
+    first_started = threading.Event()
+    release_first = threading.Event()
+    calls = 0
+
+    class _ChangingTagStore:
+        @staticmethod
+        def list_tags():
+            return [{"tag": "Drama", "color": "#ff0000"}]
+
+        def get_tag_counts(self):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                first_started.set()
+                release_first.wait(timeout=1)
+                return {"drama": 1}
+            return {"drama": 2}
+
+    settings = _TagCountSettings(_ChangingTagStore())
+    widget = MediaNavSearchWidget(settings)
+    qtbot.addWidget(widget)
+
+    assert first_started.wait(timeout=1)
+    settings.tag_counts_changed.emit()
+    release_first.set()
+
+    qtbot.waitUntil(
+        lambda: calls == 2 and widget.options_dialog._tag_counts == {"drama": 2},
+        timeout=1000,
+    )
+    assert widget._tag_counts_snapshot == {"drama": 2}
 
 
 def test_options_dialog_refreshes_theme_without_losing_search_state(qtbot, monkeypatch):

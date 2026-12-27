@@ -189,6 +189,14 @@ class AppSignalWiring:
         )
         self._connect(self._folder_nav.filter_failed, self._folder_list.show_scan_error)
         self._connect(
+            self._folder_nav.root_refresh_failed,
+            self._interaction_handler.on_root_refresh_failed,
+        )
+        self._connect(
+            self._folder_nav.root_refresh_succeeded,
+            self._interaction_handler.on_root_refresh_succeeded,
+        )
+        self._connect(
             self._folder_list.clear_filter_requested,
             self._folder_nav.clear_saved_filter,
         )

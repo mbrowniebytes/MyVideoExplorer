@@ -26,6 +26,7 @@ class FolderListView(QListWidget):
         self._signals_connected = False
         self._accessibility_generation = 0
         self._accessibility_workers: dict[int, FolderAccessibilityCheck] = {}
+        self._pending_accessibility_request: tuple[int, list[str]] | None = None
         self.connect_sigs()
 
     def connect_sigs(self) -> None:
@@ -67,6 +68,7 @@ class FolderListView(QListWidget):
 
     def show_loading_state(self, folders: list[str] | None = None) -> None:
         self._accessibility_generation += 1
+        self._cancel_accessibility_checks()
         self.setUpdatesEnabled(False)
         try:
             text = self.lang.ui.folder_list.loading
@@ -86,6 +88,8 @@ class FolderListView(QListWidget):
             root_path: optional path that produced no results (displayed when provided)
             message: optional custom message to display instead of the default text
         """
+        self._accessibility_generation += 1
+        self._cancel_accessibility_checks()
         self.setUpdatesEnabled(False)
         try:
             strings = self.lang.ui.folder_list
@@ -142,9 +146,23 @@ class FolderListView(QListWidget):
     def _check_accessibility_async(
         self, generation: int, folder_items: list[FileUtilModel]
     ) -> None:
+        paths = list(dict.fromkeys(item.full_path for item in folder_items))
+        if self._accessibility_workers:
+            self._pending_accessibility_request = (generation, paths)
+            for worker in self._accessibility_workers.values():
+                worker.cancel()
+            return
+        self._start_accessibility_check(generation, paths)
+
+    def _cancel_accessibility_checks(self) -> None:
+        self._pending_accessibility_request = None
+        for worker in self._accessibility_workers.values():
+            worker.cancel()
+
+    def _start_accessibility_check(self, generation: int, paths: list[str]) -> None:
         worker = FolderAccessibilityCheck(
             generation,
-            list(dict.fromkeys(item.full_path for item in folder_items)),
+            paths,
         )
         worker.signals.completed.connect(self._apply_accessibility_results)
         self._accessibility_workers[generation] = worker
@@ -154,15 +172,18 @@ class FolderListView(QListWidget):
         self, generation: int, results: dict[str, bool]
     ) -> None:
         self._accessibility_workers.pop(generation, None)
-        if generation != self._accessibility_generation:
-            return
-        for row in range(self.count()):
-            item = self.item(row)
-            if item is None:
-                continue
-            path = item.data(Qt.ItemDataRole.UserRole)
-            if path in results:
-                self._set_accessibility_style(item, results[path])
+        if generation == self._accessibility_generation:
+            for row in range(self.count()):
+                item = self.item(row)
+                if item is None:
+                    continue
+                path = item.data(Qt.ItemDataRole.UserRole)
+                if path in results:
+                    self._set_accessibility_style(item, results[path])
+        pending = self._pending_accessibility_request
+        self._pending_accessibility_request = None
+        if pending is not None and pending[0] == self._accessibility_generation:
+            self._start_accessibility_check(*pending)
 
     def refresh_icons(self, get_icon_func) -> None:
         for row in range(self.count()):
@@ -213,6 +234,7 @@ class FolderListView(QListWidget):
     ) -> None:
         """Sorts and populates the FolderListView."""
         self._accessibility_generation += 1
+        self._cancel_accessibility_checks()
         self.setUpdatesEnabled(False)
         try:
             folder_items = [item for item in items if item.is_dir]

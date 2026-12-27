@@ -58,6 +58,15 @@ def _make_state_and_store(tmp_path):
     return state, store
 
 
+def _wait_for_tag_catalog(qtbot, widget):
+    controller = widget._catalog_controller
+    assert controller is not None
+    qtbot.waitUntil(
+        lambda: controller._active_worker is None and not controller._pending_requests,
+        timeout=1000,
+    )
+
+
 def test_settings_tag_cloud_should_use_injected_language(qtbot):
     lang = LangEn()
     lang.ui.tag_cloud.sort_label = "Label order"
@@ -92,9 +101,11 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     )
     widget = TagCloudSettings(state, store)
     qtbot.addWidget(widget)
+    _wait_for_tag_catalog(qtbot, widget)
     cloud_set_tags = MagicMock(wraps=widget.cloud.set_tags)
     monkeypatch.setattr(widget.cloud, "set_tags", cloud_set_tags)
     state.tag_counts_changed.emit()
+    qtbot.waitUntil(lambda: cloud_set_tags.call_count == 1, timeout=1000)
     cloud_set_tags.assert_called_once()
 
     initial_chip = next(
@@ -132,11 +143,20 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     assert color_button is not None and save_button is not None
     color_button.click()
     save_button.click()
-    assert store.list_tags() == [
+    expected_tags = [
         {"tag": "Comedy", "color": "#00ff00"},
         {"tag": "MustWatch", "color": "#112233"},
     ]
-    assert state.tags == store.list_tags()
+    qtbot.waitUntil(
+        lambda: (
+            store.list_tags() == expected_tags
+            and state.tags == expected_tags
+            and [tag["tag"] for tag in widget.cloud.tags] == ["Comedy", "MustWatch"]
+        ),
+        timeout=1000,
+    )
+    assert store.list_tags() == expected_tags
+    assert state.tags == expected_tags
 
     comedy_chip = next(
         chip for tag, chip in widget.cloud._tag_widgets if tag["tag"] == "Comedy"
@@ -154,10 +174,23 @@ def test_tag_settings_edits_and_deletes_are_saved_immediately(
     delete_button._unlock()
     delete_button.click()
 
-    assert store.list_tags() == [{"tag": "MustWatch", "color": "#112233"}]
-    assert state.tags == store.list_tags()
+    expected_tags = [{"tag": "MustWatch", "color": "#112233"}]
+    qtbot.waitUntil(
+        lambda: (
+            store.list_tags() == expected_tags
+            and state.tags == expected_tags
+            and [tag["tag"] for tag in widget.cloud.tags] == ["MustWatch"]
+        ),
+        timeout=1000,
+    )
+    assert store.list_tags() == expected_tags
+    assert state.tags == expected_tags
 
     store.add_catalog_tag("CreatedFromMedia")
+    qtbot.waitUntil(
+        lambda: any(tag["tag"] == "CreatedFromMedia" for tag in widget.cloud.tags),
+        timeout=1000,
+    )
     assert any(tag["tag"] == "CreatedFromMedia" for tag in widget.cloud.tags)
 
 
@@ -214,13 +247,14 @@ def test_rejected_catalog_edit_should_keep_input_and_allow_retry(qtbot, raises):
     state.tag_counts_changed = MagicMock()
     store = MagicMock()
     renamed_tags = [{"tag": "Renamed", "color": "#ff0000"}]
-    store.list_tags.side_effect = [state.tags, renamed_tags]
+    store.list_tags.side_effect = [state.tags, state.tags, renamed_tags]
     store.get_tag_counts.return_value = {}
     store.update_catalog_tag.side_effect = (
         [RuntimeError("write failed"), True] if raises else [False, True]
     )
     widget = TagCloudSettings(state, store)
     qtbot.addWidget(widget)
+    _wait_for_tag_catalog(qtbot, widget)
 
     tag, chip = widget.cloud._tag_widgets[0]
     widget.cloud._edit_chip(chip, tag)
@@ -228,8 +262,15 @@ def test_rejected_catalog_edit_should_keep_input_and_allow_retry(qtbot, raises):
     save_button = chip.findChild(QToolButton, "save_tag_edit")
     assert name_edit is not None and save_button is not None
     name_edit.setText("Renamed")
+    expected_error = (
+        "write failed" if raises else widget.lang.ui.tag_cloud.tag_change_save_error
+    )
     save_button.click()
 
+    qtbot.waitUntil(
+        lambda: widget.cloud.operation_status_label.text() == expected_error,
+        timeout=1000,
+    )
     retained_edit = next(
         (
             edit
@@ -239,11 +280,26 @@ def test_rejected_catalog_edit_should_keep_input_and_allow_retry(qtbot, raises):
         None,
     )
     assert retained_edit is not None and retained_edit.text() == "Renamed"
-    assert not widget.cloud.operation_status_label.isHidden()
+    assert widget.cloud.operation_status_label.text() == expected_error
     assert widget.cloud._tags == [{"tag": "Favorite", "color": "#ff0000", "qty": 0}]
 
-    save_button.click()
+    retained_chip = next(
+        chip
+        for _tag, chip in widget.cloud._tag_widgets
+        if chip.findChild(QLineEdit, "edit_tag_name") is retained_edit
+    )
+    retry_button = retained_chip.findChild(QToolButton, "save_tag_edit")
+    assert retry_button is not None
+    assert widget.cloud.isEnabled()
+    assert retained_edit.isEnabled()
+    assert retry_button.isEnabled()
+    retry_button.click()
 
+    qtbot.waitUntil(lambda: store.update_catalog_tag.call_count == 2, timeout=1000)
+    qtbot.waitUntil(
+        lambda: [tag["tag"] for tag in widget.cloud.tags] == ["Renamed"],
+        timeout=1000,
+    )
     assert [tag["tag"] for tag in widget.cloud.tags] == ["Renamed"]
     assert widget.cloud.operation_status_label.isHidden()
 
@@ -259,13 +315,24 @@ def test_rejected_catalog_delete_should_keep_tag_and_show_error(qtbot):
     store.delete_catalog_tag.return_value = False
     widget = TagCloudSettings(state, store)
     qtbot.addWidget(widget)
+    _wait_for_tag_catalog(qtbot, widget)
 
     delete_button = widget.cloud._tag_widgets[0][1].findChild(DelayedDeleteButton)
     assert delete_button is not None
     widget.cloud._delete_tag("Favorite")
 
+    qtbot.waitUntil(
+        lambda: (
+            widget.cloud.operation_status_label.text()
+            == widget.lang.ui.tag_cloud.tag_change_save_error
+        ),
+        timeout=1000,
+    )
     assert [tag["tag"] for tag in widget.cloud.tags] == ["Favorite"]
-    assert not widget.cloud.operation_status_label.isHidden()
+    assert (
+        widget.cloud.operation_status_label.text()
+        == widget.lang.ui.tag_cloud.tag_change_save_error
+    )
 
 
 def test_count_refresh_should_reuse_catalog_snapshot(qtbot):
@@ -278,11 +345,13 @@ def test_count_refresh_should_reuse_catalog_snapshot(qtbot):
     store.get_tag_counts.return_value = {"favorite": 2}
     widget = TagCloudSettings(state, store)
     qtbot.addWidget(widget)
+    _wait_for_tag_catalog(qtbot, widget)
     store.list_tags.reset_mock()
     store.get_tag_counts.reset_mock()
 
     widget._on_tag_counts_changed()
 
+    qtbot.waitUntil(lambda: store.get_tag_counts.called, timeout=1000)
     store.list_tags.assert_not_called()
     store.get_tag_counts.assert_called_once_with()
 
@@ -298,6 +367,7 @@ def test_rejected_catalog_add_should_keep_new_tag_input(qtbot):
     store.add_catalog_tag.return_value = False
     widget = TagCloudSettings(state, store)
     qtbot.addWidget(widget)
+    _wait_for_tag_catalog(qtbot, widget)
     widget.cloud._begin_add_tag()
     chip = widget.cloud._tag_widgets[0][1]
     name_edit = chip.findChild(QLineEdit, "edit_tag_name")
@@ -307,6 +377,13 @@ def test_rejected_catalog_add_should_keep_new_tag_input(qtbot):
 
     save_button.click()
 
+    qtbot.waitUntil(
+        lambda: (
+            widget.cloud.operation_status_label.text()
+            == widget.lang.ui.tag_cloud.tag_change_save_error
+        ),
+        timeout=1000,
+    )
     assert name_edit.text() == "New tag"
     assert not widget.cloud.operation_status_label.isHidden()
 
@@ -324,6 +401,7 @@ def test_rejected_catalog_color_change_should_keep_authoritative_color(
     store.set_tag_color.return_value = False
     widget = TagCloudSettings(state, store)
     qtbot.addWidget(widget)
+    _wait_for_tag_catalog(qtbot, widget)
     monkeypatch.setattr(
         "MyVideoExplorer.tag_cloud.tag_cloud_widget.QColorDialog.getColor",
         lambda *_args: QColor("#112233"),
@@ -335,6 +413,13 @@ def test_rejected_catalog_color_change_should_keep_authoritative_color(
 
     color_button.click()
 
+    qtbot.waitUntil(
+        lambda: (
+            widget.cloud.operation_status_label.text()
+            == widget.lang.ui.tag_cloud.tag_change_save_error
+        ),
+        timeout=1000,
+    )
     assert widget.cloud._tags[0]["color"] == "#ff0000"
     assert not widget.cloud.operation_status_label.isHidden()
 
@@ -370,6 +455,7 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
     settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(settings_tab)
     settings_tab.show()
+    _wait_for_tag_catalog(qtbot, settings_tab.tag_cloud_settings)
     qtbot.wait(10)
 
     cloud = settings_tab.tag_cloud_settings.cloud
@@ -395,7 +481,17 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
     assert save_button.isEnabled()
     save_button.click()
 
-    assert store.list_tags() == [{"tag": "NewTag", "color": "#808080"}]
+    expected_tags = [{"tag": "NewTag", "color": "#808080"}]
+    qtbot.waitUntil(
+        lambda: (
+            store.list_tags() == expected_tags
+            and state.tags == expected_tags
+            and [tag["tag"] for tag in settings_tab.tag_cloud_settings.cloud.tags]
+            == ["NewTag"]
+        ),
+        timeout=1000,
+    )
+    assert store.list_tags() == expected_tags
     assert settings_tab.save_btn is None
     assert settings_tab.reset_btn is None
     assert any(
@@ -433,9 +529,10 @@ def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
     The validation matrix itself lives in test_tag_util.py and in
     test_normalize_tags_uses_shared_validation below."""
     _monkeypatch_cfg_paths(monkeypatch, tmp_path)
-    _, store = _make_state_and_store(tmp_path)
-    settings_tab = SettingsTagsTab(MagicMock(), MagicMock(), LangEn(), tag_store=store)
+    state, store = _make_state_and_store(tmp_path)
+    settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(settings_tab)
+    _wait_for_tag_catalog(qtbot, settings_tab.tag_cloud_settings)
     cloud = settings_tab.tag_cloud_settings.cloud
     add_button = cloud.findChild(QToolButton, "add_tag_button")
     assert add_button is not None
@@ -451,6 +548,19 @@ def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
 
     # Valid name is stored; invalid name (slashes/quotes) is rejected.
     add_draft("Action")
+    qtbot.waitUntil(
+        lambda: (
+            [tag["tag"] for tag in store.list_tags()] == ["Action"]
+            and [tag["tag"] for tag in state.tags] == ["Action"]
+            and [tag["tag"] for tag in settings_tab.tag_cloud_settings.cloud.tags]
+            == ["Action"]
+        ),
+        timeout=1000,
+    )
+    qtbot.waitUntil(
+        lambda: [tag["tag"] for tag in store.list_tags()] == ["Action"],
+        timeout=1000,
+    )
     assert [tag["tag"] for tag in store.list_tags()] == ["Action"]
 
     add_draft("Sci/Fi")

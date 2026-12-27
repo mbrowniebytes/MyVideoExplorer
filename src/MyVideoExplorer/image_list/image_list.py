@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import pathlib
-import random
 import threading
 import weakref
 
@@ -12,6 +11,7 @@ from PySide6.QtWidgets import QWidget
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.image_list.image_list_view import ImageListView
+from MyVideoExplorer.image_list.image_scan_result import ImageScanResult
 from MyVideoExplorer.image_list.image_scan_worker import ImageScanWorker
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
@@ -77,8 +77,6 @@ class ImageList(QWidget, ThemableMixin):
                 self.lang.ui.image_list.empty_state_no_media
             )
         else:
-            msg = random.choice(self.lang.loading_messages)
-            self.image_list_view.show_loading_state(msg)
             self.clear_nfo()
         self._connect_internal_sigs()
         return self.image_list
@@ -208,7 +206,6 @@ class ImageList(QWidget, ThemableMixin):
         return True
 
     def update_image_from_item(self, image_path: str) -> None:
-        self.image_list_view.show_loading_state()
         self._load_folder_images(image_path)
 
     def update_image_from_folder(
@@ -231,7 +228,6 @@ class ImageList(QWidget, ThemableMixin):
             )
             return
 
-        self.image_list_view.show_loading_state()
         self._start_image_scan(folder_path, preferred_image_path)
 
     def _start_image_scan(
@@ -242,9 +238,14 @@ class ImageList(QWidget, ThemableMixin):
         self._image_scan_generation += 1
         generation = self._image_scan_generation
         self._cancel_active_image_scan()
-        self.image_list_view.show_loading_state()
         cancel_event = threading.Event()
-        worker = ImageScanWorker(self.file_util, folder_path, cancel_event)
+        worker = ImageScanWorker(
+            self.file_util,
+            folder_path,
+            cancel_event,
+            self.nfo_parse_util,
+            preferred_image_path,
+        )
         self._active_image_scan = worker
         self._active_image_scan_cancel_event = cancel_event
         self._retained_image_scans.add(worker)
@@ -258,9 +259,9 @@ class ImageList(QWidget, ThemableMixin):
         def completed(result: object) -> None:
             if generation != self._image_scan_generation:
                 return
-            if not isinstance(result, tuple) or len(result) != 2:
+            if not isinstance(result, ImageScanResult):
                 return
-            images, poster_path = result
+            images = result.images
             if not isinstance(images, list):
                 return
             self._active_image_scan = None
@@ -277,14 +278,15 @@ class ImageList(QWidget, ThemableMixin):
                 selected_image = preferred_image_path
             else:
                 selected_image = (
-                    poster_path
-                    if isinstance(poster_path, str) and poster_path in images
+                    result.poster_path
+                    if isinstance(result.poster_path, str)
+                    and result.poster_path in images
                     else images[0]
                 )
             self.selected_image_path = selected_image
             self.selected_image_index = images.index(selected_image)
-            self.image_list_view.load_pixmap(selected_image)
-            self.build_nfo(folder_path)
+            self.image_list_view.load_qimage(selected_image, result.image_data)
+            self.image_list_view.build_nfo(result.nfo)
 
         def failed(error: str) -> None:
             if generation != self._image_scan_generation:

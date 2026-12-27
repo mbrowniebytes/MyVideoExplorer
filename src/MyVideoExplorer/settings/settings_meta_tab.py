@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
@@ -60,11 +61,13 @@ class SettingsMetaTab(SettingsBaseTab):
         file_util: FileUtil,
         lang: LangEn,
         parent: QWidget | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         super().__init__(log_util, parent)
         self.state = state
         self.file_util = file_util
         self.lang = lang
+        self.db_service = db_service
         self._current_worker: FfprobeWorker | None = None
         self._scan_index = 0
         self._scan_configs: list[dict[str, str]] = []
@@ -293,6 +296,16 @@ class SettingsMetaTab(SettingsBaseTab):
         if not configs:
             return
 
+        self._stats_request_generation += 1
+        for stats_worker in self._meta_stats_workers:
+            if stats_worker.isRunning():
+                stats_worker.requestInterruption()
+        for config in configs:
+            label = str(config.get("label", ""))
+            self._meta_stats_by_label[label] = FfprobeStats(0, 0, 0, 0, None)
+            self._meta_stats_errors.pop(label, None)
+        self._display_scan_stats(self._get_display_configs())
+
         # UI: show progress, hide scan, show stop
         self.scan_button.setEnabled(False)
         self.scan_button.hide()
@@ -353,6 +366,7 @@ class SettingsMetaTab(SettingsBaseTab):
                 scan_new_only=self._scan_new_only,
                 file_util=self.file_util,
                 parent=None,
+                db_service=self.db_service,
             )
             self._current_worker = worker
             retain_background_worker(worker)
@@ -436,7 +450,6 @@ class SettingsMetaTab(SettingsBaseTab):
                 self._on_scan_finished()
                 return
 
-            self._refresh_scan_stats()
             self._scan_index += 1
             if self._scan_index >= len(self._scan_configs):
                 self._on_scan_finished()
@@ -597,7 +610,11 @@ class SettingsMetaTab(SettingsBaseTab):
             if not db_path.is_file():
                 continue
             worker = SettingsMetaStatsWorker(
-                ffmpeg_folder, str(db_path), generation, label
+                ffmpeg_folder,
+                str(db_path),
+                generation,
+                label,
+                db_service=self.db_service,
             )
             self._meta_stats_workers.add(worker)
             retain_background_worker(worker)

@@ -46,3 +46,15 @@ def test_app_container_close_should_report_settings_workers_that_time_out():
             match="1 settings worker\\(s\\) exceeded shutdown timeout",
         ):
             container.close_settings_workers()
+
+
+def test_app_container_close_should_cancel_retained_report_workers():
+    container = AppContainer.__new__(AppContainer)
+
+    with patch(
+        "MyVideoExplorer.app.app_container.cancel_active_media_compare_reports",
+        return_value=(),
+    ) as cancel_reports:
+        container.close_report_workers()
+
+    cancel_reports.assert_called_once_with()

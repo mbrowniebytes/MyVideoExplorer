@@ -20,6 +20,12 @@ from MyVideoExplorer.media_info_section.media_info_section_plot import (
 from MyVideoExplorer.media_info_side.media_info_side_content_widget import (
     MediaInfoSideContentWidget,
 )
+from MyVideoExplorer.media_info_side.media_info_side_controller import (
+    MediaInfoSideController,
+    MediaInfoSideOperation,
+    MediaInfoSideRequest,
+    MediaInfoSideResult,
+)
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.tag_cloud.tag_cloud_media import TagStateProtocol
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
@@ -60,6 +66,11 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self.tag_state = tag_state
         self.settings_state = settings_state
         self.media_file_path = ""
+        self._media_state_generation = 0
+        self.media_state_controller = MediaInfoSideController(
+            play_history, tag_store, self
+        )
+        self.media_state_controller.result_ready.connect(self._on_media_state_result)
 
         self.current_movie_info: dict | None = None
         self._movie_info_initialized = False
@@ -177,7 +188,10 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         """Load play history for the currently selected video's indexed record."""
         selected_path = file_path or ""
         tag_widget = self.side_content_widget.tag_cloud_widget
-        if selected_path != self.media_file_path:
+        path_changed = selected_path != self.media_file_path
+        if path_changed:
+            self._media_tags_editable = False
+            self._display_play_history(None)
             tag_widget.set_enabled(False)
             tag_widget.set_tags(None)
         self.media_file_path = selected_path
@@ -185,30 +199,42 @@ class MediaInfoSideView(QWidget, ThemableMixin):
         self._sync_side_content_visibility()
         self.side_content_widget.set_play_history_status("")
         self.side_content_widget.set_tag_status("")
+        self._media_state_generation += 1
+        if not self.media_file_path:
+            self._display_play_history(None)
+            self._media_tags_editable = False
+            tag_widget.set_tags(None)
+            tag_widget.set_enabled(False)
+            return
 
-        try:
-            history = (
-                self.play_history.get_history(self.media_file_path)
-                if self.play_history and self.media_file_path
-                else None
+        self._set_history_controls_enabled(False)
+        if path_changed:
+            tag_widget.set_enabled(False)
+        else:
+            tag_widget.set_update_pending(True)
+        self.media_state_controller.submit(
+            MediaInfoSideRequest(
+                operation=MediaInfoSideOperation.LOAD,
+                generation=self._media_state_generation,
+                file_path=self.media_file_path,
             )
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
-            self.log_util.error(
-                f"Could not load play history for {self.media_file_path}: {error}"
-            )
-            history = None
-            self.side_content_widget.set_play_history_status(
-                self.lang.ui.media_info_side.play_history_load_failed
-            )
-        self._display_play_history(history)
-        self._load_current_media_tags()
+        )
 
     def refresh_play_history(self) -> None:
         """Reload the displayed history after playback updates the database."""
         self.set_media_file_path(self.media_file_path)
 
     def _refresh_current_media_tags(self) -> None:
-        self._load_current_media_tags(preserve_on_error=True)
+        if not self.media_file_path:
+            return
+        self._media_state_generation += 1
+        self.media_state_controller.submit(
+            MediaInfoSideRequest(
+                operation=MediaInfoSideOperation.LOAD,
+                generation=self._media_state_generation,
+                file_path=self.media_file_path,
+            )
+        )
 
     def set_view_mode(self, mode: str) -> None:
         """Set the current view mode."""
@@ -273,36 +299,16 @@ class MediaInfoSideView(QWidget, ThemableMixin):
     def _save_played_count(self, qty_played: int) -> None:
         if not self.play_history or not self.media_file_path:
             return
-
-        try:
-            saved = self.play_history.set_qty_played(self.media_file_path, qty_played)
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
-            self.log_util.error(
-                f"Could not save play count for {self.media_file_path}: {error}"
+        self._set_history_controls_enabled(False)
+        self.media_state_controller.submit(
+            MediaInfoSideRequest(
+                operation=MediaInfoSideOperation.SAVE_PLAY_COUNT,
+                generation=self._media_state_generation,
+                file_path=self.media_file_path,
+                qty_played=qty_played,
+                previous_history=self._current_play_history,
             )
-            self._restore_play_history_after_save_failure()
-            self.side_content_widget.set_play_history_status(
-                self.lang.ui.media_info_side.play_history_save_failed
-            )
-            return
-
-        if not saved:
-            self.log_util.warning(
-                f"Could not save play count for {self.media_file_path}"
-            )
-            self._restore_play_history_after_save_failure()
-            self.side_content_widget.set_play_history_status(
-                self.lang.ui.media_info_side.play_history_save_failed
-            )
-            return
-
-        last_played = (
-            self._current_play_history.last_played
-            if self._current_play_history is not None
-            else None
         )
-        self._display_play_history(PlayHistory(qty_played, last_played))
-        self.side_content_widget.set_play_history_status("")
 
     def _save_last_played(self, played_date: QDate) -> None:
         if not self.play_history or not self.media_file_path:
@@ -313,154 +319,185 @@ class MediaInfoSideView(QWidget, ThemableMixin):
             == self.side_content_widget.last_played_date_edit.minimumDate()
             else date.fromisoformat(played_date.toString("yyyy-MM-dd"))
         )
-        try:
-            saved = self.play_history.set_last_played(self.media_file_path, last_played)
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
-            self.log_util.error(
-                f"Could not save last-played date for {self.media_file_path}: {error}"
+        self._set_history_controls_enabled(False)
+        self.media_state_controller.submit(
+            MediaInfoSideRequest(
+                operation=MediaInfoSideOperation.SAVE_LAST_PLAYED,
+                generation=self._media_state_generation,
+                file_path=self.media_file_path,
+                last_played=last_played,
+                previous_history=self._current_play_history,
             )
-            self._restore_play_history_after_save_failure()
-            self.side_content_widget.set_play_history_status(
-                self.lang.ui.media_info_side.play_history_save_failed
-            )
-            return
-
-        if not saved:
-            self.log_util.warning(
-                f"Could not save last-played date for {self.media_file_path}"
-            )
-            self._restore_play_history_after_save_failure()
-            self.side_content_widget.set_play_history_status(
-                self.lang.ui.media_info_side.play_history_save_failed
-            )
-            return
-
-        qty_played = (
-            self._current_play_history.qty_played
-            if self._current_play_history is not None
-            else 0
         )
-        self._display_play_history(PlayHistory(qty_played, last_played))
-        self.side_content_widget.set_play_history_status("")
 
-    def _restore_play_history_after_save_failure(self) -> None:
-        previous_history = self._current_play_history
-        try:
-            history = (
-                self.play_history.get_history(self.media_file_path)
-                if self.play_history and self.media_file_path
-                else None
-            )
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
+    def _set_history_controls_enabled(self, enabled: bool) -> None:
+        controls = (
+            self.side_content_widget.played_spin_box,
+            self.side_content_widget.last_played_date_edit,
+        )
+        can_edit = enabled and self.play_history is not None
+        for control in controls:
+            control.setEnabled(can_edit and self._current_play_history is not None)
+
+    def _on_media_state_result(self, result: MediaInfoSideResult) -> None:
+        request = result.request
+        operation = request.operation
+        if (
+            operation is MediaInfoSideOperation.SAVE_TAGS
+            and result.saved
+            and self.tag_state is not None
+        ):
+            self.tag_state.tag_counts_changed.emit()
+
+        if request.generation != self._media_state_generation or (
+            request.file_path != self.media_file_path
+        ):
+            return
+
+        if operation is MediaInfoSideOperation.LOAD:
+            self._apply_loaded_media_state(result)
+        elif operation in (
+            MediaInfoSideOperation.SAVE_PLAY_COUNT,
+            MediaInfoSideOperation.SAVE_LAST_PLAYED,
+        ):
+            self._apply_play_history_save_result(result)
+        else:
+            self._apply_media_tags_save_result(result)
+
+    def _apply_loaded_media_state(self, result: MediaInfoSideResult) -> None:
+        if result.history_error or result.error:
             self.log_util.error(
-                f"Could not reload play history for {self.media_file_path}: {error}"
+                f"Could not load play history for {result.request.file_path}: "
+                f"{result.history_error or result.error}"
             )
-            history = previous_history
-        self._display_play_history(history)
+            self._display_play_history(None)
+            self.side_content_widget.set_play_history_status(
+                self.lang.ui.media_info_side.play_history_load_failed
+            )
+        else:
+            self._display_play_history(result.history)
+            self.side_content_widget.set_play_history_status("")
 
-    def _load_current_media_tags(self, *, preserve_on_error: bool = False) -> None:
         tag_widget = self.side_content_widget.tag_cloud_widget
-        if self.tag_store is None or not self.media_file_path:
+        tag_widget.set_update_pending(False)
+        if self.tag_store is None:
             self._media_tags_editable = False
             tag_widget.set_tags(None)
             tag_widget.set_enabled(False)
             self.side_content_widget.set_tag_status("")
-            return
-
-        try:
-            tags = self.tag_store.get_tags(self.media_file_path)
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
+        elif result.tags_error or result.error:
             self.log_util.error(
-                f"Could not load tags for {self.media_file_path}: {error}"
+                f"Could not load tags for {result.request.file_path}: "
+                f"{result.tags_error or result.error}"
             )
             self._media_tags_editable = False
             tag_widget.set_enabled(False)
-            if not preserve_on_error:
-                tag_widget.set_tags(None)
             self.side_content_widget.set_tag_status(
                 self.lang.ui.media_info_side.tags_load_failed
             )
-            return
-
-        if tags is None:
+        elif result.tags is None:
             self._media_tags_editable = False
             tag_widget.set_tags(None)
             tag_widget.set_enabled(False)
             self.side_content_widget.set_tag_status(
                 self.lang.ui.media_info_side.tags_unavailable
             )
+        else:
+            self._media_tags_editable = True
+            tag_widget.set_tags(list(result.tags))
+            tag_widget.set_enabled(True)
+            self.side_content_widget.set_tag_status("")
+
+    def _apply_play_history_save_result(self, result: MediaInfoSideResult) -> None:
+        request = result.request
+        if result.saved:
+            self._display_play_history(result.history)
+            self.side_content_widget.set_play_history_status("")
             return
+
+        if result.error:
+            self.log_util.error(
+                f"Could not save play history for {request.file_path}: {result.error}"
+            )
+        else:
+            self.log_util.warning(
+                f"Could not save play history for {request.file_path}"
+            )
+        if result.history_error:
+            self.log_util.error(
+                f"Could not reload play history for {request.file_path}: "
+                f"{result.history_error}"
+            )
+        self._display_play_history(result.history)
+        self.side_content_widget.set_play_history_status(
+            self.lang.ui.media_info_side.play_history_save_failed
+        )
+
+    def _apply_media_tags_save_result(self, result: MediaInfoSideResult) -> None:
+        tag_widget = self.side_content_widget.tag_cloud_widget
+        if not result.saved:
+            if result.error:
+                self.log_util.error(
+                    f"Could not save tags for {result.request.file_path}: "
+                    f"{result.error}"
+                )
+            else:
+                self.log_util.warning(
+                    f"Could not save tags for {result.request.file_path}"
+                )
+            self.side_content_widget.set_tag_status(
+                self.lang.ui.media_info_side.tags_save_failed
+            )
+        else:
+            self.side_content_widget.set_tag_status("")
 
         self._media_tags_editable = True
-        tag_widget.set_tags(tags)
-        tag_widget.set_enabled(True)
-        self.side_content_widget.set_tag_status("")
+        tag_widget.set_tags(list(result.tags or ()))
+        tag_widget.set_update_pending(False)
+        if result.request.assignment_tag is not None:
+            tag_widget.resolve_media_tag_assignment(
+                result.request.assignment_tag,
+                saved=bool(result.saved),
+                error=result.error or self.lang.ui.tag_cloud.tag_assignment_save_error,
+            )
+
+    def _save_media_tags(
+        self, updated_tags: list[str], *, assignment_tag: str | None = None
+    ) -> None:
+        if (
+            not self.tag_store
+            or not self.media_file_path
+            or not self._media_tags_editable
+        ):
+            return
+        tag_widget = self.side_content_widget.tag_cloud_widget
+        previous_tags = tuple(tag_widget.tags)
+        self._media_tags_editable = False
+        if assignment_tag is not None:
+            tag_widget.mark_assignment_pending(assignment_tag)
+        else:
+            tag_widget.set_update_pending(True)
+        self.media_state_controller.submit(
+            MediaInfoSideRequest(
+                operation=MediaInfoSideOperation.SAVE_TAGS,
+                generation=self._media_state_generation,
+                file_path=self.media_file_path,
+                tags=tuple(updated_tags),
+                previous_tags=previous_tags,
+                assignment_tag=assignment_tag,
+            )
+        )
 
     def _add_media_tag(self, tag: str) -> None:
-        tag_widget = self.side_content_widget.tag_cloud_widget
-        tags = tag_widget.tags
+        tags = self.side_content_widget.tag_cloud_widget.tags
         if tag.casefold() in {existing.casefold() for existing in tags}:
             return
-        updated_tags = [*tags, tag]
-        if (
-            not self.tag_store
-            or not self.media_file_path
-            or not self._media_tags_editable
-        ):
-            return
-        try:
-            saved = self.tag_store.set_tags(self.media_file_path, updated_tags)
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
-            self.log_util.error(
-                f"Could not save tags for {self.media_file_path}: {error}"
-            )
-            self.side_content_widget.set_tag_status(
-                self.lang.ui.media_info_side.tags_save_failed
-            )
-            return
-        if not saved:
-            self.log_util.warning(f"Could not save tags for {self.media_file_path}")
-            self.side_content_widget.set_tag_status(
-                self.lang.ui.media_info_side.tags_save_failed
-            )
-            return
-        if self.tag_state is not None:
-            self.tag_state.tag_counts_changed.emit()
-        tag_widget.set_tags(updated_tags)
-        self.side_content_widget.set_tag_status("")
+        self._save_media_tags([*tags, tag], assignment_tag=tag)
 
     def _remove_media_tag(self, tag: str) -> None:
-        tag_widget = self.side_content_widget.tag_cloud_widget
+        tags = self.side_content_widget.tag_cloud_widget.tags
         updated_tags = [
-            existing
-            for existing in tag_widget.tags
-            if existing.casefold() != tag.casefold()
+            existing for existing in tags if existing.casefold() != tag.casefold()
         ]
-        if len(updated_tags) == len(tag_widget.tags):
-            return
-        if (
-            not self.tag_store
-            or not self.media_file_path
-            or not self._media_tags_editable
-        ):
-            return
-        try:
-            saved = self.tag_store.set_tags(self.media_file_path, updated_tags)
-        except Exception as error:  # noqa: BLE001 - UI must survive DB failures
-            self.log_util.error(
-                f"Could not save tags for {self.media_file_path}: {error}"
-            )
-            self.side_content_widget.set_tag_status(
-                self.lang.ui.media_info_side.tags_save_failed
-            )
-            return
-        if not saved:
-            self.log_util.warning(f"Could not save tags for {self.media_file_path}")
-            self.side_content_widget.set_tag_status(
-                self.lang.ui.media_info_side.tags_save_failed
-            )
-            return
-        if self.tag_state is not None:
-            self.tag_state.tag_counts_changed.emit()
-        tag_widget.set_tags(updated_tags)
-        self.side_content_widget.set_tag_status("")
+        if len(updated_tags) != len(tags):
+            self._save_media_tags(updated_tags)

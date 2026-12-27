@@ -4,7 +4,8 @@ import json
 import logging
 import os
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,6 +25,28 @@ from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class FilterCatalogExportRecord:
+    name: str
+    criteria_json: str
+    sort_option: str
+    group_name: str | None
+    is_system: bool
+    is_visible: bool
+    manual_items: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class FilterCatalogExportSnapshot:
+    filters: tuple[FilterCatalogExportRecord, ...]
+    groups: tuple[tuple[int, str, bool], ...]
+
+
+class FilterExportSnapshotCancelled(Exception):
+    """Raised when export snapshot collection is interrupted."""
+
 
 DEFAULT_FILTER_DB_PATH = Path("db") / "filter_catalog.db"
 FILTER_SORT_OPTIONS = {
@@ -332,6 +355,68 @@ class DbFilters:
             }
             for name, criteria, folder_counts, total_count, sort_option, needs_rebuild, group_id, is_system, is_visible, last_modified, group_name in rows
         ]
+
+    def get_export_snapshot(
+        self, cancel_requested: Callable[[], bool] | None = None
+    ) -> FilterCatalogExportSnapshot:
+        """Read all portable filter data from one consistent catalog snapshot."""
+
+        def check_cancelled() -> None:
+            if cancel_requested is not None and cancel_requested():
+                raise FilterExportSnapshotCancelled
+
+        check_cancelled()
+        with self._connect() as con, transaction(con, db_name="filter export snapshot"):
+            filter_rows = con.execute(
+                "SELECT mf.name, mf.criteria, mf.sort_option, fg.name, "
+                "mf.is_system, mf.is_visible "
+                "FROM media_filters mf "
+                "LEFT JOIN filter_groups fg ON fg.group_id = mf.group_id "
+                "ORDER BY mf.sort_order, lower(mf.name)"
+            ).fetchall()
+            check_cancelled()
+            group_rows = con.execute(
+                "SELECT group_id, name, is_system FROM filter_groups "
+                "ORDER BY is_system DESC, lower(name)"
+            ).fetchall()
+            check_cancelled()
+
+            manual_items_by_filter: dict[str, list[tuple[str, str]]] = {}
+            cursor = con.execute(
+                "SELECT mf.name, m.media_folder, m.rel_path "
+                "FROM filter_manual_list m "
+                "JOIN media_filters mf ON mf.filter_id = m.filter_id "
+                "WHERE mf.sort_option = 'manual' AND mf.is_system = FALSE "
+                "ORDER BY mf.name, m.order_index"
+            )
+            while True:
+                check_cancelled()
+                rows = cursor.fetchmany(500)
+                if not rows:
+                    break
+                for name, media_folder, rel_path in rows:
+                    manual_items_by_filter.setdefault(name, []).append(
+                        (media_folder, rel_path)
+                    )
+            check_cancelled()
+
+        filters = tuple(
+            FilterCatalogExportRecord(
+                name=name,
+                criteria_json=str(criteria),
+                sort_option=sort_option,
+                group_name=group_name,
+                is_system=bool(is_system),
+                is_visible=bool(is_visible),
+                manual_items=tuple(manual_items_by_filter.get(name, ())),
+            )
+            for name, criteria, sort_option, group_name, is_system, is_visible in filter_rows
+        )
+        groups = tuple(
+            (int(group_id), name, bool(is_system))
+            for group_id, name, is_system in group_rows
+        )
+        return FilterCatalogExportSnapshot(filters=filters, groups=groups)
 
     def is_data_migration_complete(self, migration_key: str) -> bool:
         """Check whether a one-time catalog data migration has completed."""

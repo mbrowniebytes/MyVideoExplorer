@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,8 @@ from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.db import db_query
 from MyVideoExplorer.db.db_migrations import DbMigrations
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
+from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
@@ -35,12 +38,14 @@ class FfprobeWorker(QThread):
         scan_new_only: bool,
         file_util: FileUtil,
         parent: QWidget | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         super().__init__(parent)
         self.ffmpeg_folder = ffmpeg_folder
         self.media_config = media_config
         self.scan_new_only = scan_new_only
         self.file_util = file_util
+        self.db_service = db_service
 
     def _get_db_path(self) -> str:
         """Compute the media database path from the config label."""
@@ -59,7 +64,12 @@ class FfprobeWorker(QThread):
 
             # Ensure migrations are applied
             try:
-                DbMigrations(db_path).run_migrations()
+                migration = (
+                    DbMigrations(db_path, db_service=self.db_service)
+                    if self.db_service is not None
+                    else DbMigrations(db_path)
+                )
+                migration.run_migrations()
                 logger.info("DB migrations applied for %s", db_path)
             except Exception as exc:
                 logger.exception("Failed to run DB migrations for %s", db_path)
@@ -71,7 +81,12 @@ class FfprobeWorker(QThread):
             files_to_scan: list[tuple[int, str]] = []
 
             try:
-                with duckdb.connect(db_path) as con:
+                connection = (
+                    self.db_service.connect(db_path)
+                    if self.db_service is not None
+                    else duckdb.connect(db_path, read_only=False)
+                )
+                with connection as con:
                     rows = con.execute(
                         db_query.DbQuery.MediaFile.SELECT_VIDEO_FILES,
                         (video_exts,),
@@ -91,7 +106,13 @@ class FfprobeWorker(QThread):
             # Filter by scan mode
             if self.scan_new_only:
                 try:
-                    ff_util = FfprobeUtil(self.ffmpeg_folder, db_path)
+                    ff_util = (
+                        FfprobeUtil(
+                            self.ffmpeg_folder, db_path, db_service=self.db_service
+                        )
+                        if self.db_service is not None
+                        else FfprobeUtil(self.ffmpeg_folder, db_path)
+                    )
                     scanned_ids = ff_util.get_scanned_file_ids()
                     logger.info(
                         "Already scanned %d files, filtering...", len(scanned_ids)
@@ -116,7 +137,11 @@ class FfprobeWorker(QThread):
             self.progress_stage.emit("Probing video files with ffprobe…")
 
             try:
-                ff_util = FfprobeUtil(self.ffmpeg_folder, db_path)
+                ff_util = (
+                    FfprobeUtil(self.ffmpeg_folder, db_path, db_service=self.db_service)
+                    if self.db_service is not None
+                    else FfprobeUtil(self.ffmpeg_folder, db_path)
+                )
                 logger.info(
                     "FfprobeUtil initialized with ffprobe at: %s", ff_util.ffprobe_path
                 )
@@ -128,6 +153,10 @@ class FfprobeWorker(QThread):
             successful = 0
             skipped = 0
             failed = 0
+            video_streams = 0
+            audio_streams = 0
+            subtitle_streams = 0
+
             for i, (file_id, file_path) in enumerate(files_to_scan, start=1):
                 if self.isInterruptionRequested():
                     logger.info("ffprobe scan cancelled at file %d/%d", i, total)
@@ -158,9 +187,6 @@ class FfprobeWorker(QThread):
 
                     ff_util.save_probe_result(file_id, probe_data)
                     logger.debug("Probe result saved for %s", file_name)
-                    if self.isInterruptionRequested():
-                        self.progress_stage.emit("Scan cancelled")
-                        return
                 except Exception as exc:
                     failed += 1
                     logger.exception(
@@ -171,17 +197,26 @@ class FfprobeWorker(QThread):
                     continue
 
                 successful += 1
-                try:
-                    stats = ff_util.get_stats()
-                except Exception as exc:
-                    logger.exception(
-                        "Failed to refresh ffprobe stats after %s", file_path
-                    )
-                    self.error.emit(f"Failed to refresh scan stats: {exc}")
-                else:
-                    self.stats_updated.emit(
-                        str(self.media_config.get("label", "")), stats
-                    )
+                for stream in probe_data.get("streams", []):
+                    if not isinstance(stream, dict):
+                        continue
+                    if stream.get("codec_type") == "video":
+                        video_streams += 1
+                    elif stream.get("codec_type") == "audio":
+                        audio_streams += 1
+                    elif stream.get("codec_type") == "subtitle":
+                        subtitle_streams += 1
+                stats = FfprobeStats(
+                    successful,
+                    video_streams,
+                    audio_streams,
+                    subtitle_streams,
+                    datetime.now().astimezone(),
+                )
+                self.stats_updated.emit(str(self.media_config.get("label", "")), stats)
+                if self.isInterruptionRequested():
+                    self.progress_stage.emit("Scan cancelled")
+                    return
 
             self.progress_stage.emit("Scan complete")
             self.progress_updated.emit(total, "Done")

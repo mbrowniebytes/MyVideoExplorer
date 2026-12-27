@@ -8,6 +8,7 @@ import pytest
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
 from MyVideoExplorer.settings.settings_state import SettingsState
 
@@ -59,7 +60,7 @@ def _create_cross_database_tag_fixture(tmp_path, monkeypatch):
     return state, catalog_path, tags, db_paths, file_paths
 
 
-def _create_single_database_tag_fixture(tmp_path, *, insert_row=True):
+def _create_single_database_tag_fixture(tmp_path, *, insert_row=True, db_service=None):
     """Create one migrated media DB with one indexed file and a DbTags store."""
     media_root = tmp_path / "media"
     media_root.mkdir()
@@ -74,8 +75,20 @@ def _create_single_database_tag_fixture(tmp_path, *, insert_row=True):
                 (SnowflakeIdGenerator().generate(), file_path.as_posix(), []),
             )
     state = MockTagState([{"path": str(media_root)}], {str(media_root): str(db_path)})
-    tags = DbTags(state, tmp_path / "tag_catalog.db")
+    tags = DbTags(state, tmp_path / "tag_catalog.db", db_service=db_service)
     return file_path, db_path, tags
+
+
+def test_tag_count_query_should_use_writable_media_connection_configuration(
+    tmp_path,
+):
+    db_service = MediaDatabaseService()
+    _file_path, db_path, tags = _create_single_database_tag_fixture(
+        tmp_path, db_service=db_service
+    )
+
+    with duckdb.connect(db_path.as_posix()):
+        assert tags.get_tag_counts() == {}
 
 
 def test_media_tags_and_catalog_counts_across_media_databases(tmp_path):

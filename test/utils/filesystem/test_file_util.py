@@ -260,6 +260,40 @@ class TestFileUtil:
         assert "fanart.jpg" in images[1]
         assert "other.jpg" in images[2]
 
+    @pytest.mark.parametrize("cancel_on_poll", [4, 6])
+    def test_get_images_from_folder_should_abort_when_probe_requests_cancellation(
+        self, file_util, tmp_path, cancel_on_poll
+    ):
+        for index in range(4):
+            (tmp_path / f"image-{index}.jpg").touch()
+
+        poll_count = 0
+
+        def cancellation_probe() -> bool:
+            nonlocal poll_count
+            poll_count += 1
+            return poll_count == cancel_on_poll
+
+        with pytest.raises(RuntimeError, match="cancelled"):
+            file_util.get_images_from_folder(str(tmp_path), cancellation_probe)
+
+        assert poll_count == cancel_on_poll
+
+    def test_get_images_from_folder_with_probe_preserves_deterministic_order(
+        self, file_util, tmp_path
+    ):
+        for name in ("image.jpg", "fanart.jpg", "poster.jpg", "movie.mkv"):
+            (tmp_path / name).touch()
+
+        images, poster = file_util.get_images_from_folder(str(tmp_path), lambda: False)
+
+        assert images == [
+            (tmp_path / "poster.jpg").as_posix(),
+            (tmp_path / "fanart.jpg").as_posix(),
+            (tmp_path / "image.jpg").as_posix(),
+        ]
+        assert poster == (tmp_path / "poster.jpg").as_posix()
+
     @patch("MyVideoExplorer.utils.filesystem.file_util.FileUtil._scan_directory")
     def test_get_images_from_folder_poster_priority(self, _scan_directory, file_util):
         _scan_directory.return_value = [

@@ -166,6 +166,9 @@ def test_meta_stats_refresh_after_scan_finishes(meta_tab, qtbot):
     )
     tab._on_worker_stats_updated("Movies", stats_by_path["Movies"])
 
+    stats_by_path["Movies"] = FfprobeStats(
+        30, 30, 60, 10, datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
+    )
     values = _get_stats_values(tab)
     tooltips = _get_stats_tooltips(tab)
     assert values[0] == "12"  # Probed files
@@ -293,3 +296,16 @@ def test_meta_scan_option_should_emit_scan_new_only_value(
     assert len(emitted_payloads) == 1
     assert emitted_payloads[0].data["target"] == "all"
     assert emitted_payloads[0].data["scan_new_only"] is expected_scan_new_only
+
+
+def test_meta_stats_reset_when_scan_starts(meta_tab, monkeypatch, qtbot):
+    tab, stats_by_path = meta_tab
+    tab.scan_target_combo.setCurrentText("Movies")
+    qtbot.waitUntil(lambda: _first_stats_value(tab) == "10")
+    monkeypatch.setattr(tab, "_is_ffmpeg_valid", lambda: True)
+    monkeypatch.setattr(tab, "_start_next_scan", lambda: None)
+    tab.ffmpeg_path_edit.setText("ffmpeg")
+
+    tab._on_scan_clicked()
+
+    assert _get_stats_values(tab)[:4] == ["0", "0", "0", "0"]

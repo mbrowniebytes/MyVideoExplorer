@@ -100,3 +100,17 @@ def test_video_launch_failure_should_route_to_interaction_handler():
     components["video_player"].video_launch_failed.connect.assert_called_once_with(
         components["interaction_handler"].on_video_launch_failed
     )
+
+
+def test_root_refresh_failures_and_recovery_should_route_to_interaction_handler():
+    wiring, components, _player_configs = _make_wiring()
+
+    wiring.wire_all_signals()
+
+    handler = components["interaction_handler"]
+    components["folder_nav"].root_refresh_failed.connect.assert_called_once_with(
+        handler.on_root_refresh_failed
+    )
+    components["folder_nav"].root_refresh_succeeded.connect.assert_called_once_with(
+        handler.on_root_refresh_succeeded
+    )

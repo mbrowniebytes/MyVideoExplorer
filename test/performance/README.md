@@ -16,6 +16,30 @@ committed. Use `--force` to replace an existing dataset created by this tool;
 the generator refuses to replace unrecognized output directories. Use
 `--output PATH` to select a different location.
 
+## Open review hypothesis profiles
+
+Create the two named fixtures used by the open-review benchmark:
+
+```powershell
+python test/performance/generate_dataset.py --count 1000 --output tmp/performance/review-hypotheses-1k
+python test/performance/generate_dataset.py --count 10000 --output tmp/performance/review-hypotheses-10k
+```
+
+Then profile media history/tag reads and writes, tag counts and catalog rename,
+broad search materialization, settings filter import/export, ffprobe aggregate
+refreshes, and delayed accessibility-worker refreshes:
+
+```powershell
+python test/performance/benchmark_open_review_findings.py --counts 1000 10000
+```
+
+The benchmark updates tags and ffprobe rows in these generated databases and
+creates task-specific filter/media-database copies in temporary directories;
+do not point `--dataset-root` at real user data. It prints a JSON report and
+cleans up its temporary copies. Timings use synthetic metadata, empty media
+placeholders, and local storage, so they are repeatable scaling evidence rather
+than production-library guarantees.
+
 To benchmark title matching separately from database loading, run this from the
 repository root after generating the dataset:
 

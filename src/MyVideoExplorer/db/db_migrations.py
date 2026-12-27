@@ -5,6 +5,7 @@ import re
 import threading
 import weakref
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,7 @@ import duckdb
 
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 _logger = logging.getLogger(__name__)
@@ -28,11 +30,17 @@ class DbMigrations:
     _migration_locks: dict[str, weakref.ReferenceType[threading.Lock]] = {}
     _migration_locks_guard = threading.Lock()
 
-    def __init__(self, db_path: str, db_type: DbType = "media"):
+    def __init__(
+        self,
+        db_path: str,
+        db_type: DbType = "media",
+        db_service: MediaDatabaseService | None = None,
+    ):
         if db_type not in _SUPPORTED_DB_TYPES:
             raise ValueError(f"Unsupported database type: {db_type}")
         self.db_path = FileUtils.normalize_path(db_path)
         self.db_type = db_type
+        self.db_service = db_service
         self.migrations_dir = Path(__file__).parent / "migrations"
 
     _HEADER_START_RE = re.compile(r"^--\s*@migration\s*$")
@@ -115,7 +123,12 @@ class DbMigrations:
             raise ValueError("Database path is empty. A valid media name is required.")
 
         resolved_path = FileUtils.resolve_path(self.db_path)
-        with self._get_migration_lock(resolved_path):
+        service_lock = (
+            self.db_service.lock(self.db_path)
+            if self.db_service is not None
+            else nullcontext()
+        )
+        with service_lock, self._get_migration_lock(resolved_path):
             self._run_migrations_locked()
 
     @classmethod
@@ -143,7 +156,11 @@ class DbMigrations:
         if db_dir != Path():
             db_dir.mkdir(parents=True, exist_ok=True)
 
-        con = duckdb.connect(self.db_path)
+        con = (
+            self.db_service.open(self.db_path)
+            if self.db_service is not None
+            else duckdb.connect(self.db_path)
+        )
         try:
             # Check if schema_migrations table exists
             table_exists = False

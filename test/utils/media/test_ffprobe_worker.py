@@ -9,6 +9,7 @@ import duckdb
 import pytest
 from PySide6.QtCore import Qt
 
+from MyVideoExplorer.utils.media import ffprobe_worker as ffprobe_worker_module
 from MyVideoExplorer.utils.media.ffprobe_util import FfprobeUtil
 from MyVideoExplorer.utils.media.ffprobe_worker import FfprobeWorker
 
@@ -141,6 +142,127 @@ def test_worker_interruption_during_probe_should_not_report_file_failure(
 
     assert summaries == []
     assert errors == []
+    assert "Scan cancelled" in stages
+
+
+def _create_stats_worker(tmp_path, count, fake_util, monkeypatch, worker_type=None):
+    db_path = tmp_path / "media.db"
+    paths = []
+    for index in range(count):
+        path = tmp_path / f"movie-{index}.mkv"
+        path.touch()
+        paths.append(path)
+    FfprobeUtil(str(tmp_path), str(db_path))
+    with duckdb.connect(str(db_path)) as con:
+        con.executemany(
+            "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
+            [(index + 1, path.as_posix()) for index, path in enumerate(paths)],
+        )
+    monkeypatch.setattr(ffprobe_worker_module, "FfprobeUtil", lambda *_args: fake_util)
+    worker_class = worker_type or FfprobeWorker
+    worker = worker_class(
+        ffmpeg_folder=str(tmp_path),
+        media_config={"label": "Movies"},
+        scan_new_only=False,
+        file_util=MagicMock(),
+    )
+    worker._get_db_path = lambda: str(db_path)
+    return worker
+
+
+def test_worker_updates_stats_for_each_successful_probe(tmp_path, monkeypatch):
+    class _StatsStore:
+        ffprobe_path = "mock-ffprobe"
+
+        def __init__(self):
+            self.saved_ids = []
+
+        @staticmethod
+        def probe_file(_path, _should_cancel=None):
+            return {"streams": [{"index": 0, "codec_type": "video"}], "format": {}}
+
+        def save_probe_result(self, file_id, _data):
+            self.saved_ids.append(file_id)
+
+    util = _StatsStore()
+    worker = _create_stats_worker(tmp_path, 105, util, monkeypatch)
+    stats_updates = []
+    summaries = []
+    worker.stats_updated.connect(lambda _label, stats: stats_updates.append(stats))
+    worker.scan_summary.connect(lambda *summary: summaries.append(summary))
+
+    worker.run()
+
+    assert [stats.probed_files for stats in stats_updates] == list(range(1, 106))
+    assert [stats.video_streams for stats in stats_updates] == list(range(1, 106))
+    assert summaries == [(105, 0, 0)]
+
+
+def test_worker_flushes_aggregate_stats_after_file_failures(tmp_path, monkeypatch):
+    class _StatsStore:
+        ffprobe_path = "mock-ffprobe"
+
+        def __init__(self):
+            self.saved_ids = []
+
+        @staticmethod
+        def probe_file(path, _should_cancel=None):
+            if Path(path).name == "movie-2.mkv":
+                return None
+            return {"streams": [{"index": 0, "codec_type": "video"}], "format": {}}
+
+        def save_probe_result(self, file_id, _data):
+            self.saved_ids.append(file_id)
+
+    util = _StatsStore()
+    worker = _create_stats_worker(tmp_path, 5, util, monkeypatch)
+    stats_updates = []
+    summaries = []
+    worker.stats_updated.connect(lambda _label, stats: stats_updates.append(stats))
+    worker.scan_summary.connect(lambda *summary: summaries.append(summary))
+
+    worker.run()
+
+    assert [stats.probed_files for stats in stats_updates] == [1, 2, 3, 4]
+    assert summaries == [(4, 0, 1)]
+
+
+def test_worker_flushes_aggregate_stats_when_cancelled_after_a_saved_probe(
+    tmp_path, monkeypatch
+):
+    cancellation = {"requested": False}
+
+    class _StatsStore:
+        ffprobe_path = "mock-ffprobe"
+
+        def __init__(self):
+            self.saved_ids = []
+
+        @staticmethod
+        def probe_file(_path, _should_cancel=None):
+            return {"streams": [{"index": 0, "codec_type": "video"}], "format": {}}
+
+        def save_probe_result(self, file_id, _data):
+            self.saved_ids.append(file_id)
+            if len(self.saved_ids) == 3:
+                cancellation["requested"] = True
+
+    class _CancellableWorker(FfprobeWorker):
+        def isInterruptionRequested(self) -> bool:
+            return cancellation["requested"]
+
+    util = _StatsStore()
+    worker = _create_stats_worker(
+        tmp_path, 60, util, monkeypatch, worker_type=_CancellableWorker
+    )
+    stats_updates = []
+    stages = []
+    worker.stats_updated.connect(lambda _label, stats: stats_updates.append(stats))
+    worker.progress_stage.connect(stages.append)
+
+    worker.run()
+
+    assert [stats.probed_files for stats in stats_updates] == [1, 2, 3]
     assert "Scan cancelled" in stages
 
 
@@ -328,9 +450,6 @@ def test_worker_reports_probe_failures_and_missing_files_separately(
 
         def save_probe_result(self, file_id, _probe_data):
             saved_file_ids.append(file_id)
-
-        def get_stats(self):
-            return object()
 
     monkeypatch.setattr(
         "MyVideoExplorer.utils.media.ffprobe_worker.FfprobeUtil", _ProbeUtil

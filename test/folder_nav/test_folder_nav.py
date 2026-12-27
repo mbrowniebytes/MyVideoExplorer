@@ -112,12 +112,40 @@ class TestFolderNav:
 
             callbacks[0](["old-root-result"])
             assert published == []
-
             folder_nav.set_root_folders(["/other/root"])
             qtbot.waitUntil(lambda: len(callbacks) == 2)
             callbacks[1](["new-root-result"])
 
         assert [payload.data for payload in published] == [["new-root-result"]]
+
+    def test_root_controls_refresh_should_emit_success_after_both_combos_refresh(
+        self, folder_nav
+    ):
+        refreshed = []
+        folder_nav.root_refresh_succeeded.connect(lambda: refreshed.append(True))
+        with (
+            patch.object(folder_nav.folder_filter_widget, "build_nav_combo") as build,
+            patch.object(
+                folder_nav.folder_filter_widget, "refresh_media_combo"
+            ) as refresh,
+        ):
+            folder_nav._refresh_filters()
+
+        build.assert_called_once_with()
+        refresh.assert_called_once_with()
+        assert refreshed == [True]
+
+    def test_root_controls_refresh_failure_should_emit_recovery_event(self, folder_nav):
+        failures = []
+        folder_nav.root_refresh_failed.connect(failures.append)
+        with patch.object(
+            folder_nav.folder_filter_widget,
+            "build_nav_combo",
+            side_effect=RuntimeError("invalid root"),
+        ):
+            folder_nav._refresh_filters()
+
+        assert failures == ["build_nav_combo: invalid root"]
 
     def test_clear_saved_filter_should_issue_only_one_filter_request(self, folder_nav):
         filter_widget = folder_nav.folder_filter_widget

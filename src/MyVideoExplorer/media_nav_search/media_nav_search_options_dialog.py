@@ -108,9 +108,7 @@ class MediaNavSearchOptionsDialog(QDialog, ThemableMixin):
         self.year_combo = SelectComboBox(self)
         self.year_combo.setObjectName("search_year_combo")
         self.year_combo.addItem(self.lang.ui.media_nav_search.any_year, userData=None)
-        year_values = list(range(QDate.currentDate().year(), 1949, -1)) + list(
-            range(1940, 1899, -10)
-        )
+        year_values = list(range(QDate.currentDate().year(), 1899, -1))
         for year in year_values:
             self.year_combo.addItem(str(year), userData=year)
         for index in range(self.year_combo.count()):

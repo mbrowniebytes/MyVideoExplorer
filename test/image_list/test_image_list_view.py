@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
@@ -217,23 +217,21 @@ class TestImageListView:
         assert not image_list_view.media_info_side_view.empty_nfo_placeholder_widget.isHidden()
         assert image_list_view.plot_text.toPlainText() == ""
 
-    def test_load_pixmap_valid(self, image_list_view):
-        # We need a small real image or a mock that QPixmap can handle.
-        # Let's try to mock QPixmap to return not null.
-        with patch(
-            "MyVideoExplorer.image_list.image_preview_widget.QPixmap"
-        ) as mock_pixmap:
-            real_pixmap = QPixmap(1, 1)
-            mock_pixmap.return_value = real_pixmap
-            image_list_view.load_pixmap("/path/to/image.jpg")
-            assert (
-                image_list_view.title_widget.title_label.text() == "to"
-            )  # Based on pathlib.Path(image_path).parent.name
-            assert (
-                "Image Preview Usage:"
-                in image_list_view.title_widget.help_icon.toolTip()
-            )
-            assert image_list_view.preview_widget._pixmap is not None
+    def test_load_pixmap_valid(self, image_list_view, tmp_path):
+        image_folder = tmp_path / "to"
+        image_folder.mkdir()
+        image_path = image_folder / "image.jpg"
+        image = QImage(1, 1, QImage.Format.Format_RGB32)
+        image.fill(0x224466)
+        assert image.save(str(image_path))
+
+        image_list_view.load_pixmap(str(image_path))
+
+        assert image_list_view.title_widget.title_label.text() == "to"
+        assert "Image Preview Usage:" in (
+            image_list_view.title_widget.help_icon.toolTip()
+        )
+        assert image_list_view.preview_widget._pixmap is not None
 
     def test_built_widgets_should_use_injected_image_list_strings(self, qtbot):
         lang = LangEn()

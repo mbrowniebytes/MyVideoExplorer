@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock
 from xml.etree import ElementTree as ET
 
@@ -59,6 +60,20 @@ class TestNfoParseUtil:
         assert nfo_util._to_int("abc") == 0
         assert nfo_util._to_int(None) == 0
 
+    @pytest.mark.parametrize(
+        ("width", "height", "expected"),
+        [
+            (1920, 1080, ("fhd", "bluray")),
+            (720, 1280, ("sd", "dvd")),
+            (1080, 1920, ("hd", "bluray")),
+            (0, 0, ("tiny", "tiny")),
+        ],
+    )
+    def test_video_labels_should_preserve_landscape_assumed_thresholds(
+        self, nfo_util, width, height, expected
+    ):
+        assert nfo_util._video_labels(width, height) == expected
+
     def test_clean_text(self, nfo_util):
         assert nfo_util._clean_text("  hello  ") == "hello"
         assert nfo_util._clean_text(None) == ""
@@ -98,6 +113,25 @@ def test_parse_nfo_folder_should_refresh_changes_and_return_owned_data(tmp_path)
     created = nfo_util.parse_nfo_folder(str(folder))
     assert created is not None
     assert created["title"] == "Created"
+
+
+def test_parse_nfo_folder_should_keep_shared_cache_results_isolated(tmp_path):
+    folders = [tmp_path / "first", tmp_path / "second"]
+    expected_titles = ["First Movie", "Second Movie"]
+    for folder, title in zip(folders, expected_titles, strict=True):
+        folder.mkdir()
+        (folder / "movie.nfo").write_text(
+            f"<movie><title>{title}</title></movie>", encoding="utf-8"
+        )
+
+    nfo_util = NfoParseUtil(FileUtil(MagicMock()))
+    folders_to_parse = [str(folders[index % 2]) for index in range(20)]
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(nfo_util.parse_nfo_folder, folders_to_parse))
+
+    titles = [result["title"] for result in results if result is not None]
+    assert len(titles) == len(results)
+    assert titles == [expected_titles[index % 2] for index in range(20)]
 
 
 def test_nfo_metadata_should_expose_shared_scan_and_filter_fields(tmp_path):

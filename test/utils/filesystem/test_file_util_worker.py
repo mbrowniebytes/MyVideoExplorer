@@ -352,9 +352,7 @@ def test_failed_root_validation_should_report_error_and_clean_up(
     monkeypatch.setattr(file_util, "_validate_media_roots", fail_validation)
 
     try:
-        file_util.validate_media_roots_async(
-            [str(tmp_path)], on_error=failures.append
-        )
+        file_util.validate_media_roots_async([str(tmp_path)], on_error=failures.append)
 
         qtbot.waitUntil(lambda: bool(failures), timeout=5000)
 

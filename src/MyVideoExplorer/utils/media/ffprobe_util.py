@@ -13,6 +13,7 @@ import duckdb
 
 from MyVideoExplorer.db import db_migrations, db_query
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
@@ -22,9 +23,15 @@ logger = logging.getLogger(__name__)
 class FfprobeUtil:
     """Runs ffprobe on video files and stores stream metadata in DuckDB."""
 
-    def __init__(self, ffmpeg_folder: str, db_path: str) -> None:
+    def __init__(
+        self,
+        ffmpeg_folder: str,
+        db_path: str,
+        db_service: MediaDatabaseService | None = None,
+    ) -> None:
         try:
             self.db_path = FileUtils.normalize_path(db_path)
+            self.db_service = db_service
             self.ffprobe_path = self._resolve_ffprobe(ffmpeg_folder)
             self._init_db()
         except Exception:
@@ -34,7 +41,12 @@ class FfprobeUtil:
     def _init_db(self) -> None:
         """Ensure the database schema is up to date."""
         try:
-            db_migrations.DbMigrations(self.db_path).run_migrations()
+            migration = (
+                db_migrations.DbMigrations(self.db_path, db_service=self.db_service)
+                if self.db_service is not None
+                else db_migrations.DbMigrations(self.db_path)
+            )
+            migration.run_migrations()
         except Exception:
             logger.exception("Failed to run DB migrations for %s", self.db_path)
             raise
@@ -49,18 +61,21 @@ class FfprobeUtil:
 
     def _run_in_transaction(self, operation):
         """Execute *operation* inside a single DuckDB transaction."""
-        con = duckdb.connect(self.db_path)
-        try:
-            con.begin()
-            result = operation(con)
-            con.commit()
-            return result
-        except Exception:
-            con.rollback()
-            logger.exception("DuckDB transaction failed for %s", self.db_path)
-            raise
-        finally:
-            con.close()
+        with self._connect() as con:
+            try:
+                con.begin()
+                result = operation(con)
+                con.commit()
+                return result
+            except Exception:
+                con.rollback()
+                logger.exception("DuckDB transaction failed for %s", self.db_path)
+                raise
+
+    def _connect(self):
+        if self.db_service is not None:
+            return self.db_service.connect(self.db_path)
+        return duckdb.connect(self.db_path, read_only=False)
 
     # ------------------------------------------------------------------ #
     # Public API
@@ -339,7 +354,7 @@ class FfprobeUtil:
     def get_scanned_file_ids(self) -> set[int]:
         """Return media file IDs with a successfully completed probe."""
         try:
-            with duckdb.connect(self.db_path) as con:
+            with self._connect() as con:
                 rows = con.execute(
                     db_query.DbQuery.FfprobeVideo.SELECT_SCANNED_IDS
                 ).fetchall()
@@ -351,7 +366,7 @@ class FfprobeUtil:
     def get_stats(self) -> FfprobeStats:
         """Return scan counts and the latest update from ffprobe metadata tables."""
         try:
-            with duckdb.connect(self.db_path) as con:
+            with self._connect() as con:
                 row = con.execute(db_query.DbQuery.FfprobeStats.SELECT).fetchone()
             if row is None:
                 raise RuntimeError(f"No ffprobe statistics returned for {self.db_path}")

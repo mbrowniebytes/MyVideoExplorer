@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import threading
 from math import floor
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,7 @@ class NfoParseUtil:
         self._cached_nfo_path: str | None = None
         self._cached_signature: tuple[int, int, int] | None = None
         self._cached_movie_info: dict[str, Any] | None = None
+        self._cache_lock = threading.Lock()
 
     def _log(self, level: str, message: str) -> None:
         log_method = getattr(self.log_util, level, None) if self.log_util else None
@@ -75,6 +77,10 @@ class NfoParseUtil:
 
     def parse_nfo_folder(self, folder_path: str) -> dict[str, Any] | None:
         """Parse current folder metadata, caching only an unchanged file snapshot."""
+        with self._cache_lock:
+            return self._parse_nfo_folder(folder_path)
+
+    def _parse_nfo_folder(self, folder_path: str) -> dict[str, Any] | None:
         if not folder_path:
             self._log("warning", "NfoUtil: No NFO folder provided")
             return None
@@ -476,7 +482,7 @@ class NfoParseUtil:
     # --- Utility functions ---
 
     def _video_labels(self, width: int, height: int) -> tuple[str, str]:
-        """Generate resolution and format labels based on dimensions."""
+        """Classify resolution using the existing landscape-assumed thresholds."""
         if width <= 350 or height <= 240:
             return "tiny", "tiny"
         if width <= 720 or height <= 480:

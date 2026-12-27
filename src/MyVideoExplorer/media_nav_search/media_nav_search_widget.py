@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -41,6 +42,34 @@ class _SearchTagStore(Protocol):
     def get_tag_counts(self) -> dict[str, int]: ...
 
 
+@dataclass(frozen=True)
+class _TagCountsResult:
+    generation: int
+    counts: dict[str, int] | None = None
+    error: str | None = None
+
+
+class _TagCountsWorkerSignals(QObject):
+    completed = Signal(object)
+
+
+class _TagCountsWorker(QRunnable):
+    def __init__(self, tag_store: _SearchTagStore, generation: int) -> None:
+        super().__init__()
+        self.tag_store = tag_store
+        self.generation = generation
+        self.signals = _TagCountsWorkerSignals()
+
+    def run(self) -> None:
+        try:
+            result = _TagCountsResult(
+                self.generation, counts=self.tag_store.get_tag_counts()
+            )
+        except Exception as error:  # noqa: BLE001 - counts have a UI fallback
+            result = _TagCountsResult(self.generation, error=str(error))
+        self.signals.completed.emit(result)
+
+
 class _SearchSettings(Protocol):
     @property
     def settings_data_model(self) -> _SearchSettingsData: ...
@@ -67,6 +96,13 @@ class MediaNavSearchWidget(QWidget):
         self._selected_tags: list[str] = []
         self._tag_picker: TagPickerDialog | None = None
         self._options_dialog: MediaNavSearchOptionsDialog | None = None
+        self._tag_counts_snapshot: dict[str, int] = {}
+        self._tag_counts_loaded = False
+        self._tag_count_generation = 0
+        self._tag_count_worker_active = False
+        self._tag_count_reload_pending = False
+        self._tag_count_pool = QThreadPool(self)
+        self._tag_count_pool.setMaxThreadCount(1)
 
         self.media_nav_search_box = QLineEdit(self)
         self.media_nav_search_box.setObjectName("media_nav_search_box")
@@ -122,6 +158,10 @@ class MediaNavSearchWidget(QWidget):
         layout.addWidget(self.status_label)
 
         self._build_options_dialog()
+        tag_counts_changed = getattr(settings, "tag_counts_changed", None)
+        if tag_counts_changed is not None:
+            tag_counts_changed.connect(self._on_tag_counts_changed)
+        self._request_tag_counts()
 
     @property
     def options_dialog(self) -> MediaNavSearchOptionsDialog:
@@ -150,23 +190,61 @@ class MediaNavSearchWidget(QWidget):
         self._update_search_placeholder()
 
     def _tag_colors(self) -> dict[str, str]:
-        tag_store = getattr(self.settings, "tag_store", None)
-        catalog = (
-            tag_store.list_tags()
-            if tag_store is not None
-            else self.settings.settings_data_model.tags
-        )
+        catalog = self._tag_catalog()
         return {
             item["tag"].casefold(): item.get("color", "#808080")
             for item in catalog
             if isinstance(item, dict) and item.get("tag")
         }
 
-    def _tag_counts(self) -> dict[str, int]:
+    def _tag_catalog(self) -> list[dict[str, str]]:
         tag_store = getattr(self.settings, "tag_store", None)
         if tag_store is not None:
-            return tag_store.get_tag_counts()
-        return {}
+            return tag_store.list_tags()
+        return self.settings.settings_data_model.tags
+
+    def _tag_counts(self) -> dict[str, int]:
+        return dict(self._tag_counts_snapshot)
+
+    def _on_tag_counts_changed(self) -> None:
+        self._request_tag_counts()
+
+    def _request_tag_counts(self) -> None:
+        if getattr(self.settings, "tag_store", None) is None:
+            return
+        self._tag_count_generation += 1
+        if self._tag_count_worker_active:
+            self._tag_count_reload_pending = True
+            return
+        self._start_tag_count_worker()
+
+    def _start_tag_count_worker(self) -> None:
+        tag_store = getattr(self.settings, "tag_store", None)
+        if tag_store is None:
+            return
+        worker = _TagCountsWorker(tag_store, self._tag_count_generation)
+        worker.signals.completed.connect(self._on_tag_counts_loaded)
+        self._tag_count_worker_active = True
+        self._tag_count_pool.start(worker)
+
+    def _on_tag_counts_loaded(self, result: _TagCountsResult) -> None:
+        self._tag_count_worker_active = False
+        if result.generation == self._tag_count_generation:
+            if result.counts is not None:
+                self._tag_counts_snapshot = dict(result.counts)
+                self._tag_counts_loaded = True
+                self.options_dialog.set_tag_counts(self._tag_counts_snapshot)
+                if self._tag_picker is not None:
+                    catalog = self._tag_catalog()
+                    self._tag_picker.set_data(
+                        self._selected_tags,
+                        self._tag_colors_for_catalog(catalog),
+                        catalog,
+                        self._tag_counts_snapshot,
+                    )
+        if self._tag_count_reload_pending:
+            self._tag_count_reload_pending = False
+            self._start_tag_count_worker()
 
     def _on_criteria_changed(self, *_args) -> None:
         self._refresh_criteria_summary()
@@ -189,20 +267,28 @@ class MediaNavSearchWidget(QWidget):
             )
             self._tag_picker.tag_selected.connect(self.add_selected_tag)
         tag_store = getattr(self.settings, "tag_store", None)
-        catalog = (
-            tag_store.list_tags()
-            if tag_store is not None
-            else self.settings.settings_data_model.tags
-        )
-        colors = {
+        catalog = self._tag_catalog()
+        colors = self._tag_colors_for_catalog(catalog)
+        counts = self._tag_counts()
+        self._tag_picker.set_data(self._selected_tags, colors, catalog, counts)
+        self.options_dialog.set_tag_colors(colors)
+        if (
+            tag_store is not None
+            and not self._tag_counts_loaded
+            and not self._tag_count_worker_active
+        ):
+            self._request_tag_counts()
+        self._show_popup(self._tag_picker, self.tag_button)
+
+    @staticmethod
+    def _tag_colors_for_catalog(
+        catalog: list[dict[str, str]],
+    ) -> dict[str, str]:
+        return {
             item["tag"].casefold(): item.get("color", "#808080")
             for item in catalog
             if isinstance(item, dict) and item.get("tag")
         }
-        counts = tag_store.get_tag_counts() if tag_store is not None else {}
-        self._tag_picker.set_data(self._selected_tags, colors, catalog, counts)
-        self.options_dialog.set_tag_colors(colors)
-        self._show_popup(self._tag_picker, self.tag_button)
 
     @staticmethod
     def _show_popup(popup: QDialog, anchor: QWidget) -> None:

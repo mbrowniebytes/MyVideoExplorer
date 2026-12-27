@@ -262,6 +262,21 @@ class AppInteractionHandler:
         if callable(status_bar):
             status_bar().showMessage(message, duration_ms)
 
+    def on_root_refresh_failed(self, error: str) -> None:
+        """Show actionable recovery guidance for root-control refresh failures."""
+        message = self.settings.lang.ui.folder_list.root_controls_refresh_failed.format(
+            message=error
+        )
+        status_bar = getattr(self.folder_list.window(), "statusBar", None)
+        if callable(status_bar):
+            status_bar().showMessage(message, 10000)
+
+    def on_root_refresh_succeeded(self) -> None:
+        """Clear the previous root-refresh recovery message after recovery."""
+        status_bar = getattr(self.folder_list.window(), "statusBar", None)
+        if callable(status_bar):
+            status_bar().clearMessage()
+
     def on_filtered_items(
         self,
         items: list[FileUtilModel],

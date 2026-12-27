@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QTabBar, QTabWidget, QVBoxLayout, QWidget
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.compare.compare_tab import CompareTab
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_app_tab import SettingsAppTab
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
@@ -34,11 +35,18 @@ class Settings(QWidget, ThemableMixin):
 
     dirty_changed = Signal(object)
 
-    def __init__(self, log_util: LogUtil, file_util: FileUtil, lang: LangEn) -> None:
+    def __init__(
+        self,
+        log_util: LogUtil,
+        file_util: FileUtil,
+        lang: LangEn,
+        db_service: MediaDatabaseService | None = None,
+    ) -> None:
         super().__init__()
         self.log_util = log_util
         self.file_util = file_util
         self.lang = lang
+        self.db_service = db_service or MediaDatabaseService(self.file_util.path_utils)
 
         # Data Model (State Management)
         self.settings_data_model = SettingsState(self.log_util)
@@ -158,6 +166,7 @@ class Settings(QWidget, ThemableMixin):
                 self.file_util,
                 self.lang,
                 parent=self,
+                db_service=self.db_service,
             )
             self._filter_settings_tab = SettingsFilterTab(
                 self.settings_data_model,

@@ -30,6 +30,7 @@ _TEXT_EXPRESSIONS = {
     "year": "lower(coalesce(CAST(year AS VARCHAR), ''))",
     "tags": "lower(array_to_string(list_concat(coalesce(tags, []), coalesce(user_tags, [])), ' '))",
 }
+_QUERY_FETCH_BATCH_SIZE = 512
 
 
 class _MediaNavSearchSettings(Protocol):
@@ -68,6 +69,8 @@ class MediaNavSearch:
                 build_folder_rows(file_path, media_root),
             )
 
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         return sorted(
             folder_items,
             key=lambda item: (
@@ -128,22 +131,25 @@ class MediaNavSearch:
                 continue
             visited_databases.add(database_root)
 
-            with duckdb.connect(
-                self.path_utils.normalize_path(db_path), read_only=True
-            ) as connection:
+            with duckdb.connect(self.path_utils.normalize_path(db_path)) as connection:
                 connection_scope = (
                     cancellation.register_connection(connection)
                     if cancellation is not None
                     else nullcontext()
                 )
                 with connection_scope:
-                    rows = connection.execute(sql, parameters).fetchall()
-
-            for (file_path,) in rows:
-                if cancellation is not None:
-                    cancellation.raise_if_cancelled()
-                if file_path:
-                    yield media_root, str(file_path)
+                    cursor = connection.execute(sql, parameters)
+                    while True:
+                        if cancellation is not None:
+                            cancellation.raise_if_cancelled()
+                        rows = cursor.fetchmany(_QUERY_FETCH_BATCH_SIZE)
+                        if not rows:
+                            break
+                        for (file_path,) in rows:
+                            if cancellation is not None:
+                                cancellation.raise_if_cancelled()
+                            if file_path:
+                                yield media_root, str(file_path)
 
     @staticmethod
     def _build_query(criteria: MediaNavSearchCriteria) -> tuple[str, list[Any]]:

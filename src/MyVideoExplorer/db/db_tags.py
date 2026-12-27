@@ -13,6 +13,7 @@ from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.db_transaction import transaction
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
@@ -31,10 +32,12 @@ class DbTags:
         db_path: Path | str = DEFAULT_TAG_DB_PATH,
         path_utils: FileUtils | None = None,
         cancellation: QueryCancellation | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.cancellation = cancellation
         self.path_utils = path_utils or FileUtils()
+        self.db_service = db_service
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._tags_cache: list[dict[str, str]] | None = None
@@ -65,7 +68,9 @@ class DbTags:
             self._tags_cache = [{"tag": row[0], "color": row[1]} for row in rows]
             return [dict(item) for item in self._tags_cache]
 
-    def add_catalog_tag(self, tag: str, color: str = "#808080") -> bool:
+    def add_catalog_tag(
+        self, tag: str, color: str = "#808080", *, publish_state: bool = True
+    ) -> bool:
         with self._get_tag_update_lock():
             self._recover_pending_tag_update_locked()
             backup_database(str(self.db_path))
@@ -87,10 +92,13 @@ class DbTags:
                     (tag_data["tag"], tag_data["color"]),
                 )
             self._tags_cache = None
-            self._sync_state()
+            if publish_state:
+                self._sync_state()
             return True
 
-    def set_tag_color(self, tag: str, color: str) -> bool:
+    def set_tag_color(
+        self, tag: str, color: str, *, publish_state: bool = True
+    ) -> bool:
         with self._get_tag_update_lock():
             self._recover_pending_tag_update_locked()
             backup_database(str(self.db_path))
@@ -107,7 +115,8 @@ class DbTags:
             if updated is None:
                 return False
             self._tags_cache = None
-            self._sync_state()
+            if publish_state:
+                self._sync_state()
             return True
 
     def update_catalog_tag(
@@ -115,6 +124,8 @@ class DbTags:
         old_tag: str,
         new_tag: str,
         color: str,
+        *,
+        publish_state: bool = True,
     ) -> bool:
         with self._get_tag_update_lock():
             self._recover_pending_tag_update_locked()
@@ -151,10 +162,11 @@ class DbTags:
                 updated_tags,
                 {old_tag: new_tag} if old_tag != new_tag else {},
                 [],
+                publish_state=publish_state,
             )
             return True
 
-    def delete_catalog_tag(self, tag: str) -> bool:
+    def delete_catalog_tag(self, tag: str, *, publish_state: bool = True) -> bool:
         with self._get_tag_update_lock():
             self._recover_pending_tag_update_locked()
             existing_tags = self.list_tags()
@@ -173,7 +185,9 @@ class DbTags:
                 for item in existing_tags
                 if item["tag"].casefold() != tag.casefold()
             ]
-            self.replace_catalog(remaining, {}, [matching["tag"]])
+            self.replace_catalog(
+                remaining, {}, [matching["tag"]], publish_state=publish_state
+            )
             return True
 
     def _check_cancelled(self) -> None:
@@ -186,6 +200,8 @@ class DbTags:
         tags: list[dict[str, str]],
         renamed: dict[str, str],
         deleted: list[str],
+        *,
+        publish_state: bool = True,
     ) -> None:
         normalized = self.settings_state.normalize_tags(tags)
         if len(normalized) != len([tag for tag in tags if tag.get("tag", "").strip()]):
@@ -217,7 +233,8 @@ class DbTags:
                 )
 
             self._recover_pending_tag_update_locked()
-            self._sync_state()
+            if publish_state:
+                self._sync_state()
 
     def get_tags(self, file_path: str) -> list[str] | None:
         with self._get_tag_update_lock():
@@ -317,10 +334,15 @@ class DbTags:
                     continue
                 visited_paths.add(database_identity)
 
-                DbMigrations(db_path).run_migrations()
-                with duckdb.connect(
-                    self.path_utils.normalize_path(db_path), read_only=True
-                ) as con:
+                DbMigrations(db_path, db_service=self.db_service).run_migrations()
+                connection = (
+                    self.db_service.connect(db_path)
+                    if self.db_service is not None
+                    else duckdb.connect(
+                        self.path_utils.normalize_path(db_path), read_only=False
+                    )
+                )
+                with connection as con:
                     rows = con.execute(
                         """
                         SELECT tag, count(*)
@@ -356,8 +378,13 @@ class DbTags:
                 raise FileNotFoundError(
                     f"Cannot complete tag update; media database is missing: {db_path}"
                 )
-            DbMigrations(db_path).run_migrations()
-            with duckdb.connect(normalized_db_path) as con, transaction(con):
+            DbMigrations(db_path, db_service=self.db_service).run_migrations()
+            connection = (
+                self.db_service.connect(db_path)
+                if self.db_service is not None
+                else duckdb.connect(normalized_db_path, read_only=False)
+            )
+            with connection as con, transaction(con):
                 media_rows = con.execute(
                     "SELECT file_path, user_tags FROM media_file "
                     "WHERE user_tags IS NOT NULL"

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import shiboken6
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThreadPool, QTimer
 from PySide6.QtGui import QColor
 
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
@@ -276,14 +276,71 @@ class TestFolderListView:
         assert first_check_started.wait(1)
 
         view.populate_view(folders)
-        assert second_check_finished.wait(1)
-        qtbot.wait(50)
-        assert view.item(0).foreground().color() != QColor("gray")
+        assert not second_check_finished.wait(0.05)
 
         release_first_check.set()
         assert first_check_finished.wait(1)
-        qtbot.wait(50)
+        qtbot.waitUntil(second_check_finished.is_set, timeout=1000)
+        qtbot.waitUntil(lambda: view._accessibility_workers == {}, timeout=1000)
         assert view.item(0).foreground().color() != QColor("gray")
+
+    def test_repeated_refreshes_coalesce_obsolete_accessibility_checks(
+        self, view, qtbot, monkeypatch
+    ):
+        first_check_started = Event()
+        release_first_check = Event()
+        heartbeat: list[bool] = []
+        check_lock = Lock()
+        checked_paths: list[str] = []
+
+        def delayed_check(path: str) -> bool:
+            with check_lock:
+                checked_paths.append(path)
+            if len(checked_paths) == 1:
+                first_check_started.set()
+                release_first_check.wait(2)
+            return path.endswith("Folder 49")
+
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", delayed_check)
+        pool = QThreadPool.globalInstance()
+        original_thread_count = pool.maxThreadCount()
+        pool.setMaxThreadCount(1)
+        timer = QTimer(view)
+        timer.timeout.connect(lambda: heartbeat.append(True))
+        timer.start(5)
+        try:
+            view.populate_view(_folders(1))
+            assert first_check_started.wait(1)
+            for index in range(1, 50):
+                view.populate_view(
+                    [
+                        FileUtilModel(
+                            type="dir",
+                            name=f"Folder {index}",
+                            full_path=f"/root/Folder {index}",
+                        )
+                    ]
+                )
+            qtbot.wait(150)
+
+            assert len(view._accessibility_workers) == 1
+            assert view._pending_accessibility_request is not None
+            assert heartbeat
+        finally:
+            release_first_check.set()
+            pool.waitForDone(1000)
+            pool.setMaxThreadCount(original_thread_count)
+
+        qtbot.waitUntil(
+            lambda: (
+                not view._accessibility_workers
+                and view._pending_accessibility_request is None
+            ),
+            timeout=1000,
+        )
+        assert len(checked_paths) == 2
+        assert checked_paths[-1] == "/root/Folder 49"
+        assert view.item(0).toolTip() == ""
 
     def test_repeated_loading_and_populate_with_gc_should_keep_items_consistent(
         self, view

@@ -175,6 +175,10 @@ class FileUtils:
         return directory.is_dir() and os.access(directory, os.R_OK | os.X_OK)
 
 
+class FileUtilScanCancelledError(RuntimeError):
+    """Raised when a directory scan is interrupted by its cancellation probe."""
+
+
 class FileUtil:
     """Utility class for filesystem traversal, classification, and metadata extraction."""
 
@@ -213,11 +217,26 @@ class FileUtil:
         )
         return FileUtils.normalize_path(base_path / relative_path)
 
-    def _scan_directory(self, path: Path) -> list[os.DirEntry[str]]:
+    def _raise_if_cancelled(
+        self, cancellation_probe: Callable[[], bool] | None
+    ) -> None:
+        if cancellation_probe is not None and cancellation_probe():
+            raise FileUtilScanCancelledError("Image scan cancelled")
+
+    def _scan_directory(
+        self,
+        path: Path,
+        cancellation_probe: Callable[[], bool] | None = None,
+    ) -> list[os.DirEntry[str]]:
         """Scan a directory without serializing unrelated filesystem operations."""
         try:
+            self._raise_if_cancelled(cancellation_probe)
             with os.scandir(path) as entries:
-                return sorted(entries, key=lambda entry: entry.name)
+                scanned_entries = []
+                for entry in entries:
+                    self._raise_if_cancelled(cancellation_probe)
+                    scanned_entries.append(entry)
+                return sorted(scanned_entries, key=lambda entry: entry.name)
         except OSError as e:
             if self.log_util:
                 normalized_path = self.path_utils.normalize_path(path)
@@ -536,8 +555,13 @@ class FileUtil:
             thread.wait()
             task["dispatcher"].dispatch()
 
-    def get_images_from_folder(self, folder_path: str) -> tuple[list[str], str | None]:
+    def get_images_from_folder(
+        self,
+        folder_path: str,
+        cancellation_probe: Callable[[], bool] | None = None,
+    ) -> tuple[list[str], str | None]:
         """Return all image paths and the first poster image path if found."""
+        self._raise_if_cancelled(cancellation_probe)
         target = Path(folder_path)
         if not target.is_dir():
             # print(f"get_images_from_folder: target: {target}")
@@ -548,11 +572,15 @@ class FileUtil:
         others = []
 
         try:
-            entries = self._scan_directory(target)
+            if cancellation_probe is None:
+                entries = self._scan_directory(target)
+            else:
+                entries = self._scan_directory(target, cancellation_probe)
         except OSError:
             return [], None
 
         for entry in entries:
+            self._raise_if_cancelled(cancellation_probe)
             try:
                 if not entry.is_file(follow_symlinks=False):
                     continue
@@ -568,6 +596,7 @@ class FileUtil:
             except OSError:
                 continue
 
+        self._raise_if_cancelled(cancellation_probe)
         images = posters + fanarts + others
         posters.sort(key=lambda p: len(Path(p).stem))
         poster_path = posters[0] if posters else None

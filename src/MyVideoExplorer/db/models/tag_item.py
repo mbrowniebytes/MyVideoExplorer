@@ -11,6 +11,8 @@ class TagStateProtocol(Protocol):
 
     def add_tag(self, tag: str) -> Any: ...
 
+    def set_tags(self, tags: list[dict[str, str]]) -> Any: ...
+
 
 @dataclass(frozen=True)
 class TagItem:

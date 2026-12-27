@@ -192,8 +192,8 @@ class TestVideoPlayer:
         video_player.video_finder.find_videos_in_folder = MagicMock(
             return_value=["/media/Episode 1.mkv", "/media/Episode 2.mkv"]
         )
-        video_played = MagicMock()
-        video_player.video_played.connect(video_played)
+        launch_started = MagicMock()
+        video_player.video_launch_started.connect(launch_started)
         launch_finished = asyncio.Event()
 
         async def capture_launch(*_args):
@@ -216,7 +216,7 @@ class TestVideoPlayer:
             ["/media/Episode 1.mkv", "/media/Episode 2.mkv"],
             "--fullscreen",
         )
-        video_played.assert_called_once_with("/media/Episode 1.mkv")
+        launch_started.assert_called_once_with("/media/Episode 1.mkv")
 
     @pytest.mark.asyncio
     async def test_external_folder_playback_queues_all_videos(self, video_player):
@@ -402,18 +402,16 @@ class TestVideoPlayer:
         assert failures == [(str(tmp_path), "access denied")]
 
     @pytest.mark.asyncio
-    async def test_failed_process_creation_should_not_emit_started_or_played(
+    async def test_failed_process_creation_should_not_emit_started(
         self, video_player, tmp_path
     ):
         video_file = tmp_path / "movie.mkv"
         video_file.touch()
         requested = MagicMock()
         started = MagicMock()
-        played = MagicMock()
         failed = asyncio.Event()
         video_player.video_launch_requested.connect(requested)
         video_player.video_launch_started.connect(started)
-        video_player.video_played.connect(played)
         video_player.video_launch_failed.connect(lambda _path, _message: failed.set())
 
         with patch.object(
@@ -425,7 +423,6 @@ class TestVideoPlayer:
 
         requested.assert_called_once_with(str(video_file))
         started.assert_not_called()
-        played.assert_not_called()
         error = mock_play.return_value.error
         assert error is not None
         assert "executable not found" in error
@@ -547,10 +544,8 @@ class TestVideoPlayer:
         launch_entered = asyncio.Event()
         finish_launch = asyncio.Event()
         started = MagicMock()
-        played = MagicMock()
         failed = MagicMock()
         video_player.video_launch_started.connect(started)
-        video_player.video_played.connect(played)
         video_player.video_launch_failed.connect(failed)
 
         async def hold_launch(_path):
@@ -572,7 +567,6 @@ class TestVideoPlayer:
             )
 
         started.assert_not_called()
-        played.assert_not_called()
         failed.assert_not_called()
 
     def test_apply_theme(self, video_player, qtbot):

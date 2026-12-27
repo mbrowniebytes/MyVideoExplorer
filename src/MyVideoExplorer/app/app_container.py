@@ -15,6 +15,7 @@ from MyVideoExplorer.app_operations.app_operation_coordinator import (
 )
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
@@ -28,6 +29,9 @@ from MyVideoExplorer.media_info.media_info_view import MediaInfoView
 from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideView
 from MyVideoExplorer.media_info_tabs.media_info_tabs import MediaInfoTabs
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
+from MyVideoExplorer.reports.report_media_compare_worker import (
+    cancel_active_media_compare_reports,
+)
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_state import DEFAULTS_APP_FILE, SETTINGS_APP_FILE
 from MyVideoExplorer.settings.settings_worker_lifecycle import (
@@ -110,8 +114,14 @@ class AppContainer:
         try:
             self.path_utils = FileUtils()
             self.file_util = FileUtil(self.log_util, self.path_utils)
+            self.db_service = MediaDatabaseService(self.path_utils)
             self.lang = LangEn()
-            self.settings = Settings(self.log_util, self.file_util, self.lang)
+            self.settings = Settings(
+                self.log_util,
+                self.file_util,
+                self.lang,
+                db_service=self.db_service,
+            )
         except Exception as e:
             self.log_util.error(f"Error initializing Settings: {e}")
             raise
@@ -126,7 +136,9 @@ class AppContainer:
                 self.settings.settings_data_model, self.path_utils
             )
             self.db_tags = DbTags(
-                self.settings.settings_data_model, path_utils=self.path_utils
+                self.settings.settings_data_model,
+                path_utils=self.path_utils,
+                db_service=self.db_service,
             )
             self.settings.tag_store = self.db_tags
 
@@ -263,6 +275,7 @@ class AppContainer:
             if application is not None:
                 application.aboutToQuit.connect(self.close_operation_workers)
                 application.aboutToQuit.connect(self.close_scan_workers)
+                application.aboutToQuit.connect(self.close_report_workers)
                 application.aboutToQuit.connect(self.video_player.shutdown)
 
             # Apply saved launch size and position immediately so the app opens
@@ -304,6 +317,7 @@ class AppContainer:
             self.close_scan_workers,
             self.close_filter_query_worker,
             self.close_operation_workers,
+            self.close_report_workers,
             self.close_settings_workers,
         ]
         image_list = getattr(self, "image_list", None)
@@ -333,6 +347,14 @@ class AppContainer:
         if overdue:
             raise RuntimeError(
                 f"{len(overdue)} settings worker(s) exceeded shutdown timeout"
+            )
+
+    def close_report_workers(self) -> None:
+        """Cancel retained report exports before releasing application resources."""
+        overdue = cancel_active_media_compare_reports()
+        if overdue:
+            raise RuntimeError(
+                f"{len(overdue)} report worker(s) exceeded shutdown timeout"
             )
 
     def resize_window(

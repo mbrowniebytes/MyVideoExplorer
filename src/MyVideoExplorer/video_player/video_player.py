@@ -33,7 +33,6 @@ class VideoPlayer(QObject):
     video_launch_requested = Signal(str)
     video_launch_started = Signal(str)
     video_launch_failed = Signal(str, str)
-    video_played = Signal(str)
 
     def __init__(self, file_util: FileUtil, log_util: LogUtil) -> None:
         super().__init__()
@@ -107,7 +106,6 @@ class VideoPlayer(QObject):
                     return
                 if outcome.started:
                     self.video_launch_started.emit(video_paths[0])
-                    self.video_played.emit(video_paths[0])
                 if not outcome.successful:
                     message = outcome.error or "Player process was not started"
                     self.log_util.error(

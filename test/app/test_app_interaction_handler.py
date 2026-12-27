@@ -7,6 +7,7 @@ import pytest
 from MyVideoExplorer.app.app_controller import AppController
 from MyVideoExplorer.app.app_interaction_handler import AppInteractionHandler
 from MyVideoExplorer.app.app_signals import SignalRegistry
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 
@@ -58,6 +59,25 @@ def test_video_launch_failure_should_show_non_modal_status(
     handler.on_video_launch_failed(path, error)
 
     status_bar.showMessage.assert_called_once_with(expected_message, duration_ms)
+
+
+def test_root_refresh_failure_should_show_actionable_status_and_clear_on_recovery():
+    handler = _make_handler()
+    handler.settings.lang = LangEn()
+    status_bar = MagicMock()
+    handler.folder_list.window.return_value.statusBar.return_value = status_bar
+
+    handler.on_root_refresh_failed("build_nav_combo: invalid root")
+
+    status_bar.showMessage.assert_called_once_with(
+        "Could not refresh folder controls: build_nav_combo: invalid root. "
+        "Check the configured media roots and try again.",
+        10000,
+    )
+
+    handler.on_root_refresh_succeeded()
+
+    status_bar.clearMessage.assert_called_once_with()
 
 
 @pytest.mark.parametrize(

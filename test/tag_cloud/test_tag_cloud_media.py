@@ -27,6 +27,10 @@ class _TagState(QObject):
         self.tags_changed.emit()
         return True
 
+    def set_tags(self, tags: list[dict[str, str]]) -> None:
+        self.tags = tags
+        self.tags_changed.emit()
+
 
 def _layout_tag_names(layout) -> list[str]:
     names = []
@@ -54,16 +58,16 @@ def test_media_sort_and_count_updates_should_refresh_all_views(qtbot):
     media.set_tags(["Zulu", "Alpha"])
     media.set_enabled(True)
     media.show()
+    qtbot.waitUntil(lambda: media._tag_counts == counts, timeout=1000)
     media._show_tag_cloud()
-    assert media._popup is not None
+    popup = media._popup
+    assert popup is not None
 
     try:
         media.sort_combo.setCurrentIndex(
             media.sort_combo.findData(TagCloudWidget.SORT_QUANTITY)
         )
-        assert (
-            media._popup.cloud.sort_combo.currentData() == TagCloudWidget.SORT_QUANTITY
-        )
+        assert popup.cloud.sort_combo.currentData() == TagCloudWidget.SORT_QUANTITY
         assert _layout_tag_names(media.tags_layout) == ["Zulu", "Alpha"]
 
         counts.update({"zulu": 1, "alpha": 20})
@@ -72,7 +76,7 @@ def test_media_sort_and_count_updates_should_refresh_all_views(qtbot):
         qtbot.waitUntil(
             lambda: _layout_tag_names(media.tags_layout) == ["Alpha", "Zulu"]
         )
-        assert _layout_tag_names(media._popup.assigned_layout) == [
+        assert _layout_tag_names(popup.assigned_layout) == [
             "Alpha (20)",
             "Zulu (1)",
         ]
@@ -92,20 +96,24 @@ def test_rejected_catalog_changes_should_keep_authoritative_media_tags(qtbot):
     media.set_tags(["Favorite"])
     media.set_enabled(True)
     media.show()
+    qtbot.waitUntil(lambda: media._tag_colors == {"favorite": "#ff0000"}, timeout=1000)
     media._show_tag_cloud()
-    assert media._popup is not None
+    popup = media._popup
+    assert popup is not None
     media.tag_removed.connect(lambda _tag: None)
 
-    media._popup.tag_color_changed.emit("Favorite", "#00ff00")
-    assert media._popup.operation_status_label.isVisible()
+    popup.tag_color_changed.emit("Favorite", "#00ff00")
+    qtbot.waitUntil(lambda: popup.operation_status_label.isVisible(), timeout=1000)
+    assert popup.operation_status_label.isVisible()
     assert media._tag_colors["favorite"] == "#ff0000"
 
-    media._popup.tag_edited.emit("Favorite", {"tag": "Renamed", "color": "#ff0000"})
-    assert media._popup.operation_status_label.isVisible()
+    popup.tag_edited.emit("Favorite", {"tag": "Renamed", "color": "#ff0000"})
+    qtbot.waitUntil(lambda: popup.operation_status_label.isVisible(), timeout=1000)
+    assert popup.operation_status_label.isVisible()
     assert media.tags == ["Favorite"]
 
-    media._popup.tag_removed.emit("Favorite")
-    assert media._popup.operation_status_label.isVisible()
+    popup.tag_removed.emit("Favorite")
+    assert popup.operation_status_label.isVisible()
     assert media.tags == ["Favorite"]
 
 
@@ -117,14 +125,18 @@ def test_committed_tag_creation_should_assign_when_snapshot_reload_fails(qtbot):
     store.add_catalog_tag.return_value = True
     media = TagCloudMedia(state, store)
     qtbot.addWidget(media)
-    media._reload_catalog_snapshot = MagicMock(
-        side_effect=RuntimeError("snapshot unavailable")
-    )
+    controller = media._catalog_controller
+    assert controller is not None
+    qtbot.waitUntil(lambda: controller._active_worker is None, timeout=1000)
+    store.list_tags.side_effect = RuntimeError("snapshot unavailable")
     added = QSignalSpy(media.tag_added)
 
     media._create_and_add_tag("NewTag")
 
-    store.add_catalog_tag.assert_called_once_with("NewTag")
+    qtbot.waitUntil(lambda: added.count() == 1, timeout=1000)
+    store.add_catalog_tag.assert_called_once_with(
+        "NewTag", "#808080", publish_state=False
+    )
     assert added.count() == 1
 
 

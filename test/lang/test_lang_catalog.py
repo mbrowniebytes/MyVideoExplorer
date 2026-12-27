@@ -16,6 +16,14 @@ def test_get_lang_with_unsupported_code_should_raise_error():
         LangLoader.get_lang("fr")
 
 
+def test_english_catalog_should_preserve_feature_group_attribute_contract():
+    lang = LangLoader.get_lang()
+
+    assert isinstance(lang, LangEn)
+    assert "configured media roots" in lang.ui.folder_list.root_controls_refresh_failed
+    assert "ASCII" in lang.ui.tag_cloud.invalid_tag_name_error
+
+
 def test_catalog_with_required_progress_stages_should_include_nonempty_messages():
     lang = LangLoader.get_lang()
     required_progress_stages = {

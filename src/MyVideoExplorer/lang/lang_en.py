@@ -122,6 +122,10 @@ class _FolderListStrings:
         self.file_system = "File System"
         self.empty_state_no_media = "No media folders configured.\nOpen Settings (Gear) → Media and add a media folder."
         self.scan_error = "Folder scan incomplete. {message}"
+        self.root_controls_refresh_failed = (
+            "Could not refresh folder controls: {message}. "
+            "Check the configured media roots and try again."
+        )
         self.tooltip = (
             "Folder List Usage:\n"
             "- Click a folder to view its contents\n"
@@ -537,6 +541,10 @@ class _SettingsFilterStrings:
             "{failed} {failure_word} failed:\n"
             "{errors}"
         )
+        self.import_cancelled_msg = (
+            "{imported} {filter_word} {verb} saved before cancellation. "
+            "Saved changes remain in the catalog."
+        )
 
 
 class _SettingsUIStrings:
@@ -770,10 +778,11 @@ class _TagCloudStrings:
         self.unique_tag_name_error = "Enter a unique tag name."
         self.empty_tag_name_error = "Tag name cannot be empty."
         self.invalid_tag_name_error = (
-            "Tag name may only contain letters, numbers, spaces,\nand the symbols: "
+            "Tag name may only contain ASCII letters, numbers, spaces,\nand the symbols: "
             "- _ | ! @ # $ % ^ & { } [ ] ( ) , . : + ~ * ="
         )
         self.tag_change_save_error = "The tag change could not be saved."
+        self.tag_catalog_updating = "Updating the shared tag catalog…"
         self.tag_assignment_save_error = "The tag assignment could not be saved."
         self.tags_database_required = "Tags cannot be edited without a tag database."
         self.tag_colors_database_required = (

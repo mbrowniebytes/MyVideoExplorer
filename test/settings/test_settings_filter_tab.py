@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import json
+import threading
 import time
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock
 
 import duckdb
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, QTimer, Slot
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox, QPushButton, QSpinBox, QToolButton, QWidget
 
 from MyVideoExplorer.app.app_signals_model import FilterSavePayload
-from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.db_filters import (
+    DbFilters,
+    FilterCatalogExportRecord,
+    FilterCatalogExportSnapshot,
+    FilterExportSnapshotCancelled,
+)
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.export_schemas import (
@@ -20,7 +28,13 @@ from MyVideoExplorer.settings.export_schemas import (
     FilterExportPayload,
 )
 from MyVideoExplorer.settings.filter_refresh_worker import FilterRefreshWorker
+from MyVideoExplorer.settings.settings_filter_export_snapshot_worker import (
+    SettingsFilterExportSnapshotWorker,
+)
 from MyVideoExplorer.settings.settings_filter_header import SettingsFilterHeader
+from MyVideoExplorer.settings.settings_filter_import_worker import (
+    FilterImportResult,
+)
 from MyVideoExplorer.settings.settings_filter_tab import SettingsFilterTab
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.theme.theme import APP_THEME
@@ -514,12 +528,13 @@ def test_filter_save_during_refresh_should_queue_latest_criteria_refresh(
 
 
 def test_filter_import_should_report_partial_application_failures(
-    tab, state, monkeypatch
+    qtbot, tab, state, monkeypatch
 ):
     state.filter_store = MagicMock(spec=DbFilters)
     state.filter_store.list_groups.return_value = []
+    state.filter_store.list_filters.return_value = []
     state.filter_store.resolve_manual_items.side_effect = lambda items: items
-    state.save_filter.side_effect = [
+    state.filter_store.save_filter.side_effect = [
         None,
         ValueError("Invalid filter criteria"),
         RuntimeError("Catalog write failed"),
@@ -540,13 +555,216 @@ def test_filter_import_should_report_partial_application_failures(
 
     tab._on_import_data_ready(payload)
     tab._on_import_finished()
+    qtbot.waitUntil(lambda: len(messages) == 1, timeout=1000)
 
-    assert state.batch_filter_updates.call_count == 1
-    assert state.save_filter.call_count == 3
+    assert state.filter_store.save_filter.call_count == 3
+    assert state.publish_filter_import_result.call_count == 1
+    assert state.batch_filter_updates.call_count == 0
     assert len(messages) == 1
     assert "1 filter imported" in messages[0]
     assert "Invalid filter criteria" in messages[0]
     assert "Catalog write failed" in messages[0]
+
+
+def test_filter_import_persistence_keeps_the_gui_responsive(qtbot, tab, monkeypatch):
+    main_thread = threading.get_ident()
+    started = threading.Event()
+    finished = threading.Event()
+    write_threads: list[int] = []
+
+    class _Store:
+        @staticmethod
+        def list_groups():
+            return []
+
+        def save_filter(self, *_args, **_kwargs):
+            write_threads.append(threading.get_ident())
+            started.set()
+            time.sleep(0.15)
+            finished.set()
+
+        @staticmethod
+        def list_filters():
+            return [{"name": "Slow Filter"}]
+
+    class _StateReceiver(QObject):
+        def __init__(self):
+            super().__init__()
+            self.filter_store = _Store()
+            self.published_thread: int | None = None
+            self.saved_filters = []
+
+        @Slot(object)
+        def publish_filter_import_result(self, result):
+            self.published_thread = threading.get_ident()
+            self.saved_filters = list(result.saved_filters)
+
+    receiver = _StateReceiver()
+    tab.state = receiver
+    messages = []
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.QMessageBox.information",
+        lambda *_args: messages.append(_args),
+    )
+    tab._set_export_import_enabled(False)
+    heartbeat: list[bool] = []
+    timer = QTimer(tab)
+    timer.timeout.connect(lambda: heartbeat.append(True))
+    timer.start(5)
+    payload = FilterExportPayload(
+        app_version="1.0",
+        groups=[],
+        filters=[
+            ExportFilterItem(name="Slow Filter", filters=[], sort_option="default")
+        ],
+    )
+
+    tab._on_import_data_ready(payload)
+    tab._on_import_finished()
+
+    assert started.wait(timeout=1)
+    assert not finished.is_set()
+    assert not tab._import_btn.isEnabled()
+    assert not tab._filter_table_widget.isEnabled()
+    qtbot.waitUntil(finished.is_set, timeout=1000)
+    qtbot.waitUntil(lambda: tab._import_btn.isEnabled(), timeout=1000)
+
+    assert heartbeat
+    assert write_threads and write_threads[0] != main_thread
+    assert receiver.published_thread == main_thread
+    assert receiver.saved_filters == [{"name": "Slow Filter"}]
+
+
+def test_filter_import_cancel_message_describes_partial_persistence(
+    qtbot, tab, monkeypatch
+):
+    messages = []
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.QMessageBox.warning",
+        lambda *_args: messages.append(_args),
+    )
+    tab._import_result = FilterImportResult(
+        imported_filters=1,
+        failures=(),
+        saved_filters=(),
+        cancelled=True,
+    )
+    tab._import_parse_finished = True
+    tab._import_persistence_finished = True
+
+    tab._finish_import_if_ready()
+
+    assert len(messages) == 1
+    assert "1 filter was saved" in messages[0][2]
+    assert "Saved changes remain in the catalog" in messages[0][2]
+
+
+def test_filter_export_snapshot_runs_off_thread_and_preserves_manual_order(
+    qtbot, tab, monkeypatch, tmp_path
+):
+    main_thread = threading.get_ident()
+    started = threading.Event()
+    finished = threading.Event()
+    worker_threads: list[int] = []
+    report_path = tmp_path / "filters.json"
+
+    snapshot = FilterCatalogExportSnapshot(
+        filters=(
+            FilterCatalogExportRecord(
+                name="Manual",
+                criteria_json='[{"filter":"title","value":"group"}]',
+                sort_option="manual",
+                group_name="Playlists",
+                is_system=False,
+                is_visible=True,
+                manual_items=(
+                    ("/media/a", "Group/Beta.mp4"),
+                    ("/media/a", "Group/Alpha.mp4"),
+                ),
+            ),
+            FilterCatalogExportRecord(
+                name="System",
+                criteria_json="[]",
+                sort_option="default",
+                group_name=None,
+                is_system=True,
+                is_visible=True,
+                manual_items=(),
+            ),
+        ),
+        groups=(
+            (1004, "Edited Recently", True),
+            (42, "Playlists", False),
+        ),
+    )
+
+    class _Store:
+        def get_export_snapshot(self, _cancel_requested):
+            worker_threads.append(threading.get_ident())
+            started.set()
+            time.sleep(0.15)
+            finished.set()
+            return snapshot
+
+    tab.state = SimpleNamespace(filter_store=_Store())
+    messages = []
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.QFileDialog.getSaveFileName",
+        lambda *_args: (str(report_path), ""),
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_filter_tab.QMessageBox.information",
+        lambda *_args: messages.append(_args),
+    )
+    heartbeat: list[bool] = []
+    timer = QTimer(tab)
+    timer.timeout.connect(lambda: heartbeat.append(True))
+    timer.start(5)
+
+    tab._on_export_clicked()
+
+    assert started.wait(timeout=1)
+    assert not finished.is_set()
+    assert not tab._export_btn.isEnabled()
+    assert not tab._filter_table_widget.isEnabled()
+    qtbot.waitUntil(lambda: report_path.is_file(), timeout=1000)
+    qtbot.waitUntil(lambda: len(messages) == 1, timeout=1000)
+    data = json.loads(report_path.read_text(encoding="utf-8"))
+
+    assert heartbeat
+    assert worker_threads and worker_threads[0] != main_thread
+    assert data["groups"] == [{"group_id": 42, "name": "Playlists"}]
+    assert [item["name"] for item in data["filters"]] == ["Manual"]
+    assert [item["order_index"] for item in data["filters"][0]["manual_items"]] == [
+        1,
+        2,
+    ]
+    assert [item["rel_path"] for item in data["filters"][0]["manual_items"]] == [
+        "Group/Beta.mp4",
+        "Group/Alpha.mp4",
+    ]
+
+
+def test_filter_export_snapshot_worker_stops_at_a_cancellation_checkpoint(qtbot):
+    started = threading.Event()
+    release = threading.Event()
+
+    class _Store:
+        def get_export_snapshot(self, cancel_requested):
+            started.set()
+            release.wait(timeout=2)
+            if cancel_requested():
+                raise FilterExportSnapshotCancelled
+            return FilterCatalogExportSnapshot(filters=(), groups=())
+
+    worker = SettingsFilterExportSnapshotWorker(cast(DbFilters, _Store()))
+    with qtbot.waitSignal(worker.cancelled, timeout=1000):
+        worker.start()
+        assert started.wait(timeout=1)
+        worker.requestInterruption()
+        release.set()
+
+    assert worker.payload is None
 
 
 def test_add_filter_button_should_share_row_with_search_controls(tab):
@@ -758,7 +976,7 @@ def test_manual_sort_editor_displays_video_order_controls(qtbot, tab, state):
     assert [item["media_id"] for item in saved[0].manual_items] == [2, 1]
 
 
-def test_import_should_honor_manual_order_and_clear_group(tab, state):
+def test_import_should_honor_manual_order_and_clear_group(qtbot, tab, state):
     state.filter_store = MagicMock()
     state.filter_store.list_groups.return_value = []
     state.filter_store.resolve_manual_items.side_effect = lambda items: items
@@ -783,10 +1001,11 @@ def test_import_should_honor_manual_order_and_clear_group(tab, state):
     )
 
     tab._on_import_data_ready(payload)
+    qtbot.waitUntil(lambda: state.filter_store.save_filter.called, timeout=1000)
 
     resolved_items = state.filter_store.resolve_manual_items.call_args.args[0]
     assert [item["rel_path"] for item in resolved_items] == ["one.mkv", "two.mkv"]
-    call_kwargs = state.save_filter.call_args.kwargs
+    call_kwargs = state.filter_store.save_filter.call_args.kwargs
     assert call_kwargs["group_id"] is None
     assert [item["rel_path"] for item in call_kwargs["manual_items"]] == [
         "one.mkv",

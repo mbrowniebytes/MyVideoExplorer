@@ -4,7 +4,7 @@ import pathlib
 from typing import cast
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QImage
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QSizePolicy,
@@ -174,6 +174,14 @@ class ImageListView(QWidget, ThemableMixin):
         media_folder = pathlib.Path(image_path).parent.name
         self.title_widget.update_title(media_folder)
         self.preview_widget.load_pixmap(image_path)
+
+    def load_qimage(self, image_path: str, image_data: QImage | None) -> None:
+        if self.preview_widget is None:
+            return
+
+        media_folder = pathlib.Path(image_path).parent.name
+        self.title_widget.update_title(media_folder)
+        self.preview_widget.load_qimage(image_data)
 
     def apply_theme(self) -> None:
         manager = get_active_theme_manager()

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtWidgets import QToolButton, QWidget
 
+from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import (
     VALID_NAME_PATTERN,
     get_contrast_text_color,
@@ -133,6 +134,15 @@ def test_validate_tag_name_should_reject_empty_and_whitespace(name):
 def test_validate_tag_name_should_reject_special_chars(name, reason):
     is_valid, _ = validate_tag_name(name)
     assert is_valid is False
+
+
+@pytest.mark.parametrize("name", ["Café", "東京", "tag_é"])
+def test_validate_tag_name_should_explain_ascii_only_policy(name):
+    is_valid, message = validate_tag_name(name)
+
+    assert is_valid is False
+    assert "ASCII" in message
+    assert "ASCII" in LangEn().ui.tag_cloud.invalid_tag_name_error
 
 
 # -- VALID_NAME_PATTERN tests --

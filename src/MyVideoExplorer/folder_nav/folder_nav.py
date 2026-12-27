@@ -20,6 +20,7 @@ class FolderNav(QWidget, ThemableMixin):
     """
 
     root_folder_changed = Signal(object)
+    root_refresh_succeeded = Signal()
     filtered_items_updated = Signal(object)
     genre_changed = Signal(object)
     root_refresh_failed = Signal(str)
@@ -91,6 +92,7 @@ class FolderNav(QWidget, ThemableMixin):
             self._report_root_refresh_failure("refresh_media_combo", error)
             return
 
+        self.root_refresh_succeeded.emit()
         self._filter_timer.start(150)
 
     def _report_root_refresh_failure(self, operation: str, error: RuntimeError) -> None:

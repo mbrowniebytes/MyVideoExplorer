@@ -342,7 +342,7 @@ class DbFilter:
             if not Path(normalized_db_path).is_file():
                 continue
 
-            connection = duckdb.connect(normalized_db_path, read_only=True)
+            connection = duckdb.connect(normalized_db_path)
             try:
                 rows = connection.execute(match_sql, match_params).fetchall()
             except Exception:
@@ -607,7 +607,7 @@ class DbFilter:
                 continue
             seen_databases.add(db_key)
 
-            connection = duckdb.connect(normalized_db_path, read_only=True)
+            connection = duckdb.connect(normalized_db_path)
             try:
                 connection_scope = (
                     cancellation.register_connection(connection)

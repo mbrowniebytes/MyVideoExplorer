@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import threading
+import time
 from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import QDate, QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLineEdit, QPushButton, QToolButton
@@ -301,9 +303,11 @@ class TestMediaInfoSideView:
         qtbot.addWidget(view)
 
         view.set_media_file_path("C:/movies/film.mkv")
-
-        assert view.side_content_widget.played_spin_box.value() == 3
         played_spin_box = view.side_content_widget.played_spin_box
+        date_edit = view.side_content_widget.last_played_date_edit
+        qtbot.waitUntil(lambda: played_spin_box.value() == 3, timeout=1000)
+
+        assert played_spin_box.value() == 3
         assert played_spin_box.alignment() & Qt.AlignmentFlag.AlignRight
         assert played_spin_box.width() >= 90
         assert played_spin_box.lineEdit().width() >= (
@@ -315,28 +319,129 @@ class TestMediaInfoSideView:
         played_item = view.side_content_widget.meta_body_layout.itemAt(played_index)
         assert played_item is not None
         assert played_item.alignment() & Qt.AlignmentFlag.AlignRight
-        assert view.side_content_widget.last_played_date_edit.date() == QDate(
-            2022, 8, 9
-        )
-        view.side_content_widget.played_spin_box.setValue(4)
-        view.side_content_widget.last_played_date_edit.setDate(QDate(2023, 1, 2))
+        assert date_edit.date() == QDate(2022, 8, 9)
+        played_spin_box.setValue(4)
+        qtbot.waitUntil(lambda: played_spin_box.isEnabled(), timeout=1000)
+        date_edit.setDate(QDate(2023, 1, 2))
+        qtbot.waitUntil(lambda: date_edit.isEnabled(), timeout=1000)
 
         history.set_qty_played.assert_called_once_with("C:/movies/film.mkv", 4)
         history.set_last_played.assert_called_once_with(
             "C:/movies/film.mkv", date(2023, 1, 2)
         )
-        QTest.keyClick(
-            view.side_content_widget.last_played_date_edit, Qt.Key.Key_Delete
-        )
-        assert history.set_last_played.call_args.args == (
-            "C:/movies/film.mkv",
-            None,
-        )
-        date_edit = view.side_content_widget.last_played_date_edit
+        QTest.keyClick(date_edit, Qt.Key.Key_Delete)
+        qtbot.waitUntil(lambda: history.set_last_played.call_count == 2, timeout=1000)
+        assert history.set_last_played.call_args.args == ("C:/movies/film.mkv", None)
         assert date_edit.width() >= (
             date_edit.fontMetrics().horizontalAdvance("0000-00-00") + 30
         )
         assert view.side_content_widget.meta_widget.width() == date_edit.width()
+
+    def test_play_history_load_does_not_block_the_gui_thread(self, qtbot):
+        load_started = threading.Event()
+        load_finished = threading.Event()
+
+        def delayed_history(_path):
+            load_started.set()
+            time.sleep(0.15)
+            load_finished.set()
+            return PlayHistory(5, date(2024, 1, 2))
+
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.side_effect = delayed_history
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        heartbeat: list[bool] = []
+        timer = QTimer(view)
+        timer.timeout.connect(lambda: heartbeat.append(True))
+        timer.start(5)
+
+        view.set_media_file_path("C:/movies/slow-film.mkv")
+
+        assert load_started.wait(timeout=1)
+        assert not load_finished.is_set()
+        qtbot.waitUntil(load_finished.is_set, timeout=1000)
+        assert heartbeat
+        qtbot.waitUntil(
+            lambda: view.side_content_widget.played_spin_box.value() == 5,
+            timeout=1000,
+        )
+        assert view.side_content_widget.played_spin_box.value() == 5
+
+    def test_play_history_save_does_not_block_the_gui_thread(self, qtbot):
+        save_started = threading.Event()
+        save_finished = threading.Event()
+
+        def delayed_save(_path, _qty_played):
+            save_started.set()
+            time.sleep(0.15)
+            save_finished.set()
+            return True
+
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.return_value = PlayHistory(3, date(2022, 8, 9))
+        history.set_qty_played.side_effect = delayed_save
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+        view.set_media_file_path("C:/movies/slow-save.mkv")
+        played_spin_box = view.side_content_widget.played_spin_box
+        qtbot.waitUntil(lambda: played_spin_box.value() == 3, timeout=1000)
+
+        played_spin_box.setValue(4)
+
+        assert save_started.wait(timeout=1)
+        assert not save_finished.is_set()
+        assert not played_spin_box.isEnabled()
+        qtbot.waitUntil(save_finished.is_set, timeout=1000)
+        qtbot.waitUntil(
+            lambda: played_spin_box.isEnabled() and played_spin_box.value() == 4,
+            timeout=1000,
+        )
+
+    def test_stale_play_history_load_cannot_replace_the_current_selection(self, qtbot):
+        first_started = threading.Event()
+        release_first = threading.Event()
+
+        def delayed_history(path):
+            if path.endswith("first.mkv"):
+                first_started.set()
+                release_first.wait(timeout=2)
+                return PlayHistory(11, date(2021, 1, 1))
+            return PlayHistory(22, date(2022, 2, 2))
+
+        history = MagicMock(spec=DbPlayHistory)
+        history.get_history.side_effect = delayed_history
+        view = MediaInfoSideView(
+            MagicMock(spec=NfoParseUtil),
+            MagicMock(spec=StrUtil),
+            MagicMock(),
+            history,
+            lang=LangEn(),
+        )
+        qtbot.addWidget(view)
+
+        view.set_media_file_path("C:/movies/first.mkv")
+        assert first_started.wait(timeout=1)
+        view.set_media_file_path("C:/movies/second.mkv")
+        release_first.set()
+
+        qtbot.waitUntil(
+            lambda: view.side_content_widget.played_spin_box.value() == 22,
+            timeout=1000,
+        )
+        assert view._current_play_history == PlayHistory(22, date(2022, 2, 2))
 
     @pytest.mark.parametrize("raises", [False, True])
     def test_failed_play_count_edit_should_restore_persisted_value(self, qtbot, raises):
@@ -355,12 +460,15 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        played_spin_box = view.side_content_widget.played_spin_box
+        qtbot.waitUntil(lambda: played_spin_box.value() == 3, timeout=1000)
 
-        view.side_content_widget.played_spin_box.setValue(4)
+        played_spin_box.setValue(4)
 
-        assert view.side_content_widget.played_spin_box.value() == 3
-        assert view.side_content_widget.play_history_status_label.text()
-        assert not view.side_content_widget.play_history_status_label.isHidden()
+        qtbot.waitUntil(lambda: played_spin_box.value() == 3, timeout=1000)
+        status = view.side_content_widget.play_history_status_label
+        qtbot.waitUntil(lambda: bool(status.text()), timeout=1000)
+        assert not status.isHidden()
 
     def test_play_count_edit_should_allow_retry_after_save_failure(self, qtbot):
         history = MagicMock(spec=DbPlayHistory)
@@ -375,15 +483,31 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        played_spin_box = view.side_content_widget.played_spin_box
+        status = view.side_content_widget.play_history_status_label
+        qtbot.waitUntil(lambda: played_spin_box.value() == 3, timeout=1000)
 
-        view.side_content_widget.played_spin_box.setValue(4)
-        assert view.side_content_widget.played_spin_box.value() == 3
-        assert view.side_content_widget.play_history_status_label.text()
+        played_spin_box.setValue(4)
+        qtbot.waitUntil(
+            lambda: (
+                played_spin_box.isEnabled()
+                and played_spin_box.value() == 3
+                and bool(status.text())
+            ),
+            timeout=1000,
+        )
 
-        view.side_content_widget.played_spin_box.setValue(5)
+        played_spin_box.setValue(5)
 
-        assert view.side_content_widget.played_spin_box.value() == 5
-        assert not view.side_content_widget.play_history_status_label.isVisible()
+        qtbot.waitUntil(
+            lambda: (
+                history.set_qty_played.call_count == 2
+                and played_spin_box.isEnabled()
+                and played_spin_box.value() == 5
+                and not status.text()
+            ),
+            timeout=1000,
+        )
         assert [call.args[1] for call in history.set_qty_played.call_args_list] == [
             4,
             5,
@@ -408,13 +532,16 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        date_edit = view.side_content_widget.last_played_date_edit
+        status = view.side_content_widget.play_history_status_label
+        qtbot.waitUntil(lambda: date_edit.date() == QDate(2022, 8, 9), timeout=1000)
 
-        view.side_content_widget.last_played_date_edit.setDate(QDate(2023, 1, 2))
+        date_edit.setDate(QDate(2023, 1, 2))
 
-        assert view.side_content_widget.last_played_date_edit.date() == QDate(
-            2022, 8, 9
+        qtbot.waitUntil(
+            lambda: date_edit.date() == QDate(2022, 8, 9) and bool(status.text()),
+            timeout=1000,
         )
-        assert view.side_content_widget.play_history_status_label.text()
 
     def test_play_history_load_exception_should_disable_controls_and_report(
         self, qtbot
@@ -433,7 +560,10 @@ class TestMediaInfoSideView:
         view.set_media_file_path("C:/movies/film.mkv")
 
         assert not view.side_content_widget.played_spin_box.isEnabled()
-        assert view.side_content_widget.play_history_status_label.text()
+        qtbot.waitUntil(
+            lambda: bool(view.side_content_widget.play_history_status_label.text()),
+            timeout=1000,
+        )
 
     def test_media_tags_load_add_and_save(self, qtbot, monkeypatch):
         class TagState(QObject):
@@ -449,6 +579,10 @@ class TestMediaInfoSideView:
 
             def add_tag(self, tag):
                 self.tags.append({"tag": tag, "color": "#808080"})
+                self.tags_changed.emit()
+
+            def set_tags(self, tags):
+                self.tags = tags
                 self.tags_changed.emit()
 
         tag_state = TagState()
@@ -469,21 +603,22 @@ class TestMediaInfoSideView:
         ]
         tag_store.get_tag_counts.return_value = {"favorite": 2, "comedy": 1}
 
-        def add_catalog_tag(tag):
+        def add_catalog_tag(tag, _color, *, publish_state):
+            assert publish_state is False
             tag_state.tags.append({"tag": tag, "color": "#808080"})
             tag_store.list_tags.return_value = list(tag_state.tags)
-            tag_state.tags_changed.emit()
             return True
 
-        def set_tag_color(tag, color):
+        def set_tag_color(tag, color, *, publish_state):
+            assert publish_state is False
             for item in tag_state.tags:
                 if item["tag"].casefold() == tag.casefold():
                     item["color"] = color
             tag_store.list_tags.return_value = list(tag_state.tags)
-            tag_state.tags_changed.emit()
             return True
 
-        def update_catalog_tag(old_tag, new_tag, color):
+        def update_catalog_tag(old_tag, new_tag, color, *, publish_state):
+            assert publish_state is False
             for item in tag_state.tags:
                 if item["tag"].casefold() == old_tag.casefold():
                     item.update(tag=new_tag, color=color)
@@ -492,7 +627,6 @@ class TestMediaInfoSideView:
                 for item in current_media_tags
             ]
             tag_store.list_tags.return_value = list(tag_state.tags)
-            tag_state.tags_changed.emit()
             return True
 
         tag_store.add_catalog_tag.side_effect = add_catalog_tag
@@ -510,6 +644,12 @@ class TestMediaInfoSideView:
 
         view.set_media_file_path("C:/movies/film.mkv")
         tag_widget = view.side_content_widget.tag_cloud_widget
+        qtbot.waitUntil(
+            lambda: (
+                tag_widget.tags == ["Favorite"] and tag_widget.add_button.isEnabled()
+            ),
+            timeout=1000,
+        )
         assert tag_widget.tags == ["Favorite"]
         assert tag_widget.add_button.isEnabled()
         assert tag_widget.tags_layout.count() == 1
@@ -542,10 +682,17 @@ class TestMediaInfoSideView:
         assert not color_button.icon().isNull()
         assert "#00ff00" in color_button.styleSheet()
         color_button.click()
-        tag_store.set_tag_color.assert_any_call("Comedy", "#112233")
+        qtbot.waitUntil(
+            lambda: tag_widget._tag_colors.get("comedy") == "#112233",
+            timeout=1000,
+        )
+        tag_store.set_tag_color.assert_any_call(
+            "Comedy", "#112233", publish_state=False
+        )
         tag_button = cloud._tag_widgets[0][1].findChild(QToolButton)
         assert tag_button is not None
         tag_button.click()
+        qtbot.waitUntil(lambda: tag_widget.tags == ["Favorite", "Comedy"], timeout=1000)
         assert tag_store.set_tags.call_args.args == (
             "C:/movies/film.mkv",
             ["Favorite", "Comedy"],
@@ -565,7 +712,13 @@ class TestMediaInfoSideView:
             lambda *_args: QColor("#334455"),
         )
         assigned_color_button.click()
-        tag_store.set_tag_color.assert_any_call("Comedy", "#334455")
+        qtbot.waitUntil(
+            lambda: tag_widget._tag_colors.get("comedy") == "#334455",
+            timeout=1000,
+        )
+        tag_store.set_tag_color.assert_any_call(
+            "Comedy", "#334455", publish_state=False
+        )
 
         remove_button = next(
             button
@@ -575,6 +728,7 @@ class TestMediaInfoSideView:
         assert not remove_button.icon().isNull()
         remove_button._unlock()
         remove_button.click()
+        qtbot.waitUntil(lambda: tag_widget.tags == ["Favorite"], timeout=1000)
         assert tag_store.set_tags.call_args.args == (
             "C:/movies/film.mkv",
             ["Favorite"],
@@ -589,6 +743,7 @@ class TestMediaInfoSideView:
         tag_button = cloud._tag_widgets[0][1].findChild(QToolButton)
         assert tag_button is not None
         tag_button.click()
+        qtbot.waitUntil(lambda: tag_widget.tags == ["Favorite", "Comedy"], timeout=1000)
         tag_widget.add_button.click()
         assert tag_widget._new_tag_edit is not None
         tag_widget._new_tag_edit.setText("New")
@@ -597,8 +752,12 @@ class TestMediaInfoSideView:
             for button in popup.findChildren(QPushButton)
             if button.text() == "Create and Add"
         ).click()
+        qtbot.waitUntil(
+            lambda: tag_widget.tags == ["Favorite", "Comedy", "New"], timeout=1000
+        )
 
-        assert tag_store.add_catalog_tag.call_args.args == ("New",)
+        assert tag_store.add_catalog_tag.call_args.args == ("New", "#808080")
+        assert tag_store.add_catalog_tag.call_args.kwargs == {"publish_state": False}
         assert tag_store.set_tags.call_args.args == (
             "C:/movies/film.mkv",
             ["Favorite", "Comedy", "New"],
@@ -633,6 +792,9 @@ class TestMediaInfoSideView:
         popup_save = popup.findChild(QToolButton, "save_popup_assigned_tag")
         assert popup_save is not None
         popup_save.click()
+        qtbot.waitUntil(
+            lambda: tag_widget.tags == ["Loved", "Comedy", "New"], timeout=1000
+        )
         assert tag_store.update_catalog_tag.call_args.args == (
             "Favorite",
             "Loved",
@@ -640,7 +802,9 @@ class TestMediaInfoSideView:
         )
         assert tag_widget.tags == ["Loved", "Comedy", "New"]
         assert current_media_tags == tag_widget.tags
-        tag_store.update_catalog_tag.assert_called_with("Favorite", "Loved", "#808080")
+        tag_store.update_catalog_tag.assert_called_with(
+            "Favorite", "Loved", "#808080", publish_state=False
+        )
 
     def test_last_played_calendar_defaults_to_today_when_unset(self, qtbot):
         from MyVideoExplorer.media_info_side.media_info_side_content_widget import (
@@ -689,11 +853,12 @@ class TestMediaInfoSideView:
 
         # A missing row is different from an indexed row with no assigned tags.
         view.set_media_file_path("C:/movies/untagged.mkv")
+        qtbot.waitUntil(lambda: tag_store.get_tags.call_count == 1, timeout=1000)
         assert not tag_widget.add_button.isEnabled()
 
         tag_store.get_tags.return_value = []
         view.set_media_file_path("C:/movies/indexed-untagged.mkv")
-        assert tag_widget.add_button.isEnabled()
+        qtbot.waitUntil(lambda: tag_widget.add_button.isEnabled(), timeout=1000)
 
         # When selection is cleared
         view.set_media_file_path(None)
@@ -714,6 +879,10 @@ class TestMediaInfoSideView:
         view.set_media_file_path("C:/movies/film.mkv")
 
         tag_widget = view.side_content_widget.tag_cloud_widget
+        qtbot.waitUntil(
+            lambda: bool(view.side_content_widget.tag_status_label.text()),
+            timeout=1000,
+        )
         assert not tag_widget.add_button.isEnabled()
         assert view.side_content_widget.tag_status_label.text()
 
@@ -739,9 +908,17 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        qtbot.waitUntil(
+            lambda: view.side_content_widget.tag_cloud_widget.tags == ["Favorite"],
+            timeout=1000,
+        )
 
         view.side_content_widget.tag_cloud_widget.tag_added.emit("Comedy")
 
+        qtbot.waitUntil(
+            lambda: bool(view.side_content_widget.tag_status_label.text()),
+            timeout=1000,
+        )
         assert view.side_content_widget.tag_cloud_widget.tags == ["Favorite"]
         assert view.side_content_widget.tag_status_label.text()
 
@@ -763,6 +940,10 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        qtbot.waitUntil(
+            lambda: view.side_content_widget.tag_cloud_widget.tags == ["Favorite"],
+            timeout=1000,
+        )
         tag_widget = view.side_content_widget.tag_cloud_widget
         tag_widget._show_tag_cloud()
         popup = tag_widget._popup
@@ -775,6 +956,7 @@ class TestMediaInfoSideView:
         assert comedy_button is not None
         comedy_button.click()
 
+        qtbot.waitUntil(lambda: bool(popup.operation_status_label.text()), timeout=1000)
         assert tag_widget.tags == ["Favorite"]
         assert popup.isVisible()
         assert popup.operation_status_label.isVisible()
@@ -782,6 +964,7 @@ class TestMediaInfoSideView:
 
         comedy_button.click()
 
+        qtbot.waitUntil(lambda: tag_widget.tags == ["Favorite", "Comedy"], timeout=1000)
         assert tag_widget.tags == ["Favorite", "Comedy"]
         assert not popup.isVisible()
 
@@ -824,8 +1007,19 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        qtbot.waitUntil(
+            lambda: (
+                view.side_content_widget.tag_cloud_widget.tags == ["Favorite", "Comedy"]
+            ),
+            timeout=1000,
+        )
 
         view._remove_media_tag("Comedy")
+
+        qtbot.waitUntil(
+            lambda: bool(view.side_content_widget.tag_status_label.text()),
+            timeout=1000,
+        )
 
         assert view.side_content_widget.tag_cloud_widget.tags == [
             "Favorite",
@@ -847,12 +1041,17 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/indexed.mkv")
+        qtbot.waitUntil(
+            lambda: view.side_content_widget.tag_cloud_widget.tags == ["Favorite"],
+            timeout=1000,
+        )
         tag_widget = view.side_content_widget.tag_cloud_widget
         tag_widget._show_tag_cloud()
         assert tag_widget._popup is not None and tag_widget._popup.isVisible()
 
         tag_store.get_tags.return_value = None
         view.set_media_file_path("C:/movies/unindexed.mkv")
+        qtbot.waitUntil(lambda: not tag_widget.add_button.isEnabled(), timeout=1000)
 
         assert tag_widget._popup is not None and not tag_widget._popup.isVisible()
         assert tag_widget.tags == []
@@ -874,11 +1073,18 @@ class TestMediaInfoSideView:
         )
         qtbot.addWidget(view)
         view.set_media_file_path("C:/movies/film.mkv")
+        qtbot.waitUntil(
+            lambda: view.side_content_widget.tag_cloud_widget.tags == ["Favorite"],
+            timeout=1000,
+        )
         assert view.side_content_widget.tag_cloud_widget.tags == ["Favorite"]
 
         tag_store.get_tags.return_value = None
         view._refresh_current_media_tags()
 
+        qtbot.waitUntil(
+            lambda: not view.side_content_widget.tag_cloud_widget.tags, timeout=1000
+        )
         assert view.side_content_widget.tag_cloud_widget.tags == []
         assert not view.side_content_widget.tag_cloud_widget.add_button.isEnabled()
 

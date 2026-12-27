@@ -220,6 +220,52 @@ def test_manual_filter_refresh_preserves_order_and_appends_new_matches(tmp_path)
         ).fetchall() == [(1,), (2,)]
 
 
+def test_filter_export_snapshot_captures_filters_groups_and_manual_order(tmp_path):
+    store = _create_manual_filter_store(tmp_path)
+    group_id = store.create_group("Playlists")
+    store.save_filter(
+        "Manual",
+        [{"filter": "title", "value": "group"}],
+        sort_option="manual",
+        manual_items=[
+            {
+                "media_folder": "/media/a",
+                "media_id": 102,
+                "rel_path": "Group/Beta.mp4",
+            },
+            {
+                "media_folder": "/media/a",
+                "media_id": 101,
+                "rel_path": "Group/Alpha.mp4",
+            },
+        ],
+        group_id=group_id,
+        is_visible=False,
+    )
+    store.save_filter("System", [], is_system=True)
+
+    snapshot = store.get_export_snapshot()
+
+    assert (group_id, "Playlists", False) in snapshot.groups
+    assert {name for _, name, is_system in snapshot.groups if is_system} == {
+        "Edited Recently",
+        "Favorites",
+        "Watchlist",
+    }
+    assert [item.name for item in snapshot.filters] == ["Manual", "System"]
+    manual = snapshot.filters[0]
+    assert manual.group_name == "Playlists"
+    assert manual.is_visible is False
+    assert manual.criteria_json == '[{"filter":"title","value":"group"}]'
+    assert manual.manual_items == (
+        ("/media/a", "Group/Beta.mp4"),
+        ("/media/a", "Group/Alpha.mp4"),
+    )
+
+    store.rename_group(group_id, "Renamed")
+    assert (group_id, "Playlists", False) in snapshot.groups
+
+
 def test_scan_marks_only_missing_manual_rows_and_refresh_removes_them(tmp_path):
     store = _create_manual_filter_store(tmp_path)
     store.save_filter(

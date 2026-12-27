@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from MyVideoExplorer.image_list.image_preview_widget import ImagePreviewWidget
@@ -31,6 +31,19 @@ class TestImagePreviewWidget:
         widget.load_pixmap("non_existent_file.jpg")
         widget.load_pixmap(None)
         assert widget._pixmap is None
+
+    def test_load_qimage_should_create_gui_pixmap_and_start_resize(self, qtbot):
+        widget = ImagePreviewWidget(MagicMock())
+        qtbot.addWidget(widget)
+        image = QImage(20, 10, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.red)
+
+        widget.load_qimage(image)
+
+        assert widget._pixmap is not None
+        assert widget._pixmap.size().width() == 20
+        assert widget._pixmap.size().height() == 10
+        assert widget.timer.isActive()
 
     def test_show_loading_state(self, app):
         log_util = MagicMock()

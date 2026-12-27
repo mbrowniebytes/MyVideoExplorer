@@ -36,6 +36,7 @@ Python 3.15 · PySide6 6.12 · DuckDB · pytest/pytest-qt · Ruff · ty
 ## Conventions
 
 - One primary class per snake-case module; don't create `__init__.py` files.
+- Intentional exception: `LangEn` centralizes feature-grouped English strings because English is the only supported language; preserve its nested `LangEn.ui.<feature>` attribute contract.
 - Start Python modules with `from __future__ import annotations`; use complete built-in type hints and follow Ruff/ty.
 - Use `pathlib.Path`; format application, filesystem, UI, and DB paths with `/` on every OS.
 - Parameterize DuckDB queries and keep SQL in DB-domain modules. Use `FileUtil.get_resource_path()` for bundled assets and migration/default resources.

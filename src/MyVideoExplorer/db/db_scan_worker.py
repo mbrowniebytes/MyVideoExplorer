@@ -11,6 +11,7 @@ from PySide6.QtCore import QThread, Signal
 from MyVideoExplorer.app.app_environment import IS_DEVELOPMENT
 from MyVideoExplorer.db.db_backup import backup_database
 from MyVideoExplorer.db.db_scan import DbScanUtil
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.lang.lang_loader import LangLoader
 from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
@@ -33,12 +34,14 @@ class ScanWorker(QThread):
         file_util: FileUtil,
         nfo_util: NfoParseUtil,
         scan_new_only: bool = False,
+        db_service: MediaDatabaseService | None = None,
     ):
         super().__init__()
         self.media_config = media_config
         self.file_util = file_util
         self.nfo_util = nfo_util
         self.scan_new_only = scan_new_only
+        self.db_service = db_service
         self.lang = LangLoader.get_lang("en")
 
     @staticmethod
@@ -199,7 +202,15 @@ class ScanWorker(QThread):
                 )
 
             if db_util is None:
-                db_util = DbScanUtil(db_path, self.file_util.path_utils)
+                db_util = (
+                    DbScanUtil(
+                        db_path,
+                        self.file_util.path_utils,
+                        db_service=self.db_service,
+                    )
+                    if self.db_service is not None
+                    else DbScanUtil(db_path, self.file_util.path_utils)
+                )
             db_util.save_media(
                 new_results,
                 media_path,

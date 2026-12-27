@@ -33,6 +33,7 @@ from MyVideoExplorer.app.app_version import (
     format_version_for_display,
 )
 from MyVideoExplorer.compare.compare_tab import CompareTab
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.export_schemas import MediaExportPayload
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
@@ -72,11 +73,13 @@ class SettingsMediaTab(SettingsBaseTab):
         file_util: FileUtil,
         lang: LangEn,
         parent: QWidget | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         super().__init__(log_util, parent)
         self.state = state
         self.file_util = file_util
         self.lang = lang
+        self.db_service = db_service
         self.nfo_util = NfoParseUtil(file_util, log_util)
         self.media_configs = deepcopy(self.state.media_configs)
         self._db_enabled_draft = bool(self.state.db_enabled())
@@ -133,7 +136,13 @@ class SettingsMediaTab(SettingsBaseTab):
         self.tab_widget.addTab(self.media_tab, "Media")
 
         # Meta sub-tab (new ffmpeg scan config)
-        self.meta_tab = SettingsMetaTab(self.state, log_util, file_util, self.lang)
+        self.meta_tab = SettingsMetaTab(
+            self.state,
+            log_util,
+            file_util,
+            self.lang,
+            db_service=self.db_service,
+        )
         self.meta_tab.scan_activity_changed.connect(
             lambda _active: self._on_media_scan_state_changed()
         )
@@ -613,6 +622,7 @@ class SettingsMediaTab(SettingsBaseTab):
                 scan_new_only=lambda: (
                     self._scan_media_option_draft == SCAN_MEDIA_OPTION_NEW_ONLY
                 ),
+                db_service=self.db_service,
             )
             browser.config_changed.connect(self._on_config_changed)
             browser.remove_requested.connect(self._remove_folder)

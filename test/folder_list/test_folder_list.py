@@ -387,7 +387,9 @@ class TestFolderList:
         )
         assert folder_list._active_root_validation is None
 
-    def test_refresh_with_only_invalid_roots_should_show_no_media_state(self, folder_list):
+    def test_refresh_with_only_invalid_roots_should_show_no_media_state(
+        self, folder_list
+    ):
         def invalid_roots(paths, on_complete=None, **_callbacks):
             if on_complete is not None:
                 on_complete(MediaRootValidationResult((), tuple(paths), ()))
@@ -405,9 +407,7 @@ class TestFolderList:
     def test_root_validation_failure_should_show_scan_error(self, folder_list):
         pending_errors = []
 
-        def defer_validation(
-            _paths, on_error=None, **_callbacks
-        ):
+        def defer_validation(_paths, on_error=None, **_callbacks):
             pending_errors.append(on_error)
             return MagicMock()
 

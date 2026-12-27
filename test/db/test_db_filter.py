@@ -233,6 +233,22 @@ def test_matching_videos_should_sort_by_path_after_query(test_media_db):
     ]
 
 
+@pytest.mark.parametrize("query", ["folder_counts", "matching_videos"])
+def test_media_queries_should_reuse_existing_writable_database_configuration(
+    test_media_db, query
+):
+    settings = MagicMock()
+    settings.media_configs = [{"path": "/media/movies", "label": "test"}]
+    settings.get_db_path.return_value = str(test_media_db)
+    db_filter = DbFilter(settings)
+
+    with duckdb.connect(test_media_db.as_posix()):
+        if query == "folder_counts":
+            assert db_filter.count_filtered_media_folders([])
+        else:
+            assert len(db_filter.matching_videos([])) == 3
+
+
 def test_matching_videos_should_scope_records_to_configured_root(test_media_db):
     with duckdb.connect(test_media_db.as_posix()) as connection:
         connection.execute(

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
+from PySide6.QtCore import QTimer
 
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.image_list.image_list import ImageList
@@ -45,6 +47,17 @@ class TestImageList:
         assert image_list.selected_image_index == -1
         assert image_list.images == []
 
+    def test_build_with_media_folder_should_not_show_loading_text(
+        self, image_list, tmp_path
+    ):
+        image_list.settings.settings_data_model.media_configs = [
+            {"path": str(tmp_path)}
+        ]
+
+        image_list.build()
+
+        image_list.image_list_view.show_loading_state.assert_not_called()
+
     def test_update_image_from_folder_should_load_images_and_poster(
         self, image_list, tmp_path, qtbot
     ):
@@ -61,8 +74,10 @@ class TestImageList:
 
         assert image_list.images == ["img1.jpg", "img2.jpg"]
         assert image_list.selected_image_path == "img1.jpg"
-        image_list.image_list_view.load_pixmap.assert_called_with("img1.jpg")
+        image_list.image_list_view.load_qimage.assert_called_with("img1.jpg", None)
         image_list.nfo_parse_util.parse_nfo_folder.assert_called_with(str(tmp_path))
+        image_list.image_list_view.show_loading_state.assert_not_called()
+        image_list.image_list_view.build_nfo.assert_called_with({})
 
     def test_update_image_from_missing_folder_should_show_rescan_message(
         self, image_list, monkeypatch
@@ -206,9 +221,9 @@ class TestImageList:
             timeout=2000,
         )
 
-        image_list.file_util.get_images_from_folder.assert_called_once_with(
-            "/media/movie"
-        )
+        image_scan_call = image_list.file_util.get_images_from_folder.call_args
+        assert image_scan_call.args == ("/media/movie",)
+        assert callable(image_scan_call.kwargs["cancellation_probe"])
 
     def test_forced_same_folder_refresh_should_preserve_or_replace_removed_selection(
         self, image_list, monkeypatch, qtbot
@@ -271,8 +286,8 @@ class TestImageList:
         )
 
         assert image_list.selected_image_index == 1
-        image_list.image_list_view.load_pixmap.assert_called_with(
-            str(image_path.resolve())
+        image_list.image_list_view.load_qimage.assert_called_with(
+            str(image_path.resolve()), None
         )
 
     def test_set_selected_image_should_clear_on_empty_path(self, image_list):
@@ -287,7 +302,7 @@ class TestImageList:
         scan_started = threading.Event()
         finish_scan = threading.Event()
 
-        def get_images_from_folder(_folder_path):
+        def get_images_from_folder(_folder_path, cancellation_probe=None):
             scan_started.set()
             assert finish_scan.wait(timeout=2)
             return ["stale.jpg"], ""
@@ -304,6 +319,51 @@ class TestImageList:
         assert image_list.images == []
         assert image_list.selected_image_index == -1
         assert image_list.selected_image_path == ""
+
+    def test_nfo_processing_should_leave_gui_heartbeat_responsive(
+        self, image_list, monkeypatch, tmp_path, qtbot
+    ):
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", lambda _path: True)
+        image_list.file_util.get_images_from_folder.return_value = (
+            ["poster.jpg"],
+            "poster.jpg",
+        )
+        parse_started = threading.Event()
+        release_parse = threading.Event()
+        parse_times = []
+
+        def delayed_parse(_folder_path):
+            parse_times.append(("start", time.perf_counter()))
+            parse_started.set()
+            assert release_parse.wait(timeout=2)
+            parse_times.append(("finish", time.perf_counter()))
+            return {"title": "Responsive Movie"}
+
+        image_list.nfo_parse_util.parse_nfo_folder.side_effect = delayed_parse
+        heartbeat_times = []
+        heartbeat_timer = QTimer(image_list)
+        heartbeat_timer.timeout.connect(
+            lambda: heartbeat_times.append(time.perf_counter())
+        )
+        heartbeat_timer.start(1)
+        release_timer = threading.Timer(0.2, release_parse.set)
+        release_timer.start()
+
+        try:
+            image_list.update_image_from_folder(str(tmp_path))
+            qtbot.waitUntil(parse_started.is_set, timeout=2000)
+            qtbot.waitUntil(release_parse.is_set, timeout=2000)
+            qtbot.waitUntil(lambda: not image_list._retained_image_scans, timeout=2000)
+        finally:
+            release_parse.set()
+            release_timer.join()
+            heartbeat_timer.stop()
+
+        started_at = parse_times[0][1]
+        finished_at = parse_times[1][1]
+        assert any(
+            started_at < heartbeat < finished_at for heartbeat in heartbeat_times
+        )
 
     def test_failed_scan_should_clear_previous_image_model(
         self, image_list, monkeypatch, qtbot

@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Signal, Slot
 
 from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
 from MyVideoExplorer.compare.quality_comparison import DEFAULT_QUALITY_WEIGHTS
@@ -21,6 +21,9 @@ from MyVideoExplorer.settings import settings_state_helpers
 from MyVideoExplorer.settings.settings_filter_import import (
     load_playlists_from_json,
     migrate_legacy_filters,
+)
+from MyVideoExplorer.settings.settings_filter_import_worker import (
+    FilterImportResult,
 )
 from MyVideoExplorer.settings.settings_media_db import (
     get_db_path,
@@ -632,6 +635,12 @@ class SettingsState(QObject):
             is_visible=is_visible,
         )
         self.saved_filters = self.filter_store.list_filters()
+        self._record_filters_changed()
+
+    @Slot(object)
+    def publish_filter_import_result(self, result: FilterImportResult) -> None:
+        """Publish a worker-built filter snapshot on the settings-state thread."""
+        self.saved_filters = list(result.saved_filters)
         self._record_filters_changed()
 
     def delete_filter(self, name: str) -> None:

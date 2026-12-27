@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.db.db_scan_worker import ScanWorker
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.lang.lang_loader import LangLoader
 from MyVideoExplorer.settings.settings_media_db import rename_media_database_file
 from MyVideoExplorer.settings.settings_media_stats_worker import (
@@ -59,6 +60,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         scan_timeout_seconds: Callable[[], int] | None = None,
         validate_media_configs: Callable[[], list[str]] | None = None,
         scan_new_only: Callable[[], bool] | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -68,6 +70,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
         self.get_db_path_callback = get_db_path_callback
         self.file_util = file_util
         self.nfo_util = nfo_util
+        self.db_service = db_service
         self.scan_timeout_seconds = scan_timeout_seconds or (
             lambda: self.SCAN_STALL_TIMEOUT_MS // 1000
         )
@@ -471,7 +474,10 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             return
 
         worker = SettingsMediaStatsWorker(
-            str(db_path), str(media_config.get("path", "")), generation
+            str(db_path),
+            str(media_config.get("path", "")),
+            generation,
+            db_service=self.db_service,
         )
         self._stats_worker = worker
         retain_background_worker(worker)
@@ -620,6 +626,7 @@ class SettingsMediaFolderBrowserSection(QFrame, ThemableMixin):
             self.file_util,
             self.nfo_util,
             scan_new_only=self.scan_new_only(),
+            db_service=self.db_service,
         )
         retain_background_worker(self.worker)
         self._scan_active = True

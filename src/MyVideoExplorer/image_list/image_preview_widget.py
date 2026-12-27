@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from MyVideoExplorer.image_list.image_label import ImageLabel
@@ -55,22 +55,37 @@ class ImagePreviewWidget(QWidget, ThemableMixin):
                 self._reset_preview()
                 return
 
-            self._pixmap = QPixmap(image_path)
-            if self._pixmap.isNull():
-                self._pixmap = None
-                self.image_label.setPixmap(QPixmap())
-                self.image_label.setStyleSheet(APP_THEME.label_qss())
-                self.image_label.setText(self.strings.no_image_found)
-                return
-
-            self.image_label.setStyleSheet(APP_THEME.label_qss())
-            self.image_label.setPixmap(QPixmap())
-            self.image_label.setText("")
-            self.resize_pixmap()
+            self._load_qimage(QImage(image_path))
         except Exception as e:
             if self.log_util:
                 self.log_util.error(f"Error in load_pixmap: {e!s}")
             raise
+
+    def load_qimage(self, image: QImage | None) -> None:
+        try:
+            self.timer.stop()
+            if image is None:
+                self._reset_preview()
+                return
+            self._load_qimage(image)
+        except Exception as e:
+            if self.log_util:
+                self.log_util.error(f"Error in load_qimage: {e!s}")
+            raise
+
+    def _load_qimage(self, image: QImage) -> None:
+        self._pixmap = QPixmap.fromImage(image)
+        if self._pixmap.isNull():
+            self._pixmap = None
+            self.image_label.setPixmap(QPixmap())
+            self.image_label.setStyleSheet(APP_THEME.label_qss())
+            self.image_label.setText(self.strings.no_image_found)
+            return
+
+        self.image_label.setStyleSheet(APP_THEME.label_qss())
+        self.image_label.setPixmap(QPixmap())
+        self.image_label.setText("")
+        self.resize_pixmap()
 
     def _reset_preview(self) -> None:
         self.timer.stop()

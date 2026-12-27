@@ -10,6 +10,7 @@ import duckdb
 from PySide6.QtCore import QModelIndex, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QFont, QStandardItemModel
 from PySide6.QtWidgets import (
+    QDialog,
     QFileDialog,
     QGridLayout,
     QGroupBox,
@@ -31,12 +32,6 @@ from MyVideoExplorer.app.app_signals_model import (
     FilterSavePayload,
     SignalPayload,
 )
-from MyVideoExplorer.app.app_version import (
-    __version__ as app_version,
-)
-from MyVideoExplorer.app.app_version import (
-    format_version_for_display,
-)
 from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
@@ -48,10 +43,17 @@ from MyVideoExplorer.settings.filter_refresh_worker import FilterRefreshWorker
 from MyVideoExplorer.settings.filter_scan_worker import FilterScanWorker
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.settings.settings_export import SettingsExportWorker
+from MyVideoExplorer.settings.settings_filter_export_snapshot_worker import (
+    SettingsFilterExportSnapshotWorker,
+)
 from MyVideoExplorer.settings.settings_filter_groups_dialog import (
     SettingsFilterGroupsDialog,
 )
 from MyVideoExplorer.settings.settings_filter_header import SettingsFilterHeader
+from MyVideoExplorer.settings.settings_filter_import_worker import (
+    FilterImportResult,
+    SettingsFilterImportWorker,
+)
 from MyVideoExplorer.settings.settings_import import SettingsImportWorker
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_worker_lifecycle import (
@@ -134,15 +136,23 @@ class SettingsFilterTab(SettingsBaseTab):
         self._pending_refreshes: list[tuple[list[str], bool]] = []
         self._scan_workers: set[FilterScanWorker] = set()
         self._export_worker: SettingsExportWorker | None = None
+        self._export_snapshot_worker: SettingsFilterExportSnapshotWorker | None = None
+        self._export_destination_path: Path | None = None
         self._import_worker: SettingsImportWorker | None = None
+        self._filter_import_worker: SettingsFilterImportWorker | None = None
         self._export_btn: ActionButton
         self._import_btn: ActionButton
+        self._add_filter_btn: ActionButton
+        self._groups_btn: ActionButton
         self._worker_is_bulk = False
         self._progress_index = 0
         self._busy_filter_name: str | None = None
         self._refresh_errors: list[str] = []
         self._refresh_succeeded = False
-        self._import_result: tuple[int, list[str]] | None = None
+        self._import_result: FilterImportResult | None = None
+        self._import_parse_finished = False
+        self._import_persistence_finished = False
+        self._import_persistence_error: str | None = None
         self._filtered_filters: list[SavedFilterRecord] = []
         # Keeps the non-blocking dialog alive while it is open
         self._active_dialog: FilterCriteriaDialog | None = None
@@ -229,22 +239,22 @@ class SettingsFilterTab(SettingsBaseTab):
         search_row.addWidget(refresh_controls)
 
         # Add filter button
-        add_btn = ActionButton(
+        self._add_filter_btn = ActionButton(
             self,
             icon_name="fa6s.circle-plus",
             tooltip=self.lang.ui.settings.filter.add_filter_tooltip,
         )
-        add_btn.clicked.connect(self.open_add_filter)
-        search_row.addWidget(add_btn)
+        self._add_filter_btn.clicked.connect(self.open_add_filter)
+        search_row.addWidget(self._add_filter_btn)
 
         # Filter Groups management button
-        groups_btn = ActionButton(
+        self._groups_btn = ActionButton(
             self,
             icon_name="fa6s.folder-tree",
             tooltip=self.lang.ui.settings.filter.manage_groups_tooltip,
         )
-        groups_btn.clicked.connect(self.open_groups_dialog)
-        search_row.addWidget(groups_btn)
+        self._groups_btn.clicked.connect(self.open_groups_dialog)
+        search_row.addWidget(self._groups_btn)
 
         # Export filters button
         self._export_btn = ActionButton(
@@ -1340,7 +1350,21 @@ class SettingsFilterTab(SettingsBaseTab):
         if not file_path:
             return
         self._set_export_import_enabled(False)
-        worker = SettingsExportWorker(self._build_export_data(), Path(file_path))
+        self._export_destination_path = Path(file_path)
+        worker = SettingsFilterExportSnapshotWorker(self.state.filter_store)
+        self._export_snapshot_worker = worker
+        retain_background_worker(worker)
+        worker.completed.connect(self._on_export_snapshot_ready)
+        worker.cancelled.connect(self._on_export_snapshot_cancelled)
+        worker.failed.connect(self._on_export_snapshot_failed)
+        worker.start()
+
+    def _on_export_snapshot_ready(self, payload: dict[str, Any]) -> None:
+        self._export_snapshot_worker = None
+        if self._export_destination_path is None:
+            self._set_export_import_enabled(True)
+            return
+        worker = SettingsExportWorker(payload, self._export_destination_path)
         self._export_worker = worker
         retain_background_worker(worker)
         worker.progress.connect(self._on_export_progress)
@@ -1349,45 +1373,18 @@ class SettingsFilterTab(SettingsBaseTab):
         worker.failed.connect(self._on_export_failed)
         worker.start()
 
-    def _build_export_data(self) -> dict[str, Any]:
-        """Build the JSON payload for export, excluding system entries and internal fields."""
-        filters = self.state.filter_store.list_filters()
-        groups = self.state.filter_store.list_groups()
+    def _on_export_snapshot_failed(self, error_msg: str) -> None:
+        self._export_snapshot_worker = None
+        self._export_destination_path = None
+        self._bulk_progress_bar.hide()
+        self._set_export_import_enabled(True)
+        QMessageBox.critical(
+            self, self.lang.ui.settings.filter.export_failed, error_msg
+        )
 
-        export_groups = [
-            {"group_id": g["group_id"], "name": g["name"]}
-            for g in groups
-            if not g["is_system"]
-        ]
-
-        export_filters = []
-        for f in filters:
-            if f["is_system"]:
-                continue
-            entry: dict[str, Any] = {
-                "name": f["name"],
-                "filters": f["filters"],
-                "sort_option": f["sort_option"],
-                "group_name": f.get("group_name") or "",
-                "is_visible": f["is_visible"],
-            }
-            if f["sort_option"] == "manual":
-                manual = self.state.filter_store.get_manual_items(f["name"])
-                entry["manual_items"] = [
-                    {
-                        "order_index": idx,
-                        "media_folder": item["media_folder"],
-                        "rel_path": item["rel_path"],
-                    }
-                    for idx, item in enumerate(manual, start=1)
-                ]
-            export_filters.append(entry)
-
-        return {
-            "app_version": format_version_for_display(app_version),
-            "groups": export_groups,
-            "filters": export_filters,
-        }
+    def _on_export_snapshot_cancelled(self) -> None:
+        self._export_snapshot_worker = None
+        self._on_export_cancelled()
 
     def _on_export_progress(self, current: int, total: int, label: str) -> None:
         if self._bulk_progress_bar is not None:
@@ -1399,6 +1396,7 @@ class SettingsFilterTab(SettingsBaseTab):
         if self._bulk_progress_bar is not None:
             self._bulk_progress_bar.hide()
         self._export_worker = None
+        self._export_destination_path = None
         self._set_export_import_enabled(True)
         QMessageBox.information(
             self,
@@ -1410,6 +1408,7 @@ class SettingsFilterTab(SettingsBaseTab):
         if self._bulk_progress_bar is not None:
             self._bulk_progress_bar.hide()
         self._export_worker = None
+        self._export_destination_path = None
         self._set_export_import_enabled(True)
         QMessageBox.critical(
             self, self.lang.ui.settings.filter.export_failed, error_msg
@@ -1419,6 +1418,7 @@ class SettingsFilterTab(SettingsBaseTab):
         if self._bulk_progress_bar is not None:
             self._bulk_progress_bar.hide()
         self._export_worker = None
+        self._export_destination_path = None
         self._set_export_import_enabled(True)
 
     def _on_import_clicked(self) -> None:
@@ -1431,6 +1431,9 @@ class SettingsFilterTab(SettingsBaseTab):
         if not file_path:
             return
         self._import_result = None
+        self._import_parse_finished = False
+        self._import_persistence_finished = False
+        self._import_persistence_error = None
         self._set_export_import_enabled(False)
         worker = SettingsImportWorker(Path(file_path), FilterExportPayload)
         self._import_worker = worker
@@ -1448,92 +1451,71 @@ class SettingsFilterTab(SettingsBaseTab):
         self._bulk_progress_bar.setValue(current)
 
     def _on_import_data_ready(self, data: FilterExportPayload) -> None:
-        """Apply the validated import data to the filter store."""
-        # Build a name -> group_id map for existing groups
-        existing_groups = self.state.filter_store.list_groups()
-        group_map: dict[str, int] = {
-            g["name"].casefold(): g["group_id"] for g in existing_groups
-        }
-        failures: list[str] = []
-
-        # Create missing groups
-        for g in data.groups:
-            gname = g.name.strip()
-            if not gname or gname.casefold() in group_map:
-                continue
-            try:
-                gid = self.state.filter_store.create_group(gname)
-                group_map[gname.casefold()] = gid
-            except Exception as error:
-                logger.exception("Failed to import filter group '%s'", gname)
-                failures.append(f"Group '{gname}': {error}")
-
-        imported = 0
-        with self.state.batch_filter_updates():
-            for f in data.filters:
-                name = f.name.strip()
-                if not name:
-                    failures.append("Unnamed filter: filter name is empty.")
-                    continue
-
-                try:
-                    group_id = None
-                    if f.group_name:
-                        group_id = group_map.get(f.group_name.casefold())
-                        if group_id is None:
-                            raise ValueError(
-                                f"Filter group '{f.group_name}' is unavailable"
-                            )
-
-                    manual_items_dicts: list[dict[str, Any]] | None = None
-                    if f.manual_items is not None:
-                        manual_items_dicts = [
-                            {
-                                "order_index": mi.order_index,
-                                "media_folder": mi.media_folder,
-                                "rel_path": mi.rel_path,
-                            }
-                            for mi in sorted(
-                                f.manual_items, key=lambda item: item.order_index
-                            )
-                        ]
-                        manual_items_dicts = (
-                            self.state.filter_store.resolve_manual_items(
-                                manual_items_dicts
-                            )
-                        )
-                    self.state.save_filter(
-                        name=name,
-                        filter_cfg=f.filters,
-                        sort_option=f.sort_option,
-                        manual_items=manual_items_dicts,
-                        group_id=group_id,
-                        is_visible=f.is_visible,
-                    )
-                    imported += 1
-                except Exception as error:
-                    logger.exception("Failed to import filter '%s'", name)
-                    failures.append(f"{name}: {error}")
-
-        self._import_result = (imported, failures)
-        self._refresh_filter_list()
+        """Persist validated import data on the filter-owned worker."""
+        worker = SettingsFilterImportWorker(self.state.filter_store, data)
+        self._filter_import_worker = worker
+        retain_background_worker(worker)
+        worker.progress.connect(self._on_import_progress)
+        worker.completed.connect(self.state.publish_filter_import_result)
+        worker.completed.connect(self._on_filter_import_completed)
+        worker.failed.connect(self._on_filter_import_failed)
+        worker.start()
 
     def _on_import_finished(self) -> None:
-        self._bulk_progress_bar.hide()
         self._import_worker = None
+        self._import_parse_finished = True
+        if self._filter_import_worker is None:
+            self._import_persistence_finished = True
+        self._finish_import_if_ready()
+
+    def _on_filter_import_completed(self, result: FilterImportResult) -> None:
+        self._import_result = result
+        self._filter_import_worker = None
+        self._import_persistence_finished = True
+        self._finish_import_if_ready()
+
+    def _on_filter_import_failed(self, error_msg: str) -> None:
+        self._filter_import_worker = None
+        self._import_persistence_finished = True
+        self._import_persistence_error = error_msg
+        self._finish_import_if_ready()
+
+    def _finish_import_if_ready(self) -> None:
+        if not self._import_parse_finished or not self._import_persistence_finished:
+            return
+        self._bulk_progress_bar.hide()
         self._set_export_import_enabled(True)
         result = self._import_result
+        error_msg = self._import_persistence_error
         self._import_result = None
-        if result is None:
-            QMessageBox.information(
-                self,
-                self.lang.ui.settings.filter.import_complete,
-                self.lang.ui.settings.filter.import_complete_msg,
+        self._import_persistence_error = None
+        self._import_parse_finished = False
+        self._import_persistence_finished = False
+        if error_msg is not None:
+            QMessageBox.critical(
+                self, self.lang.ui.settings.filter.import_failed, error_msg
             )
             return
+        if result is None:
+            return
 
-        imported, failures = result
+        imported = result.imported_filters
+        failures = result.failures
         filter_word = "filter" if imported == 1 else "filters"
+        if result.cancelled:
+            message = self.lang.ui.settings.filter.import_cancelled_msg.format(
+                imported=imported,
+                filter_word=filter_word,
+                verb="was" if imported == 1 else "were",
+            )
+            if failures:
+                message = f"{message}\n\n" + "\n".join(failures)
+            QMessageBox.warning(
+                self,
+                self.lang.ui.settings.filter.import_partial_title,
+                message,
+            )
+            return
         if failures:
             failure_word = "item" if len(failures) == 1 else "items"
             QMessageBox.warning(
@@ -1558,24 +1540,33 @@ class SettingsFilterTab(SettingsBaseTab):
         )
 
     def _on_import_failed(self, error_msg: str) -> None:
-        self._bulk_progress_bar.hide()
         self._import_worker = None
         self._import_result = None
-        self._set_export_import_enabled(True)
-        QMessageBox.critical(
-            self, self.lang.ui.settings.filter.import_failed, error_msg
-        )
+        self._import_parse_finished = True
+        self._import_persistence_finished = True
+        self._import_persistence_error = error_msg
+        self._finish_import_if_ready()
 
     def _on_import_cancelled(self) -> None:
         if self._bulk_progress_bar is not None:
             self._bulk_progress_bar.hide()
         self._import_worker = None
         self._import_result = None
-        self._set_export_import_enabled(True)
+        self._import_parse_finished = True
+        if self._filter_import_worker is None:
+            self._import_persistence_finished = True
+        self._finish_import_if_ready()
 
     def _set_export_import_enabled(self, enabled: bool) -> None:
         self._export_btn.setEnabled(enabled)
         self._import_btn.setEnabled(enabled)
+        self._add_filter_btn.setEnabled(enabled)
+        self._groups_btn.setEnabled(enabled)
+        self._refresh_all_btn.setEnabled(enabled)
+        self._filter_table_widget.setEnabled(enabled)
+        for dialog in self.findChildren(QDialog):
+            if dialog.isVisible():
+                dialog.setEnabled(enabled)
 
     def apply_theme(self) -> None:
         super().apply_theme()
@@ -1588,7 +1579,9 @@ class SettingsFilterTab(SettingsBaseTab):
         workers = [
             self._active_refresh_worker,
             self._export_worker,
+            self._export_snapshot_worker,
             self._import_worker,
+            self._filter_import_worker,
             *self._scan_workers,
         ]
         for worker in workers:

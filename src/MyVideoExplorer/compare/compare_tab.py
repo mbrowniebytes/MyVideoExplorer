@@ -696,6 +696,8 @@ class CompareTab(SettingsBaseTab):
         self._report_worker = None
         self._update_compare_button_state()
         self._update_report_button_state()
+        if worker.was_cancelled:
+            return
         if error is not None:
             self._show_report_failure(error)
             return

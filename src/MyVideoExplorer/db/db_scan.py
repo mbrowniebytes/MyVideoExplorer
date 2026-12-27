@@ -13,6 +13,7 @@ import duckdb
 from MyVideoExplorer.db import db_migrations, db_query
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.db_transaction import transaction
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.media_path_stats import MediaPathStats
 from MyVideoExplorer.lang.lang_loader import LangLoader
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
@@ -26,11 +27,22 @@ class DbScanUtil:
     SCORE_QUANTUM = Decimal("0.01")
     SCORE_MAX = Decimal("99.99")
 
-    def __init__(self, db_path: str, path_utils: FileUtils | None = None):
+    def __init__(
+        self,
+        db_path: str,
+        path_utils: FileUtils | None = None,
+        db_service: MediaDatabaseService | None = None,
+    ):
         self.path_utils = path_utils or FileUtils()
         self.db_path = self.path_utils.normalize_path(db_path)
+        self.db_service = db_service
         self.lang = LangLoader.get_lang("en")
         self._init_db()
+
+    def _connect(self):
+        if self.db_service is not None:
+            return self.db_service.connect(self.db_path)
+        return duckdb.connect(self.db_path, read_only=False)
 
     @staticmethod
     def _normalize_array_value(value: Any) -> list[str] | None:
@@ -153,13 +165,18 @@ class DbScanUtil:
         }
 
     def _init_db(self):
-        db_migrations.DbMigrations(self.db_path).run_migrations()
+        migration = (
+            db_migrations.DbMigrations(self.db_path, db_service=self.db_service)
+            if self.db_service is not None
+            else db_migrations.DbMigrations(self.db_path)
+        )
+        migration.run_migrations()
 
     def _run_in_transaction(
         self,
         operation: Callable[[duckdb.DuckDBPyConnection], Any],
     ) -> Any:
-        with duckdb.connect(self.db_path) as con:
+        with self._connect() as con:
             with transaction(con, db_name=self.db_path):
                 return operation(con)
 
@@ -187,7 +204,7 @@ class DbScanUtil:
         )
 
     def get_stats(self, media_path: str) -> MediaPathStats | None:
-        with duckdb.connect(self.db_path) as con:
+        with self._connect() as con:
             row = con.execute(
                 db_query.DbQuery.MediaPathStats.SELECT,
                 (self.path_utils.normalize_path(media_path),),
@@ -198,7 +215,7 @@ class DbScanUtil:
 
     def get_media_file_paths(self, media_path: str) -> set[str]:
         normalized_media_path = self.path_utils.normalize_path(media_path)
-        with duckdb.connect(self.db_path) as con:
+        with self._connect() as con:
             rows = con.execute(
                 "SELECT file_path FROM media_file WHERE media_path = ?",
                 (normalized_media_path,),
