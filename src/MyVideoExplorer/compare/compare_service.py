@@ -4,17 +4,18 @@ import heapq
 import logging
 import shutil
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
 from rapidfuzz import fuzz, process
 
+from MyVideoExplorer.compare.compare_result import CompareResult
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_VALUE_COLUMNS,
     CREATE_COMPARE_RESULTS_SQL,
     INSERT_COMPARE_RESULTS_SQL,
 )
+from MyVideoExplorer.compare.media_file_meta import MediaFileMeta
 from MyVideoExplorer.compare.quality_comparison import (
     QualityComparison,
     codec_rank,
@@ -22,52 +23,6 @@ from MyVideoExplorer.compare.quality_comparison import (
 )
 
 _logger = logging.getLogger(__name__)
-
-
-@dataclass
-class MediaFileMeta:
-    """Metadata for a single media file from DuckDB."""
-
-    file_path: str
-    title: str
-    year: int | None
-    file_size: int | None
-    width: int | None
-    height: int | None
-    codec: str | None
-    bitrate: int | None
-    audio_channels: int | None
-    audio_bitrate: int | None
-    has_subtitles: bool
-
-
-@dataclass
-class CompareResult:
-    """A single row in the comparison results."""
-
-    local_title: str
-    compare_title: str
-    local_file_path: str
-    compare_file_path: str
-    match_score: int
-    status: str
-    confidence: float
-    local_width: int | None
-    local_height: int | None
-    local_codec: str | None
-    local_bitrate: int | None
-    local_audio_channels: int | None
-    local_audio_bitrate: int | None
-    local_has_subtitles: bool
-    local_file_size: int | None
-    compare_width: int | None
-    compare_height: int | None
-    compare_codec: str | None
-    compare_bitrate: int | None
-    compare_audio_channels: int | None
-    compare_audio_bitrate: int | None
-    compare_has_subtitles: bool
-    compare_file_size: int | None
 
 
 _MediaFileSortKey = tuple[str, str, str, str, int, int]

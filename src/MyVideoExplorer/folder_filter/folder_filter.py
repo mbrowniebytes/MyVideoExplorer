@@ -18,14 +18,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
-from MyVideoExplorer.db.db_filter import DbFilter
-from MyVideoExplorer.db.db_filter_worker import (
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
+from MyVideoExplorer.db.filters.db_filter import DbFilter
+from MyVideoExplorer.db.filters.db_filter_worker import (
     DbFilterWorker,
     retain_db_filter_worker,
 )
-from MyVideoExplorer.db.db_filters import DbFilters
-from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
+from MyVideoExplorer.db.filters.db_filters import DbFilters
+from MyVideoExplorer.db.filters.saved_filter import SavedFilterRecord
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
@@ -36,14 +37,14 @@ from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
+from MyVideoExplorer.utils.filesystem.file_scan_failure import FileScanFailure
+from MyVideoExplorer.utils.filesystem.file_scan_handle import FileScanHandle
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.filesystem.file_util_worker import (
-    FileScanFailure,
-    FileScanHandle,
+from MyVideoExplorer.utils.filtering.filter_criteria_validation_error import (
+    FilterCriteriaValidationError,
 )
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
-    FilterCriteriaValidationError,
     FilterCriterion,
     validate_filter_criteria,
 )

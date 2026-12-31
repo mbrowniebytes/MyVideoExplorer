@@ -7,7 +7,7 @@ import pytest
 
 from MyVideoExplorer.app.app_controller import AppController
 from MyVideoExplorer.app.app_signals import SignalRegistry
-from MyVideoExplorer.app.app_signals_model import SignalPayload
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 
 

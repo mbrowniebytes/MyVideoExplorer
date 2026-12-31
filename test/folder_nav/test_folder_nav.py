@@ -4,7 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.folder_nav.folder_nav import FolderNav

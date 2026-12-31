@@ -19,6 +19,7 @@ Python 3.15 · PySide6 6.12 · DuckDB · pytest/pytest-qt · Ruff · ty
 - UI: left folder navigation/filtering; right `media_info_tabs` workspace for media (`file_list`, `image_list`), metadata (`media_info*`, `tag_cloud`), and settings.
 - `app_operations/` sequences searches/playlists and manages workers, cancellation, stale results, and GUI-thread dispatch. Offload blocking work and stop/cancel workers on close.
 - `db/` contains DuckDB schemas, migrations, repositories, scanners, filters, and workers. Filter, tag, and media databases are runtime data. Saved filters and cached per-folder counts live in `filter_catalog.db`; manual filters also store ordered video identities/relative paths. Scans flag stale manual entries; **Refresh filter** reconciles them.
+- `db/filters/` groups saved-filter APIs and collaborators: `DbFilters` is the facade for groups, manual ordering, export snapshots, and refresh; `DbFilter` retains query/matching entry points and delegates SQL construction to `FilterQueryBuilder`.
 
 ## Package map
 
@@ -29,7 +30,7 @@ Python 3.15 · PySide6 6.12 · DuckDB · pytest/pytest-qt · Ruff · ty
 - `folder_filter/`, `folder_list/`, `folder_nav/`: folder filtering and navigation.
 - `media_info/`, `media_info_section/`, `media_info_side/`, `media_info_tabs/`: metadata workspace.
 - `media_nav_search/`: navigation search criteria, chips, options, widget.
-- `settings/`, `tag_cloud/`, `theme/`, `video_player/`: preferences, tags, styling, playback.
+- `settings/`: shared preferences infrastructure, with `filters/` and `media/` feature packages; `tag_cloud/`, `theme/`, and `video_player/` own tags, styling, and playback.
 - `lang/`, `utils/`, `widgets/`: localization, helpers, reusable Qt components.
 - Tests mirror `src/` under `test/`; place integration tests near the relevant package.
 

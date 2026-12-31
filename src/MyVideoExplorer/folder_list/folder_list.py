@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.folder_list.folder_list_header import FolderListHeader
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
 from MyVideoExplorer.folder_list.folder_navigation_controller import (
@@ -27,12 +28,14 @@ from MyVideoExplorer.media_nav_search.media_nav_search_widget import (
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filesystem.file_scan_failure import FileScanFailure
+from MyVideoExplorer.utils.filesystem.file_scan_handle import FileScanHandle
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.filesystem.file_util_worker import (
-    FileScanFailure,
-    FileScanHandle,
+from MyVideoExplorer.utils.filesystem.media_root_validation_handle import (
     MediaRootValidationHandle,
+)
+from MyVideoExplorer.utils.filesystem.media_root_validation_result import (
     MediaRootValidationResult,
 )
 from MyVideoExplorer.utils.logging.log_util import LogUtil

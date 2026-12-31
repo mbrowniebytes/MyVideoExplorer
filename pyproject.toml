@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "MyVideoExplorer"
-version = "2026.12.00.009"
+version = "2027.01.00.009"
 description = "MyVideoExplorer"
 readme = "README.md"
 requires-python = "~=3.15"

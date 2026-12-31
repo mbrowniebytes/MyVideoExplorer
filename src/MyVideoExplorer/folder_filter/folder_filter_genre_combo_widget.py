@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
 

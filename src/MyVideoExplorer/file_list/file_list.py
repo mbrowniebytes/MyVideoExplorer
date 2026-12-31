@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from MyVideoExplorer.app.app_signals_model import SignalPayload
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.file_list.file_list_view import FileListView
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin

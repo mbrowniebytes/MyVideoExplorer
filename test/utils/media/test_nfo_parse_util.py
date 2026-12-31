@@ -7,8 +7,8 @@ from xml.etree import ElementTree as ET
 import duckdb
 import pytest
 
-from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_scan import DbScanUtil
+from MyVideoExplorer.db.filters.db_filter import DbFilter
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel

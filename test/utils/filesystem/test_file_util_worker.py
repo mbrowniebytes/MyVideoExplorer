@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 
 from PySide6.QtCore import QThread, QTimer
 
+from MyVideoExplorer.utils.filesystem.file_scan_failure import FileScanFailure
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
-from MyVideoExplorer.utils.filesystem.file_util_worker import FileScanFailure
 
 
 def test_async_scan_should_deliver_results_on_requesting_thread(qtbot, tmp_path):

@@ -11,9 +11,9 @@ import pytest
 from PySide6.QtCore import QDate, QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QToolButton, QWidget
 
-from MyVideoExplorer.db.db_filter import DbFilter
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.filters.db_filter import DbFilter
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search import media_nav_search as media_nav_search_module
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch

@@ -37,7 +37,7 @@ Screenshot:
     - add multiple media folders if your videos are organized in different drives or folders
     - manage filters
 
-### Wishlist:
+### Remaining Wishlist:
 
 - play series episodes
 - and more

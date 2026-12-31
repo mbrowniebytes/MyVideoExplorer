@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
-import ntpath
 import os
-import posixpath
 import re
 import stat
 import sys
@@ -12,38 +10,46 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 from time import sleep
-from typing import Any, Protocol
+from typing import Any
 
 from PySide6.QtCore import Qt, QThread
 
+from MyVideoExplorer.utils.filesystem.file_scan_failure import FileScanFailure
+from MyVideoExplorer.utils.filesystem.file_scan_handle import FileScanHandle
+from MyVideoExplorer.utils.filesystem.file_scan_issue import FileScanIssue
 from MyVideoExplorer.utils.filesystem.file_util_directory_listing import (
     FileUtilDirectoryListing,
 )
-from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
-from MyVideoExplorer.utils.filesystem.file_util_worker import (
-    FileScanFailure,
-    FileScanHandle,
-    FileScanIssue,
+from MyVideoExplorer.utils.filesystem.file_util_logger_protocol import (
+    FileUtilLoggerProtocol,
+)
+from MyVideoExplorer.utils.filesystem.file_util_media_root_validation_dispatcher import (
     FileUtilMediaRootValidationDispatcher,
+)
+from MyVideoExplorer.utils.filesystem.file_util_media_root_validation_worker import (
     FileUtilMediaRootValidationWorker,
+)
+from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_scan_cancelled_error import (
+    FileUtilScanCancelledError,
+)
+from MyVideoExplorer.utils.filesystem.file_util_scan_dispatcher import (
     FileUtilScanDispatcher,
-    FileUtilWorker,
+)
+from MyVideoExplorer.utils.filesystem.file_util_scan_worker import (
+    FileUtilScanWorker,
+)
+from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
+from MyVideoExplorer.utils.filesystem.file_utils import FileUtils
+from MyVideoExplorer.utils.filesystem.media_root_validation_handle import (
     MediaRootValidationHandle,
+)
+from MyVideoExplorer.utils.filesystem.media_root_validation_issue import (
     MediaRootValidationIssue,
+)
+from MyVideoExplorer.utils.filesystem.media_root_validation_result import (
     MediaRootValidationResult,
 )
-
-
-class _FileUtilLogger(Protocol):
-    def debug(
-        self, message: str, *, extra_info: dict[str, Any] | None = None
-    ) -> None: ...
-
-    def error(
-        self, message: str, *, extra_info: dict[str, Any] | None = None
-    ) -> None: ...
-
 
 # Pattern for the non-empty, host-safe shape of media folder paths.
 # It allows Unicode characters while rejecting C0/C1 controls and DEL.
@@ -80,111 +86,12 @@ def validate_path(path: str) -> tuple[bool, str]:
     return True, ""
 
 
-class FileUtils:
-    """Shared POSIX path normalization and comparison helpers."""
-
-    @staticmethod
-    def normalize_path(path: str | os.PathLike[str]) -> str:
-        """Normalize path separators and dot segments without trimming names."""
-        value = os.fspath(path).replace("\\", "/")
-        if not value:
-            return ""
-        if FileUtils._is_windows_path(value):
-            return ntpath.normpath(value).replace("\\", "/")
-        return posixpath.normpath(value)
-
-    @staticmethod
-    def _is_windows_path(path: str) -> bool:
-        return (len(path) >= 2 and path[1] == ":") or path.startswith("//")
-
-    @staticmethod
-    def resolve_path(path: str | os.PathLike[str]) -> str:
-        """Resolve a path and return it with POSIX separators."""
-        return (
-            Path(FileUtils.normalize_path(path))
-            .expanduser()
-            .resolve(strict=False)
-            .as_posix()
-        )
-
-    @staticmethod
-    def parent(path: str | os.PathLike[str]) -> str:
-        return PurePosixPath(FileUtils.normalize_path(path)).parent.as_posix()
-
-    @staticmethod
-    def name(path: str | os.PathLike[str]) -> str:
-        return PurePosixPath(FileUtils.normalize_path(path)).name
-
-    @staticmethod
-    def suffix(path: str | os.PathLike[str]) -> str:
-        return PurePosixPath(FileUtils.normalize_path(path)).suffix
-
-    @staticmethod
-    def depth(path: str | os.PathLike[str]) -> int:
-        return len(PurePosixPath(FileUtils.normalize_path(path)).parts)
-
-    @staticmethod
-    def join(path: str | os.PathLike[str], *parts: str) -> str:
-        return PurePosixPath(FileUtils.normalize_path(path)).joinpath(*parts).as_posix()
-
-    @staticmethod
-    def is_same_or_descendant(
-        path: str | os.PathLike[str], root: str | os.PathLike[str]
-    ) -> bool:
-        """Compare lexical path components without resolving filesystem symlinks."""
-        path_parts = FileUtils.path_parts(path)
-        root_parts = FileUtils.path_parts(root)
-        return bool(
-            path_parts
-            and root_parts
-            and len(path_parts) >= len(root_parts)
-            and path_parts[: len(root_parts)] == root_parts
-        )
-
-    @staticmethod
-    def path_identity(path: str | os.PathLike[str]) -> str:
-        """Normalize path identity using host rules without resolving symlinks."""
-        normalized = FileUtils.normalize_path(path)
-        if not normalized or normalized == "/":
-            return normalized
-        return (
-            normalized.lower()
-            if os.name == "nt" or FileUtils._is_windows_path(normalized)
-            else normalized
-        )
-
-    @staticmethod
-    def path_parts(path: str | os.PathLike[str]) -> tuple[str, ...]:
-        """Return normalized path components for boundary-safe comparisons."""
-        identity = FileUtils.path_identity(path)
-        if not identity:
-            return ()
-        if FileUtils._is_windows_path(identity):
-            drive, tail = ntpath.splitdrive(identity)
-            absolute = drive.startswith("//") or tail.startswith("/")
-            components = PurePosixPath(tail).parts
-            if components and components[0] == "/":
-                components = components[1:]
-            root = "/" if absolute else "."
-            return (drive.lower(), root, *components)
-        return PurePosixPath(identity).parts
-
-    @staticmethod
-    def is_dir_accessible(path: str | os.PathLike[str]) -> bool:
-        directory = Path(path)
-        return directory.is_dir() and os.access(directory, os.R_OK | os.X_OK)
-
-
-class FileUtilScanCancelledError(RuntimeError):
-    """Raised when a directory scan is interrupted by its cancellation probe."""
-
-
 class FileUtil:
     """Utility class for filesystem traversal, classification, and metadata extraction."""
 
     def __init__(
         self,
-        log_util: _FileUtilLogger,
+        log_util: FileUtilLoggerProtocol,
         path_utils: FileUtils | None = None,
         *,
         scan_delay_seconds: float = 0.0,
@@ -408,7 +315,7 @@ class FileUtil:
             raise RuntimeError("FileUtil is closed")
         thread = QThread()
         handle = FileScanHandle()
-        worker = FileUtilWorker(self, path, depth, handle)
+        worker = FileUtilScanWorker(self, path, depth, handle)
         dispatcher = FileUtilScanDispatcher(
             self,
             thread,

@@ -7,7 +7,11 @@ from PySide6.QtCore import Qt
 from MyVideoExplorer.app.app_controller import AppController
 from MyVideoExplorer.app_operations.app_operation_coordinator import (
     AppOperationCoordinator,
+)
+from MyVideoExplorer.app_operations.results.playlist_operation_result import (
     PlaylistPlayerConfig,
+)
+from MyVideoExplorer.app_operations.results.search_operation_result import (
     SearchItemSnapshot,
 )
 from MyVideoExplorer.db.db_play_history import DbPlayHistory

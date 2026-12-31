@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from MyVideoExplorer.app import app_container as app_container_module
 from MyVideoExplorer.app.app_container import AppContainer
-from MyVideoExplorer.app.app_signals_model import SignalPayload
+from MyVideoExplorer.app.signal_payload import SignalPayload
 
 _CONTAINER_PATCHES = [
     "MyVideoExplorer.app.app_container.FolderFilters",

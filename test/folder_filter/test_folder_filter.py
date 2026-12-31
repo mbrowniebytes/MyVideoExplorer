@@ -16,24 +16,26 @@ from PySide6.QtGui import QStandardItemModel
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QComboBox, QLabel, QToolButton
 
-from MyVideoExplorer.db.db_filter import DbFilter
-from MyVideoExplorer.db.db_filter_worker import (
+from MyVideoExplorer.db.filters.db_filter import DbFilter
+from MyVideoExplorer.db.filters.db_filter_worker import (
     DbFilterWorker,
     retain_db_filter_worker,
 )
-from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.filters.db_filters import DbFilters
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 from MyVideoExplorer.folder_filter.filter_tag_value_widget import FilterTagValueWidget
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.settings.settings_filter_tab import SettingsFilterTab
+from MyVideoExplorer.settings.filters.settings_filter_tab import SettingsFilterTab
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+from MyVideoExplorer.utils.filtering.filter_criteria_validation_error import (
     FilterCriteriaValidationError,
+)
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     encode_tag_filter_value,
 )
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil

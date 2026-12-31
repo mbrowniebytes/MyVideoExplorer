@@ -3,7 +3,8 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.folder_filter.folder_filter import FolderFilters
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel

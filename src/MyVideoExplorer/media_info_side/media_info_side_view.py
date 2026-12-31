@@ -6,10 +6,12 @@ from datetime import date
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.models.play_history import PlayHistory
+from MyVideoExplorer.db.models.tag_state_protocol import TagStateProtocol
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info_section.media_info_section_definitions import (
     MEDIA_INFO_VIEW_MODE_IMAGE_LIST,
@@ -22,12 +24,17 @@ from MyVideoExplorer.media_info_side.media_info_side_content_widget import (
 )
 from MyVideoExplorer.media_info_side.media_info_side_controller import (
     MediaInfoSideController,
+)
+from MyVideoExplorer.media_info_side.media_info_side_operation import (
     MediaInfoSideOperation,
+)
+from MyVideoExplorer.media_info_side.media_info_side_request import (
     MediaInfoSideRequest,
+)
+from MyVideoExplorer.media_info_side.media_info_side_result import (
     MediaInfoSideResult,
 )
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.tag_cloud.tag_cloud_media import TagStateProtocol
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil

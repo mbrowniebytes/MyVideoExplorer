@@ -5,10 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from MyVideoExplorer.db.query_cancellation import (
-    QueryCancellation,
-    QueryCancelledError,
-)
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+from MyVideoExplorer.db.query_cancelled_error import QueryCancelledError
 
 
 def test_cancel_interrupts_registered_query_connections():

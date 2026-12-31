@@ -9,10 +9,8 @@ from typing import Any
 import duckdb
 import pytest
 
-from MyVideoExplorer.compare.compare_service import (
-    CompareService,
-    MediaFileMeta,
-)
+from MyVideoExplorer.compare.compare_service import CompareService
+from MyVideoExplorer.compare.media_file_meta import MediaFileMeta
 
 
 class TestCompareServiceCodecRank:

@@ -17,14 +17,12 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.db.db_tags import DbTags
-from MyVideoExplorer.db.models.tag_item import TagStateProtocol
+from MyVideoExplorer.db.models.tag_state_protocol import TagStateProtocol
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_button import TagButton
-from MyVideoExplorer.tag_cloud.tag_catalog_worker import (
-    TagCatalogController,
-    TagCatalogOperation,
-    TagCatalogResult,
-)
+from MyVideoExplorer.tag_cloud.tag_catalog_controller import TagCatalogController
+from MyVideoExplorer.tag_cloud.tag_catalog_operation import TagCatalogOperation
+from MyVideoExplorer.tag_cloud.tag_catalog_result import TagCatalogResult
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
     TagCloudWidget,
     connect_tag_cloud_sort_mode_changed,

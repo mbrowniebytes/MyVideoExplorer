@@ -6,7 +6,10 @@ import logging
 import pytest
 
 from MyVideoExplorer.utils.logging import log_util as log_util_module
-from MyVideoExplorer.utils.logging.log_util import DevelopmentConsoleHandler, LogUtil
+from MyVideoExplorer.utils.logging.development_console_handler import (
+    DevelopmentConsoleHandler,
+)
+from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 @pytest.fixture(autouse=True)
@@ -123,7 +126,7 @@ def test_caller_info_should_skip_logging_implementation(monkeypatch):
 
     caller = _read_caller_info(LogUtil()).replace("\\", "/")
 
-    assert caller.endswith("test/utils/logging/test_log_util.py@28")
+    assert caller.endswith("test/utils/logging/test_log_util.py@31")
     assert "MyVideoExplorer/utils/logging/log_util.py@" not in caller
 
 

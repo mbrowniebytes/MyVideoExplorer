@@ -23,11 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from MyVideoExplorer.compare.compare_db_import_worker import CompareDbImportWorker
 from MyVideoExplorer.compare.compare_model import COMPARE_COLUMNS, CompareTableModel
-from MyVideoExplorer.compare.compare_worker import (
-    CompareDbImportWorker,
-    CompareWorker,
-)
+from MyVideoExplorer.compare.compare_worker import CompareWorker
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.reports.report_media_compare_worker import (
     MediaCompareReportWorker,

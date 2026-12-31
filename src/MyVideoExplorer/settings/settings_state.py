@@ -8,31 +8,23 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.compare.quality_comparison import DEFAULT_QUALITY_WEIGHTS
-from MyVideoExplorer.db.db_filters import (
+from MyVideoExplorer.db.filters.db_filters import (
     DEFAULT_FILTER_DB_PATH,
     GROUP_ID_UNSET,
     DbFilters,
     _UnsetValue,
 )
-from MyVideoExplorer.db.models.saved_filter import SavedFilterRecord
+from MyVideoExplorer.db.filters.saved_filter import SavedFilterRecord
 from MyVideoExplorer.settings import settings_state_helpers
-from MyVideoExplorer.settings.settings_filter_import import (
+from MyVideoExplorer.settings.filters.filter_import_result import FilterImportResult
+from MyVideoExplorer.settings.filters.settings_filter_import import (
     load_playlists_from_json,
     migrate_legacy_filters,
 )
-from MyVideoExplorer.settings.settings_filter_import_worker import (
-    FilterImportResult,
-)
-from MyVideoExplorer.settings.settings_media_db import (
-    get_db_path,
-    rename_db_for_media_config,
-    sanitize_media_label,
-    sync_db_file_names,
-    validate_media_label,
-)
-from MyVideoExplorer.settings.settings_media_state import (  # noqa: F401 - re-export
+from MyVideoExplorer.settings.media.settings_media_state import (  # noqa: F401 - re-export
     DEFAULT_SCAN_MEDIA_OPTION,
     DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS,
     DEFAULT_SCAN_META_OPTION,
@@ -51,6 +43,13 @@ from MyVideoExplorer.settings.settings_media_state import (  # noqa: F401 - re-e
     validated_scan_media_option,
     validated_scan_media_timeout,
     validated_scan_meta_option,
+)
+from MyVideoExplorer.settings.settings_media_db import (
+    get_db_path,
+    rename_db_for_media_config,
+    sanitize_media_label,
+    sync_db_file_names,
+    validate_media_label,
 )
 from MyVideoExplorer.settings.settings_state_helpers import (
     default_video_player_configs,

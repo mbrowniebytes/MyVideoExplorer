@@ -3,15 +3,9 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from threading import Event, Lock
-from typing import Protocol
 
-
-class InterruptibleConnection(Protocol):
-    def interrupt(self) -> None: ...
-
-
-class QueryCancelledError(Exception):
-    """Raised when a query operation observes a cancellation request."""
+from MyVideoExplorer.db.interruptible_connection import InterruptibleConnection
+from MyVideoExplorer.db.query_cancelled_error import QueryCancelledError
 
 
 class QueryCancellation:

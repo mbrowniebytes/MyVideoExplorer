@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QSplitter, QWidget
 
 from MyVideoExplorer.app.app_builder import AppBuilder
 from MyVideoExplorer.app.app_container import AppContainer
-from MyVideoExplorer.app.app_signals_model import SignalPayload
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.image_list.image_list import ImageList
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info.media_info import MediaInfo

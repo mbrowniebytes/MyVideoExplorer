@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Protocol
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QThreadPool, Signal
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -28,54 +26,13 @@ from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
 from MyVideoExplorer.media_nav_search.media_nav_search_options_dialog import (
     MediaNavSearchOptionsDialog,
 )
+from MyVideoExplorer.media_nav_search.media_nav_search_settings import (
+    SearchSettingsProtocol,
+)
+from MyVideoExplorer.media_nav_search.tag_counts_result import _TagCountsResult
+from MyVideoExplorer.media_nav_search.tag_counts_worker import _TagCountsWorker
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
-
-
-class _SearchSettingsData(Protocol):
-    tags: list[dict[str, str]]
-
-
-class _SearchTagStore(Protocol):
-    def list_tags(self) -> list[dict[str, str]]: ...
-
-    def get_tag_counts(self) -> dict[str, int]: ...
-
-
-@dataclass(frozen=True)
-class _TagCountsResult:
-    generation: int
-    counts: dict[str, int] | None = None
-    error: str | None = None
-
-
-class _TagCountsWorkerSignals(QObject):
-    completed = Signal(object)
-
-
-class _TagCountsWorker(QRunnable):
-    def __init__(self, tag_store: _SearchTagStore, generation: int) -> None:
-        super().__init__()
-        self.tag_store = tag_store
-        self.generation = generation
-        self.signals = _TagCountsWorkerSignals()
-
-    def run(self) -> None:
-        try:
-            result = _TagCountsResult(
-                self.generation, counts=self.tag_store.get_tag_counts()
-            )
-        except Exception as error:  # noqa: BLE001 - counts have a UI fallback
-            result = _TagCountsResult(self.generation, error=str(error))
-        self.signals.completed.emit(result)
-
-
-class _SearchSettings(Protocol):
-    @property
-    def settings_data_model(self) -> _SearchSettingsData: ...
-
-    @property
-    def tag_store(self) -> _SearchTagStore | None: ...
 
 
 class MediaNavSearchWidget(QWidget):
@@ -86,7 +43,7 @@ class MediaNavSearchWidget(QWidget):
 
     def __init__(
         self,
-        settings: _SearchSettings,
+        settings: SearchSettingsProtocol,
         parent: QWidget | None = None,
         lang: LangEn | None = None,
     ) -> None:

@@ -1,16 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import date
 from typing import Any, Literal, cast
+
+from MyVideoExplorer.utils.filtering.custom_filter_value import CustomFilterValue
+from MyVideoExplorer.utils.filtering.filter_comparison_operator import (
+    COMPARISON_OPERATORS,
+    ComparisonOperator,
+)
+from MyVideoExplorer.utils.filtering.filter_criteria_validation_error import (
+    FilterCriteriaValidationError,
+)
+from MyVideoExplorer.utils.filtering.last_played_filter_criterion import (
+    LastPlayedFilterCriterion,
+)
+from MyVideoExplorer.utils.filtering.qty_filter_criterion import QtyFilterCriterion
 
 TAG_FILTER_VALUE_VERSION = 1
 TAG_MATCH_ANY_SUBSTRING = "any_substring"
 TAG_MATCH_ALL_EXACT = "all_exact"
-
-ComparisonOperator = Literal["=", "!=", ">", ">=", "<", "<="]
-COMPARISON_OPERATORS: frozenset[str] = frozenset({"=", "!=", ">", ">=", "<", "<="})
 
 FilterValue = str | int | list[str] | tuple[str, ...] | set[str] | dict[str, Any]
 
@@ -32,10 +41,6 @@ SUPPORTED_FILTER_TYPES = frozenset(
         "year",
     }
 )
-
-
-class FilterCriteriaValidationError(ValueError):
-    """Raised when saved or active filter criteria cannot be interpreted safely."""
 
 
 def sql_operator(operator: Any) -> ComparisonOperator:
@@ -156,40 +161,6 @@ def _validate_text_values(index: int, filter_name: str, value: Any) -> None:
         raise FilterCriteriaValidationError(
             f"Criterion {index} ({filter_name}) must contain non-empty text values."
         )
-
-
-@dataclass(frozen=True)
-class CustomFilterValue:
-    """Parsed representation of the backward-compatible custom|op|value format."""
-
-    operator: ComparisonOperator
-    value: str
-
-
-@dataclass(frozen=True)
-class QtyFilterCriterion:
-    """Normalized quantity comparison."""
-
-    operator: ComparisonOperator
-    value: int
-
-
-@dataclass(frozen=True)
-class LastPlayedFilterCriterion:
-    """Normalized last-played comparison or preset."""
-
-    preset: (
-        Literal[
-            "never",
-            "yesterday",
-            "last_week",
-            "last_month",
-            "last_year",
-        ]
-        | None
-    ) = None
-    operator: ComparisonOperator | None = None
-    value: date | None = None
 
 
 def encode_custom_filter_value(operator: str, value: str | int) -> str:

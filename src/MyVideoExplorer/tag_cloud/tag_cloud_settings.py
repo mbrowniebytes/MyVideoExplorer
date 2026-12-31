@@ -9,11 +9,9 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.tag_cloud.tag_catalog_worker import (
-    TagCatalogController,
-    TagCatalogOperation,
-    TagCatalogResult,
-)
+from MyVideoExplorer.tag_cloud.tag_catalog_controller import TagCatalogController
+from MyVideoExplorer.tag_cloud.tag_catalog_operation import TagCatalogOperation
+from MyVideoExplorer.tag_cloud.tag_catalog_result import TagCatalogResult
 from MyVideoExplorer.tag_cloud.tag_cloud_widget import TagCloudWidget
 
 

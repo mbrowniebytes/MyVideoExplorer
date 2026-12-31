@@ -4,7 +4,8 @@ from typing import Any, ClassVar, cast
 
 from PySide6.QtCore import QObject, Signal
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 
 
 class SignalRegistry(QObject):

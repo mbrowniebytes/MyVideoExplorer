@@ -15,7 +15,8 @@ from MyVideoExplorer.app.app import App
 from MyVideoExplorer.app.app_container import AppContainer
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_tags import DbTags
-from MyVideoExplorer.settings import settings_filter_import, settings_state
+from MyVideoExplorer.settings import settings_state
+from MyVideoExplorer.settings.filters import settings_filter_import
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.settings.settings_app_tab import SettingsAppTab
 from MyVideoExplorer.theme.theme import APP_THEME

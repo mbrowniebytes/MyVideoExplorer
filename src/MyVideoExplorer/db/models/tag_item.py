@@ -1,17 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Protocol
-
-
-class TagStateProtocol(Protocol):
-    tags: list[dict[str, str]]
-    tags_changed: Any
-    tag_counts_changed: Any
-
-    def add_tag(self, tag: str) -> Any: ...
-
-    def set_tags(self, tags: list[dict[str, str]]) -> Any: ...
+from typing import Any
 
 
 @dataclass(frozen=True)

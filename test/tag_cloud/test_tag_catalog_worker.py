@@ -9,10 +9,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.tag_cloud.tag_catalog_worker import (
-    TagCatalogController,
-    TagCatalogOperation,
-)
+from MyVideoExplorer.tag_cloud.tag_catalog_controller import TagCatalogController
+from MyVideoExplorer.tag_cloud.tag_catalog_operation import TagCatalogOperation
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 
 

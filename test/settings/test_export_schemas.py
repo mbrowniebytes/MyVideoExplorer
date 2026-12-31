@@ -3,16 +3,14 @@ from __future__ import annotations
 import msgspec
 import pytest
 
-from MyVideoExplorer.settings.export_schemas import (
-    ExportFilterItem,
-    ExportGroup,
-    ExportManualItem,
-    FilterExportPayload,
-    MediaConfigItem,
-    MediaExportPayload,
-    TagItem,
-    TagsExportPayload,
-)
+from MyVideoExplorer.settings.filters.export_filter_item import ExportFilterItem
+from MyVideoExplorer.settings.filters.export_group import ExportGroup
+from MyVideoExplorer.settings.filters.export_manual_item import ExportManualItem
+from MyVideoExplorer.settings.filters.filter_export_payload import FilterExportPayload
+from MyVideoExplorer.settings.media.media_config_item import MediaConfigItem
+from MyVideoExplorer.settings.media.media_export_payload import MediaExportPayload
+from MyVideoExplorer.settings.tag_item import TagItem
+from MyVideoExplorer.settings.tags_export_payload import TagsExportPayload
 
 
 class TestExportManualItem:

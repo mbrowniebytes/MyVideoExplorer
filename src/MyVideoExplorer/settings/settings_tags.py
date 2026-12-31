@@ -21,7 +21,6 @@ from MyVideoExplorer.app.app_version import (
 )
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.settings.export_schemas import TagsExportPayload
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
 from MyVideoExplorer.settings.settings_export import SettingsExportWorker
 from MyVideoExplorer.settings.settings_import import SettingsImportWorker
@@ -29,6 +28,7 @@ from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_worker_lifecycle import (
     retain_background_worker,
 )
+from MyVideoExplorer.settings.tags_export_payload import TagsExportPayload
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils

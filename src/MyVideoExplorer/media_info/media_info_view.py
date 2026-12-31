@@ -5,7 +5,8 @@ from copy import deepcopy
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_info.media_info_scroll_content_widget import (
     MediaInfoScrollContentWidget,

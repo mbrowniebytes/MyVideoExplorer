@@ -18,30 +18,26 @@ import duckdb
 from PySide6.QtCore import QEventLoop, QObject, QThreadPool, QTimer, Slot
 from PySide6.QtWidgets import QApplication
 
-from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.filters.db_filters import DbFilters
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
 )
-from MyVideoExplorer.settings.export_schemas import (
-    ExportFilterItem,
-    FilterExportPayload,
-)
-from MyVideoExplorer.settings.settings_filter_export_snapshot_worker import (
+from MyVideoExplorer.settings.filters.export_filter_item import ExportFilterItem
+from MyVideoExplorer.settings.filters.filter_export_payload import FilterExportPayload
+from MyVideoExplorer.settings.filters.filter_import_result import FilterImportResult
+from MyVideoExplorer.settings.filters.settings_filter_export_snapshot_worker import (
     SettingsFilterExportSnapshotWorker,
 )
-from MyVideoExplorer.settings.settings_filter_import_worker import (
-    FilterImportResult,
+from MyVideoExplorer.settings.filters.settings_filter_import_worker import (
     SettingsFilterImportWorker,
 )
-from MyVideoExplorer.tag_cloud.tag_catalog_worker import (
-    TagCatalogController,
-    TagCatalogResult,
-)
+from MyVideoExplorer.tag_cloud.tag_catalog_controller import TagCatalogController
+from MyVideoExplorer.tag_cloud.tag_catalog_result import TagCatalogResult
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
 from MyVideoExplorer.utils.media.ffprobe_util import FfprobeUtil

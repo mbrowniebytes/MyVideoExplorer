@@ -2,20 +2,23 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from copy import deepcopy
-from typing import Any, Protocol
+from typing import Any
 
 from PySide6.QtCore import QObject
 
 from MyVideoExplorer.app_operations.app_operation_dispatcher import (
     AppOperationDispatcher,
 )
-from MyVideoExplorer.app_operations.app_operation_result import (
+from MyVideoExplorer.app_operations.app_operation_worker import AppOperationWorker
+from MyVideoExplorer.app_operations.matching_video_filter import MatchingVideoFilter
+from MyVideoExplorer.app_operations.results.playlist_operation_result import (
     PlaylistOperationResult,
     PlaylistPlayerConfig,
+)
+from MyVideoExplorer.app_operations.results.search_operation_result import (
     SearchItemSnapshot,
     SearchOperationResult,
 )
-from MyVideoExplorer.app_operations.app_operation_worker import AppOperationWorker
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
@@ -25,16 +28,6 @@ from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 
 OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
-OPERATION_WORKER_DETACH_TIMEOUT_MS = 10000
-
-
-class MatchingVideoFilter(Protocol):
-    def matching_videos(
-        self,
-        filters: Sequence[FilterCriterion],
-        sort_option: str = "default",
-        cancellation: QueryCancellation | None = None,
-    ) -> list[dict[str, Any]]: ...
 
 
 class AppOperationCoordinator(QObject):
@@ -299,22 +292,13 @@ class AppOperationCoordinator(QObject):
                 if not worker.wait(OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS):
                     self._log_shutdown_error(
                         "Operation worker exceeded shutdown grace period; "
-                        "waiting briefly for safe thread completion before detaching",
+                        "waiting for safe thread completion",
                         errors,
                     )
-                    if not worker.wait(OPERATION_WORKER_DETACH_TIMEOUT_MS):
-                        self._log_shutdown_error(
-                            "Operation worker still running after detach timeout; "
-                            "detaching without confirmation (unsafe shutdown)",
-                            errors,
-                        )
+                    worker.wait()
             except Exception as error:  # noqa: BLE001 - quit-path error collection
                 errors.append(error)
-        remaining_workers = {
-            key: worker for key, worker in self._workers.items() if worker.isRunning()
-        }
         self._workers.clear()
-        self._workers.update(remaining_workers)
         if errors:
             raise ExceptionGroup("Failed to close operation workers", errors)
 

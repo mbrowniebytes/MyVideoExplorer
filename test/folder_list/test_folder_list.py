@@ -9,11 +9,11 @@ from PySide6.QtCore import Qt, QTimer
 from MyVideoExplorer.folder_list.folder_list import FolderList
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filesystem.file_scan_failure import FileScanFailure
+from MyVideoExplorer.utils.filesystem.file_scan_issue import FileScanIssue
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
-from MyVideoExplorer.utils.filesystem.file_util_worker import (
-    FileScanFailure,
-    FileScanIssue,
+from MyVideoExplorer.utils.filesystem.media_root_validation_result import (
     MediaRootValidationResult,
 )
 

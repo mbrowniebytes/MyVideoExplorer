@@ -9,11 +9,9 @@ import pytest
 from PySide6.QtCore import QStandardPaths
 
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.settings import (
-    settings_filter_tab,
-    settings_media_tab,
-    settings_tags,
-)
+from MyVideoExplorer.settings import settings_tags
+from MyVideoExplorer.settings.filters import settings_filter_tab
+from MyVideoExplorer.settings.media import settings_media_tab
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 

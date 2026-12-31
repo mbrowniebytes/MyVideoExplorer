@@ -4,13 +4,8 @@ from typing import Any, Protocol
 
 from PySide6.QtWidgets import QTableWidgetItem, QWidget
 
+from MyVideoExplorer.folder_filter.tag_cloud_protocol import TagCloudProtocol
 from MyVideoExplorer.lang.lang_en import LangEn
-
-
-class TagCloudProtocol(Protocol):
-    def get_tags(self) -> list[str]: ...
-
-    def add_tag(self, tag: str, emit_signal: bool = True) -> None: ...
 
 
 class FolderFilterTableProtocol(Protocol):

@@ -2,7 +2,7 @@
 
 ---
 
-### 2026-12-00
+### 2027-01-00
 
 - settings
   - filters
@@ -23,14 +23,16 @@
   - convert/cast before saving to db
   - update to python 3.15, pyside6 6.12, duckdb 2.0, and other packages
   - large internal folder/file/code re-organizations
-  - light internal optimizations (copilot)
-  - light internal optimizations (lumo)
-  - large internal optimizations (junie)
+    - light internal optimizations (copilot)
+    - light internal optimizations (lumo)
+    - large internal optimizations (junie)
+      - more processes separated from ui thread
+      - more focused classes
   - add performance tests
   - more tests, optimize tests
   - update docs
 
-release - [MyVideoExplorer-20261200-0.009](https://github.com/mbrowniebytes/MyVideoExplorer/releases/tag/20261200-0.009)
+release - [MyVideoExplorer-20270100-0.009](https://github.com/mbrowniebytes/MyVideoExplorer/releases/tag/20270100-0.009)
 
 ### 2026-11-16
 

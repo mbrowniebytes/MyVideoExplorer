@@ -24,23 +24,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from MyVideoExplorer.app.app_signals_model import (
-    FilterSavePayload,
-    SignalFlow,
-    SignalPayload,
-)
-from MyVideoExplorer.db.db_filter_worker import (
+from MyVideoExplorer.app.filter_save_payload import FilterSavePayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
+from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.filters.db_filter_worker import (
     DbFilterWorker,
     retain_db_filter_worker,
 )
-from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
-from MyVideoExplorer.utils.filtering.filter_criteria_value import (
+from MyVideoExplorer.utils.filtering.filter_criteria_validation_error import (
     FilterCriteriaValidationError,
+)
+from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     FilterCriterion,
     validate_filter_criteria,
 )

@@ -9,9 +9,10 @@ from PySide6.QtWidgets import QLabel, QLineEdit, QToolButton
 
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.settings.export_schemas import TagItem, TagsExportPayload
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_tags import SettingsTagsTab
+from MyVideoExplorer.settings.tag_item import TagItem
+from MyVideoExplorer.settings.tags_export_payload import TagsExportPayload
 from MyVideoExplorer.tag_cloud.tag_cloud_settings import TagCloudSettings
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton

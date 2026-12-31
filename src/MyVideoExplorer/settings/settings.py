@@ -6,15 +6,16 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QTabBar, QTabWidget, QVBoxLayout, QWidget
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.compare.compare_tab import CompareTab
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.settings.filters.settings_filter_tab import SettingsFilterTab
+from MyVideoExplorer.settings.media.settings_media_tab import SettingsMediaTab
 from MyVideoExplorer.settings.settings_app_tab import SettingsAppTab
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
-from MyVideoExplorer.settings.settings_filter_tab import SettingsFilterTab
-from MyVideoExplorer.settings.settings_media_tab import SettingsMediaTab
 from MyVideoExplorer.settings.settings_player_tab import SettingsPlayerTab
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_tags import SettingsTagsTab

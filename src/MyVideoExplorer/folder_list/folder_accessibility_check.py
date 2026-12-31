@@ -3,13 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from threading import Event
 
-from PySide6.QtCore import QObject, QRunnable, Signal
+from PySide6.QtCore import QRunnable
 
+from MyVideoExplorer.folder_list.folder_accessibility_signals import (
+    FolderAccessibilitySignals,
+)
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
-
-
-class FolderAccessibilitySignals(QObject):
-    completed = Signal(int, object)
 
 
 class FolderAccessibilityCheck(QRunnable):

@@ -9,7 +9,8 @@ from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
-from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+from MyVideoExplorer.db.query_cancelled_error import QueryCancelledError
 from MyVideoExplorer.settings.settings_state import SettingsState
 
 

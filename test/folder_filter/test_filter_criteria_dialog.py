@@ -7,7 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from MyVideoExplorer.app.app_signals_model import FilterSavePayload, SignalPayload
+from MyVideoExplorer.app.filter_save_payload import FilterSavePayload
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.folder_filter.filter_criteria_dialog import FilterCriteriaDialog
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from MyVideoExplorer.app.app_signals_model import SignalPayload
+from MyVideoExplorer.app.signal_payload import SignalPayload
 
 
 def test_signal_payload_timestamp_should_be_fresh_and_timezone_aware():

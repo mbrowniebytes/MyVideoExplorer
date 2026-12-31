@@ -15,7 +15,11 @@ from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QHBoxLayout, QLabel
 
-from MyVideoExplorer.compare import compare_tab, compare_worker
+from MyVideoExplorer.compare import (
+    compare_db_import_worker,
+    compare_tab,
+    compare_worker,
+)
 from MyVideoExplorer.compare.compare_model import CompareTableModel
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMNS,
@@ -305,7 +309,9 @@ def test_import_failure_should_show_error_without_registering_database(
         def import_compare_db(self, _path, _name):
             raise RuntimeError("copy failed")
 
-    monkeypatch.setattr(compare_worker, "CompareService", FailingCompareService)
+    monkeypatch.setattr(
+        compare_db_import_worker, "CompareService", FailingCompareService
+    )
 
     compare_tab_widget._on_import_db()
     qtbot.waitUntil(lambda: compare_tab_widget._import_worker is None, timeout=1000)
@@ -340,7 +346,9 @@ def test_import_copy_should_keep_gui_event_loop_responsive(
             copy_finished.set()
             return dest
 
-    monkeypatch.setattr(compare_worker, "CompareService", DelayedCompareService)
+    monkeypatch.setattr(
+        compare_db_import_worker, "CompareService", DelayedCompareService
+    )
     heartbeat_during_copy = []
     QTimer.singleShot(
         0, lambda: heartbeat_during_copy.append(not copy_finished.is_set())

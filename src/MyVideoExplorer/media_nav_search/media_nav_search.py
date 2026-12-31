@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import duckdb
 
@@ -13,6 +13,9 @@ from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     DATE_OPERATORS,
     QTY_OPERATORS,
     MediaNavSearchCriteria,
+)
+from MyVideoExplorer.media_nav_search.media_nav_search_settings_protocol import (
+    MediaNavSearchSettingsProtocol,
 )
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
@@ -33,20 +36,12 @@ _TEXT_EXPRESSIONS = {
 _QUERY_FETCH_BATCH_SIZE = 512
 
 
-class _MediaNavSearchSettings(Protocol):
-    media_configs: list[dict[str, Any]]
-
-    def db_enabled(self) -> bool: ...
-
-    def get_db_path(self, config: dict[str, Any], /) -> str: ...
-
-
 class MediaNavSearch:
     """Search configured media databases and return matching parent folders."""
 
     def __init__(
         self,
-        settings_state: _MediaNavSearchSettings,
+        settings_state: MediaNavSearchSettingsProtocol,
         path_utils: FileUtils | None = None,
     ) -> None:
         self.settings_state = settings_state

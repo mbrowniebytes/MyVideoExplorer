@@ -9,7 +9,9 @@ import pytest
 from MyVideoExplorer.app_operations.app_operation_coordinator import (
     AppOperationCoordinator,
 )
-from MyVideoExplorer.app_operations.app_operation_result import SearchOperationResult
+from MyVideoExplorer.app_operations.results.search_operation_result import (
+    SearchOperationResult,
+)
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     MediaNavSearchCriteria,
 )
@@ -27,14 +29,9 @@ def operation_coordinator():
         log_error=callbacks.log_error,
     )
     yield coordinator, callbacks
-    # The detach test leaves a worker running past shutdown(); terminating it
-    # here avoids Qt aborting at interpreter exit because a QThread died
-    # while still running (which fails the whole pytest process with 127).
     for worker in tuple(coordinator._workers.values()):
         worker.cancel()
-        if not worker.wait(1000):
-            worker.terminate()
-            worker.wait(1000)
+        worker.wait()
     coordinator.shutdown()
 
 
@@ -233,18 +230,24 @@ def test_shutdown_should_cancel_workers_and_ignore_late_results(
     callbacks.on_search_started.assert_called_once_with()
 
 
-def test_shutdown_should_detach_when_worker_never_finishes_and_stay_responsive(
-    qtbot, operation_coordinator, monkeypatch
+def test_shutdown_should_wait_for_workers_before_coordinator_destruction(
+    qtbot, monkeypatch
 ):
-    coordinator, callbacks = operation_coordinator
+    callbacks = MagicMock()
+    coordinator = AppOperationCoordinator(
+        on_search_started=callbacks.on_search_started,
+        on_search_result=callbacks.on_search_result,
+        on_search_error=callbacks.on_search_error,
+        on_playlist_result=callbacks.on_playlist_result,
+        on_playlist_error=callbacks.on_playlist_error,
+        log_error=callbacks.log_error,
+    )
     query_started = Event()
+    release_query = Event()
 
     def search(_criteria, cancellation):
         query_started.set()
-        # Short block (not 60s) still outlasts both capped shutdown timeouts,
-        # exercising the detach path without slowing teardown.
-        cancellation_event = Event()
-        cancellation_event.wait(1.0)
+        release_query.wait(2.0)
         return []
 
     search_service = MagicMock()
@@ -253,29 +256,33 @@ def test_shutdown_should_detach_when_worker_never_finishes_and_stay_responsive(
 
     coordinator.request_search(criteria, search_service)
     assert query_started.wait(1)
+    worker = coordinator._workers[("search", 1)]
+    worker_destroyed = Event()
+    worker.destroyed.connect(worker_destroyed.set)
 
-    # Cap both waits so the test exercises the detach path quickly.
+    # Cap the initial grace period and prove shutdown keeps ownership until done.
     monkeypatch.setattr(
         "MyVideoExplorer.app_operations.app_operation_coordinator."
         "OPERATION_WORKER_SHUTDOWN_TIMEOUT_MS",
         50,
     )
-    monkeypatch.setattr(
-        "MyVideoExplorer.app_operations.app_operation_coordinator."
-        "OPERATION_WORKER_DETACH_TIMEOUT_MS",
-        100,
-    )
 
+    release_timer = Timer(0.25, release_query.set)
+    release_timer.start()
     started = time.monotonic()
     coordinator.shutdown()
     elapsed_ms = (time.monotonic() - started) * 1000
+    release_timer.join()
 
-    # Shutdown returned instead of hanging on the stuck worker.
-    assert elapsed_ms < 5000
+    assert elapsed_ms >= 150
+    assert not worker.isRunning()
+    assert worker.parent() is coordinator
     assert coordinator.request_search(criteria, search_service) is None
+
+    coordinator_destroyed = Event()
+    coordinator.destroyed.connect(coordinator_destroyed.set)
+    coordinator.deleteLater()
+    qtbot.waitUntil(coordinator_destroyed.is_set)
+    qtbot.waitUntil(worker_destroyed.is_set)
     callbacks.on_search_result.assert_not_called()
     assert callbacks.log_error.call_count >= 1
-    assert any(
-        "detaching without confirmation" in str(call.args)
-        for call in callbacks.log_error.call_args_list
-    )

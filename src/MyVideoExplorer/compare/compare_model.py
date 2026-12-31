@@ -27,11 +27,11 @@ from MyVideoExplorer.compare.compare_format import (
     format_resolution as format_compare_resolution,
 )
 from MyVideoExplorer.compare.compare_format import format_score as format_compare_score
+from MyVideoExplorer.compare.compare_page_worker import ComparePageWorker
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMN_INDEX,
     COMPARE_RESULT_PROJECTION,
 )
-from MyVideoExplorer.compare.compare_worker import ComparePageWorker
 from MyVideoExplorer.compare.quality_comparison import (
     codec_rank,
     validate_quality_weights,

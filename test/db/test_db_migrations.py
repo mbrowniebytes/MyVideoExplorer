@@ -10,9 +10,9 @@ from typing import cast
 import duckdb
 import pytest
 
-from MyVideoExplorer.db.db_filters import DbFilters
 from MyVideoExplorer.db.db_migrations import DbMigrations, DbType
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.filters.db_filters import DbFilters
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS_DIR = PROJECT_ROOT / "src" / "MyVideoExplorer" / "db" / "migrations"

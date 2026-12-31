@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from MyVideoExplorer.app.app_signals_model import SignalFlow, SignalPayload
+from MyVideoExplorer.app.signal_flow import SignalFlow
+from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.folder_filter.filter_last_played_widget import (
     FilterLastPlayedWidget,
@@ -30,17 +31,17 @@ from MyVideoExplorer.folder_filter.filter_qty_played_widget import (
 from MyVideoExplorer.folder_filter.filter_tag_value_widget import (
     FilterTagValueWidget,
 )
-from MyVideoExplorer.folder_filter.folder_filter_table_protocol import (
-    TagCloudProtocol,
-)
+from MyVideoExplorer.folder_filter.tag_cloud_protocol import TagCloudProtocol
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.filtering.filter_criteria_validation_error import (
+    FilterCriteriaValidationError,
+)
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     TAG_MATCH_ALL_EXACT,
     TAG_MATCH_ANY_SUBSTRING,
-    FilterCriteriaValidationError,
     FilterCriterion,
     decode_tag_filter_value,
     encode_tag_filter_value,

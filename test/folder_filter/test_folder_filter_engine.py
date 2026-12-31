@@ -6,7 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from MyVideoExplorer.db.query_cancellation import QueryCancellation, QueryCancelledError
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+from MyVideoExplorer.db.query_cancelled_error import QueryCancelledError
 from MyVideoExplorer.folder_filter.folder_filter_engine import FolderFilterEngine
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel

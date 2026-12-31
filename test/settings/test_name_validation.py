@@ -7,7 +7,8 @@ from unittest.mock import MagicMock
 import pytest
 
 import MyVideoExplorer.settings.settings_state as ss
-from MyVideoExplorer.db.db_filters import DbFilters
+from MyVideoExplorer.db.filters.db_filters import DbFilters
+from MyVideoExplorer.db.filters.filter_manual_order_store import FilterManualOrderStore
 from MyVideoExplorer.settings.settings_state import SettingsState
 
 # --- SettingsState media config validation tests ---
@@ -156,7 +157,7 @@ def test_validate_media_configs_should_preserve_trailing_space_path_names(
 
 
 def test_manual_filter_items_should_preserve_trailing_space_paths():
-    normalized = DbFilters._normalize_manual_items(
+    normalized = FilterManualOrderStore.normalize_items(
         [
             {
                 "media_folder": "/media/films ",

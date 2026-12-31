@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
-    QDateEdit,
     QHBoxLayout,
     QLabel,
-    QMenu,
     QSpinBox,
     QStyle,
     QStyleOptionSpinBox,
@@ -16,7 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from MyVideoExplorer.db.db_tags import DbTags
+from MyVideoExplorer.db.models.tag_state_protocol import TagStateProtocol
 from MyVideoExplorer.lang.lang_en import LangEn
+from MyVideoExplorer.media_info_side.last_played_date_edit import LastPlayedDateEdit
 from MyVideoExplorer.media_info_side.media_info_side_facts_widget import (
     MediaInfoSideFactsWidget,
 )
@@ -24,56 +24,11 @@ from MyVideoExplorer.media_info_side.media_info_side_header_widget import (
     MediaInfoSideHeaderWidget,
 )
 from MyVideoExplorer.settings.settings_state import SettingsState
-from MyVideoExplorer.tag_cloud.tag_cloud_media import TagCloudMedia, TagStateProtocol
+from MyVideoExplorer.tag_cloud.tag_cloud_media import TagCloudMedia
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.text.str_util import StrUtil
-
-
-class LastPlayedDateEdit(QDateEdit):
-    """Date edit that opens on its selected date, or today when unset."""
-
-    def __init__(
-        self, parent: QWidget | None = None, lang: LangEn | None = None
-    ) -> None:
-        super().__init__(parent)
-        self.lang = lang or LangEn()
-        self.setCalendarPopup(True)
-        self.calendarWidget().installEventFilter(self)
-        self.setToolTip(self.lang.ui.media_info_side.clear_date_tooltip)
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self.calendarWidget() and event.type() == QEvent.Type.Show:
-            QTimer.singleShot(0, self._set_calendar_popup_date)
-        return super().eventFilter(watched, event)
-
-    def keyPressEvent(self, event) -> None:
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
-            self.setDate(self.minimumDate())
-            return
-        super().keyPressEvent(event)
-
-    def contextMenuEvent(self, event) -> None:
-        menu = self._build_context_menu()
-        clear_action = menu.actions()[0]
-        if menu.exec(event.globalPos()) == clear_action:
-            self.setDate(self.minimumDate())
-
-    def _build_context_menu(self) -> QMenu:
-        menu = QMenu(self)
-        menu.addAction(self.lang.ui.media_info_side.clear_date)
-        return menu
-
-    def _set_calendar_popup_date(self) -> None:
-        calendar = self.calendarWidget()
-        popup_date = (
-            self.date() if self.date() > self.minimumDate() else QDate.currentDate()
-        )
-        calendar.blockSignals(True)
-        calendar.setSelectedDate(popup_date)
-        calendar.setCurrentPage(popup_date.year(), popup_date.month())
-        calendar.blockSignals(False)
 
 
 class MediaInfoSideContentWidget(QWidget, ThemableMixin):
