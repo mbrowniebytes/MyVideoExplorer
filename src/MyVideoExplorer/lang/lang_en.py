@@ -121,7 +121,7 @@ class _FolderListStrings:
         self.databases = "Databases"
         self.file_system = "File System"
         self.empty_state_no_media = "No media folders configured.\nOpen Settings (Gear) → Media and add a media folder."
-        self.scan_error = "Folder scan incomplete. {message}"
+        self.scan_error = "Folder scan incomplete.\n{message}"
         self.root_controls_refresh_failed = (
             "Could not refresh folder controls: {message}. "
             "Check the configured media roots and try again."

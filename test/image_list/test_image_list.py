@@ -158,6 +158,16 @@ class TestImageList:
 
         image_list.image_list_view.load_pixmap.assert_not_called()
 
+    def test_request_next_image_should_not_show_loading_text_for_local_file(
+        self, image_list, qtbot
+    ):
+        image_list.images = ["img1.jpg"]
+
+        image_list.request_next_image()
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
+
+        image_list.image_list_view.show_loading_state.assert_not_called()
+
     def test_request_next_image_should_keep_ui_responsive_during_decode(
         self, image_list, monkeypatch, qtbot
     ):

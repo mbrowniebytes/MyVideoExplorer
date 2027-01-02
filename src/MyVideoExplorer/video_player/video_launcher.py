@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ntpath
 import os
 import re
 import shlex
@@ -179,8 +180,12 @@ class VideoLauncher:
             if not video_paths:
                 return launch_outcome.LaunchOutcome(False, "No videos were supplied")
             player_arguments = parse_player_arguments(arguments)
+            use_native_vlc_paths = IS_WINDOWS and self._is_vlc(executable)
             launch_video_paths = [
-                FileUtils.normalize_path(video_path) for video_path in video_paths
+                ntpath.normpath(FileUtils.normalize_path(video_path))
+                if use_native_vlc_paths
+                else FileUtils.normalize_path(video_path)
+                for video_path in video_paths
             ]
             command = [executable, *player_arguments, *launch_video_paths]
             if self._command_is_too_long(command):

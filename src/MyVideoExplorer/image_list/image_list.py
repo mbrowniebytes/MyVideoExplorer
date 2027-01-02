@@ -255,7 +255,6 @@ class ImageList(QWidget, ThemableMixin):
         self._image_decode_generation += 1
         generation = self._image_decode_generation
         self._cancel_active_image_decode()
-        self.image_list_view.show_loading_state()
 
         worker = ImageDecodeWorker(generation, image_path, parent=self)
         self._active_image_decode = worker

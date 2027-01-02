@@ -118,6 +118,25 @@ async def test_vlc_output_capture_is_disabled_by_default():
     assert _kwargs.get("clean_environment") is True
 
 
+@pytest.mark.asyncio
+@patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
+async def test_windows_vlc_should_receive_native_media_path():
+    launcher = VideoLauncher(MagicMock())
+
+    with patch.object(
+        launcher, "_launch_process", new_callable=AsyncMock
+    ) as mock_launch:
+        await launcher.play_via_player(r"C:\Apps\VLC\vlc.exe", "C:/Videos/My Movie.mp4")
+
+    launch_call = mock_launch.await_args
+    assert launch_call is not None
+    command = launch_call.args[0]
+    assert command == [
+        r"C:\Apps\VLC\vlc.exe",
+        r"C:\Videos\My Movie.mp4",
+    ]
+
+
 @patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
 def test_windows_argument_text_should_preserve_path_backslashes():
     assert parse_player_arguments(

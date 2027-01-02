@@ -635,6 +635,14 @@ class SettingsMediaTab(SettingsBaseTab):
         self._refresh_scan_all_button_state()
         self._on_media_scan_state_changed()
 
+    def _sort_media_configs_by_name(self) -> None:
+        self.media_configs.sort(
+            key=lambda config: (
+                not bool(str(config.get("label", "")).strip()),
+                str(config.get("label", "")).strip().casefold(),
+            )
+        )
+
     def _has_running_media_scans(self, *, exclude_meta_scan: bool = False) -> bool:
         if getattr(self, "_scan_all_active", False):
             return True
@@ -851,6 +859,11 @@ class SettingsMediaTab(SettingsBaseTab):
             media_config.setdefault("_previous_label", str(media_config.get(key, "")))
         media_config[key] = value
         self._on_setting_changed()
+        if key == "label":
+            for section in self.folder_nav_content.findChildren(
+                SettingsMediaFolderBrowserSection
+            ):
+                section.apply_changes()
 
     def _on_folder_selected(
         self, value: str, folder_edit: QLineEdit, media_config: dict[str, Any]
@@ -865,6 +878,11 @@ class SettingsMediaTab(SettingsBaseTab):
     def _add_folder(self) -> None:
         if self._warn_media_operation_in_progress():
             return
+        for section in self.folder_nav_content.findChildren(
+            SettingsMediaFolderBrowserSection
+        ):
+            section.apply_changes()
+
         new_config = {
             "label": "",
             "path": "",
@@ -884,15 +902,14 @@ class SettingsMediaTab(SettingsBaseTab):
         self.highlight_save_button()
 
     def _click_new_folder_label(self, folder_config: dict[str, Any]) -> None:
-        item = self.folder_nav_layout.itemAt(self.folder_nav_layout.rowCount() - 1)
-        if item is not None:
-            widget = item.widget()
-            if widget is not None:
-                for child in widget.findChildren(QLineEdit):
-                    if child.text() == self.lang.ui.settings.media.new_folder:
-                        child.setFocus()
-                        child.selectAll()
-                        return
+        for section in self.folder_nav_content.findChildren(
+            SettingsMediaFolderBrowserSection
+        ):
+            if section.media_config is folder_config:
+                self.folder_scroll_area.ensureWidgetVisible(section)
+                section.label_edit.setFocus()
+                section.label_edit.selectAll()
+                return
 
     def _remove_folder(self, media_config: dict[str, Any]) -> None:
         if self._warn_media_operation_in_progress():
@@ -987,11 +1004,20 @@ class SettingsMediaTab(SettingsBaseTab):
             )
             return False
 
+        original_config_order = list(self.media_configs)
+        self._sort_media_configs_by_name()
+        config_order_changed = any(
+            config is not original_config
+            for config, original_config in zip(
+                self.media_configs, original_config_order
+            )
+        )
         media_configs_in_state_before_save = deepcopy(self.state.media_configs)
         media_configs_before_rename = deepcopy(self.media_configs)
         try:
             self.state.sync_db_file_names(self.media_configs)
         except (OSError, ValueError) as exc:
+            self.media_configs[:] = original_config_order
             QMessageBox.critical(
                 self,
                 self.lang.ui.settings.media.media_db_rename_error,
@@ -1018,8 +1044,11 @@ class SettingsMediaTab(SettingsBaseTab):
                 raise
 
         if not self._save_with_feedback(save_media_with_rollback):
+            self.media_configs[:] = original_config_order
             return False
         self.reset_save_button()
+        if config_order_changed:
+            self._refresh_folder_nav_settings()
 
         # Refresh Meta tab scan targets after saving
         self.refresh_scan_targets()
