@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, QThreadPool, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QCloseEvent, QColor
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
 from MyVideoExplorer.app.signal_flow import SignalFlow
@@ -19,6 +19,8 @@ from MyVideoExplorer.utils.logging.log_util import LogUtil
 
 
 class FolderListView(QListWidget):
+    ACCESSIBILITY_SHUTDOWN_TIMEOUT_MS = 2000
+
     folder_selected = Signal(object)
 
     def __init__(self, log_util: LogUtil, lang: LangEn) -> None:
@@ -28,6 +30,8 @@ class FolderListView(QListWidget):
         self._accessibility_generation = 0
         self._accessibility_workers: dict[int, FolderAccessibilityCheck] = {}
         self._pending_accessibility_request: tuple[int, list[str]] | None = None
+        self._accessibility_thread_pool = QThreadPool(self)
+        self._closed = False
         self.connect_sigs()
 
     def connect_sigs(self) -> None:
@@ -147,6 +151,8 @@ class FolderListView(QListWidget):
     def _check_accessibility_async(
         self, generation: int, folder_items: list[FileUtilModel]
     ) -> None:
+        if self._closed:
+            return
         paths = list(dict.fromkeys(item.full_path for item in folder_items))
         if self._accessibility_workers:
             self._pending_accessibility_request = (generation, paths)
@@ -161,18 +167,22 @@ class FolderListView(QListWidget):
             worker.cancel()
 
     def _start_accessibility_check(self, generation: int, paths: list[str]) -> None:
+        if self._closed:
+            return
         worker = FolderAccessibilityCheck(
             generation,
             paths,
         )
         worker.signals.completed.connect(self._apply_accessibility_results)
         self._accessibility_workers[generation] = worker
-        QThreadPool.globalInstance().start(worker)
+        self._accessibility_thread_pool.start(worker)
 
     def _apply_accessibility_results(
         self, generation: int, results: dict[str, bool]
     ) -> None:
         self._accessibility_workers.pop(generation, None)
+        if self._closed:
+            return
         if generation == self._accessibility_generation:
             for row in range(self.count()):
                 item = self.item(row)
@@ -185,6 +195,27 @@ class FolderListView(QListWidget):
         self._pending_accessibility_request = None
         if pending is not None and pending[0] == self._accessibility_generation:
             self._start_accessibility_check(*pending)
+
+    def shutdown_accessibility_checks(self, timeout_ms: int | None = None) -> bool:
+        """Cancel and bounded-wait for this view's accessibility checks."""
+        self._closed = True
+        self._accessibility_generation += 1
+        self._cancel_accessibility_checks()
+        timeout = (
+            self.ACCESSIBILITY_SHUTDOWN_TIMEOUT_MS
+            if timeout_ms is None
+            else max(0, timeout_ms)
+        )
+        completed = self._accessibility_thread_pool.waitForDone(timeout)
+        if completed:
+            self._accessibility_workers.clear()
+        return completed
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.shutdown_accessibility_checks():
+            event.accept()
+        else:
+            event.ignore()
 
     def refresh_icons(self, get_icon_func) -> None:
         for row in range(self.count()):

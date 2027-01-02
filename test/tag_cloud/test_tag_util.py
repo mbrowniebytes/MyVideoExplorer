@@ -5,11 +5,13 @@ from PySide6.QtWidgets import QToolButton, QWidget
 
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.tag_cloud.tag_util import (
-    VALID_NAME_PATTERN,
     get_contrast_text_color,
     style_painter_button,
-    validate_name,
     validate_tag_name,
+)
+from MyVideoExplorer.utils.text.name_validation import (
+    VALID_NAME_PATTERN,
+    validate_name,
 )
 
 # -- Color and styling tests --

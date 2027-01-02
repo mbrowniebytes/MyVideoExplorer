@@ -37,7 +37,7 @@ class DbTags:
         self.settings_state = settings_state
         self.cancellation = cancellation
         self.path_utils = path_utils or FileUtils()
-        self.db_service = db_service
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._tags_cache: list[dict[str, str]] | None = None
@@ -214,7 +214,8 @@ class DbTags:
             backup_database(self.path_utils.normalize_path(self.db_path))
             for db_path in media_db_paths:
                 self._check_cancelled()
-                backup_database(db_path)
+                with self.db_service.lock(db_path):
+                    backup_database(db_path)
 
             payload = {
                 "tags": normalized,
@@ -246,9 +247,9 @@ class DbTags:
             ):
                 return None
 
-            DbMigrations(db_path).run_migrations()
+            DbMigrations(db_path, db_service=self.db_service).run_migrations()
             posix_path = self.path_utils.normalize_path(file_path)
-            with duckdb.connect(self.path_utils.normalize_path(db_path)) as con:
+            with self.db_service.connect(db_path) as con:
                 result = con.execute(
                     "SELECT user_tags FROM media_file "
                     f"WHERE {self._file_path_predicate()}",
@@ -265,9 +266,9 @@ class DbTags:
                 return False
 
             normalized_tags = self._normalize_user_tags(tags)
-            DbMigrations(db_path).run_migrations()
+            DbMigrations(db_path, db_service=self.db_service).run_migrations()
             posix_path = self.path_utils.normalize_path(file_path)
-            with duckdb.connect(self.path_utils.normalize_path(db_path)) as con:
+            with self.db_service.connect(db_path) as con:
                 updated = con.execute(
                     "UPDATE media_file SET user_tags = ? "
                     f"WHERE {self._file_path_predicate()} "
@@ -335,14 +336,7 @@ class DbTags:
                 visited_paths.add(database_identity)
 
                 DbMigrations(db_path, db_service=self.db_service).run_migrations()
-                connection = (
-                    self.db_service.connect(db_path)
-                    if self.db_service is not None
-                    else duckdb.connect(
-                        self.path_utils.normalize_path(db_path), read_only=False
-                    )
-                )
-                with connection as con:
+                with self.db_service.connect(db_path) as con:
                     rows = con.execute(
                         """
                         SELECT tag, count(*)
@@ -379,12 +373,7 @@ class DbTags:
                     f"Cannot complete tag update; media database is missing: {db_path}"
                 )
             DbMigrations(db_path, db_service=self.db_service).run_migrations()
-            connection = (
-                self.db_service.connect(db_path)
-                if self.db_service is not None
-                else duckdb.connect(normalized_db_path, read_only=False)
-            )
-            with connection as con, transaction(con):
+            with self.db_service.connect(db_path) as con, transaction(con):
                 media_rows = con.execute(
                     "SELECT file_path, user_tags FROM media_file "
                     "WHERE user_tags IS NOT NULL"

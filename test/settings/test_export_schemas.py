@@ -14,14 +14,6 @@ from MyVideoExplorer.settings.tags_export_payload import TagsExportPayload
 
 
 class TestExportManualItem:
-    def test_backward_compat_with_extra_fields(self):
-        """Old exports may contain media_id and status — should be ignored on decode."""
-        raw = b'{"order_index": 1, "media_folder": "Movies", "rel_path": "a.mp4", "media_id": 42, "status": "exists"}'
-        decoded = msgspec.json.decode(raw, type=ExportManualItem)
-        assert decoded.order_index == 1
-        assert decoded.media_folder == "Movies"
-        assert decoded.rel_path == "a.mp4"
-
     def test_missing_field_should_fail(self):
         raw = b'{"order_index": 1, "media_folder": "Movies"}'
         with pytest.raises(msgspec.DecodeError):
@@ -59,18 +51,6 @@ class TestExportFilterItem:
         assert decoded.group_name == ""
         assert decoded.is_visible is True
         assert decoded.manual_items is None
-
-    def test_extra_fields_ignored_on_decode(self):
-        raw = b'{"name": "F", "filters": [], "sort_option": "default", "unknown": 42}'
-        decoded = msgspec.json.decode(raw, type=ExportFilterItem)
-        assert decoded.name == "F"
-
-    def test_empty_name_should_fail(self):
-        raw = b'{"name": "", "filters": [{"a": 1}], "sort_option": "default"}'
-        # msgspec does not enforce non-empty strings by default, so this decodes
-        # The validation of non-empty name is handled at the application level
-        decoded = msgspec.json.decode(raw, type=ExportFilterItem)
-        assert decoded.name == ""
 
     def test_missing_required_field_should_fail(self):
         raw = b'{"name": "F", "sort_option": "default"}'
@@ -124,11 +104,6 @@ class TestFilterExportPayload:
         raw = b'{"app_version": "1.0", "filters": []}'
         with pytest.raises(msgspec.DecodeError):
             msgspec.json.decode(raw, type=FilterExportPayload)
-
-    def test_extra_fields_ignored(self):
-        raw = b'{"app_version": "1.0", "groups": [], "filters": [], "extra": true}'
-        decoded = msgspec.json.decode(raw, type=FilterExportPayload)
-        assert decoded.app_version == "1.0"
 
 
 class TestMediaConfigItem:

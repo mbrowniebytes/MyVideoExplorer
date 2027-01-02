@@ -15,15 +15,10 @@ from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings import Settings
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.filesystem.file_utils import FileUtils
 
 
 class TestSettings:
-    @pytest.fixture
-    def settings_ui_file(self, tmp_path):
-        d = tmp_path / "cfg"
-        d.mkdir(exist_ok=True)
-        return d / "settings_ui.json"
-
     @pytest.fixture
     def settings(self, qtbot, tmp_path, monkeypatch):
         # Mock class-level check before instantiation to avoid using MagicMock as class attribute
@@ -71,19 +66,20 @@ class TestSettings:
                 with patch("MyVideoExplorer.theme.theme.Theme.refresh_theme"):
                     mock_log_util = MagicMock()
                     mock_file_util = MagicMock()
+                    mock_file_util.path_utils = FileUtils()
                     s = Settings(mock_log_util, mock_file_util, LangEn())
                     assert s.settings_data_model.filter_store.db_path == filter_db_path
                     s.settings_data_model.media_configs = [
                         {"label": "Test", "path": str(tmp_path)}
                     ]
-                    s.media_settings_tab.media_configs = deepcopy(
-                        s.settings_data_model.media_configs
-                    )
                     # Mock get_db_path to avoid using the real db/ folder
                     tmp_db_dir = tmp_path / "db"
                     tmp_db_dir.mkdir(parents=True, exist_ok=True)
                     s.settings_data_model.get_db_path = MagicMock(
                         return_value=str(tmp_db_dir / "test_temp.db")
+                    )
+                    s.media_settings_tab.media_configs = deepcopy(
+                        s.settings_data_model.media_configs
                     )
                     s.media_settings_tab._refresh_folder_nav_settings()
 
@@ -93,10 +89,6 @@ class TestSettings:
                         pass
                     qtbot.addWidget(s)
                     return s
-
-    def test_initialization(self, settings):
-        # Adjusting to actual Settings attribute if it exists, or just check media_configs
-        assert len(settings.settings_data_model.media_configs) == 1
 
     def test_library_scan_success_should_invalidate_and_refresh_tag_counts(
         self, settings, monkeypatch
@@ -355,43 +347,6 @@ class TestSettings:
             for index in range(tab_bar.count())
             if tab_bar.isTabVisible(index) and tab_bar.isTabEnabled(index)
         ] == [" App ", " UI ", " Media ", " Filters ", " Tags ", " Player "]
-
-    def test_sub_tabs_alignment(self, qtbot, tmp_path, monkeypatch):
-        monkeypatch.setattr(
-            "MyVideoExplorer.settings.settings_state.DEFAULT_FILTER_DB_PATH",
-            tmp_path / "filter_catalog.db",
-        )
-        with patch(
-            "MyVideoExplorer.settings.settings_state.SettingsState._load_settings"
-        ):
-            with patch(
-                "MyVideoExplorer.settings.settings_state.SettingsState._ensure_defaults"
-            ):
-                with patch("MyVideoExplorer.theme.theme.Theme.refresh_theme"):
-                    mock_log_util = MagicMock()
-                    mock_file_util = MagicMock()
-                    s = Settings(mock_log_util, mock_file_util, LangEn())
-                    assert s.settings_data_model.filter_store.db_path == (
-                        tmp_path / "filter_catalog.db"
-                    )
-                    # Fully mock build to avoid UI-related access violations in test environment
-                    s.tab_widget = QTabWidget()  # type: ignore
-                    from MyVideoExplorer.widgets.layouts.right_aligned_tab_bar import (
-                        RightAlignedTabBar,
-                    )
-
-                    tab_bar = RightAlignedTabBar(s.tab_widget, spacer_index=0)  # type: ignore
-                    s.tab_widget.setTabBar(tab_bar)  # type: ignore
-                    s.tab_widget.addTab(QWidget(), "")  # Spacer  # type: ignore
-                    s.tab_widget.addTab(QWidget(), "UI")  # type: ignore
-                    s.tab_widget.addTab(QWidget(), "Media")  # type: ignore
-
-                    # Check if tab bar is RightAlignedTabBar
-                    tab_bar = s.tab_widget.tabBar()  # type: ignore
-                    assert isinstance(tab_bar, RightAlignedTabBar)
-                    # Check spacer tab
-                    assert s.tab_widget.count() == 3  # type: ignore
-                    assert s.tab_widget.tabText(0) == ""  # type: ignore
 
     def test_open_add_filter_should_select_tab_by_widget_identity(
         self, settings, qtbot

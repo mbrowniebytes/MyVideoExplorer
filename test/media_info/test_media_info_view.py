@@ -142,7 +142,6 @@ class TestMediaInfoView:
 
         media_info_view.clear_nfo()
         media_info_view.clear_nfo()
-        qtbot.wait(200)
 
         assert media_info_view.movie_info is None
         assert not media_info_view._section_build_timer.isActive()
@@ -225,6 +224,14 @@ class TestMediaInfoView:
         assert common_section.isHidden()
         assert not common_button.isChecked()
 
+        # _toggle_section hides/shows the section and syncs the toolbar button
+        media_info_view._toggle_section("section_common")
+        assert not common_section.isHidden()
+        assert common_button.isChecked()
+        media_info_view._toggle_section("section_common")
+        assert common_section.isHidden()
+        assert not common_button.isChecked()
+
         media_info_view.set_view_mode("image_list")
         qtbot.waitUntil(
             lambda: (
@@ -297,23 +304,6 @@ class TestMediaInfoView:
         assert media_info_view.toolbar_widget.section_toggle_buttons_by_id[
             "section_common"
         ].isChecked()
-
-    def test_toggle_section(self, media_info_view, mock_nfo_data, qtbot):
-        media_info_view.build_from_movie_info(mock_nfo_data)
-
-        # Common section should be built and visible by default
-        qtbot.waitUntil(
-            lambda: media_info_view.section_widgets.get("section_common") is not None
-        )
-        common_widget = media_info_view.section_widgets.get("section_common")
-        assert common_widget is not None
-        assert not common_widget.isHidden()
-
-        media_info_view._toggle_section("section_common")
-        assert common_widget.isHidden()
-
-        media_info_view._toggle_section("section_common")
-        assert not common_widget.isHidden()
 
     def test_play_video_signal(self, media_info_view, mock_nfo_data, qtbot):
         media_info_view.build_from_movie_info(mock_nfo_data)

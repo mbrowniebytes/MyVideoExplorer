@@ -150,8 +150,13 @@ class FileUtil:
                 self.log_util.error(f"Failed to scan directory {normalized_path}: {e}")
             raise
 
-    def list_directory_result(self, path: str) -> FileUtilDirectoryListing:
+    def list_directory_result(
+        self,
+        path: str,
+        cancellation_probe: Callable[[], bool] | None = None,
+    ) -> FileUtilDirectoryListing:
         """Return direct children and preserve directory-listing failures."""
+        self._raise_if_cancelled(cancellation_probe)
         target = Path(path)
         try:
             target_stat = target.stat()
@@ -182,13 +187,14 @@ class FileUtil:
 
         items: list[FileUtilModel] = []
         try:
-            entries = self._scan_directory(target)
+            entries = self._scan_directory(target, cancellation_probe)
         except OSError as error:
             return FileUtilDirectoryListing([], "unreadable", error)
 
         first_entry_error = None
         skipped_entry_count = 0
         for entry in entries:
+            self._raise_if_cancelled(cancellation_probe)
             try:
                 if entry.is_dir(follow_symlinks=False):
                     items.append(self.build_folder_item(entry.path, depth=0))
@@ -214,9 +220,13 @@ class FileUtil:
         """Return direct children for a folder, sorted by name."""
         return self.list_directory_result(path).items
 
-    def get_child_dirs_result(self, path: str) -> FileUtilDirectoryListing:
+    def get_child_dirs_result(
+        self,
+        path: str,
+        cancellation_probe: Callable[[], bool] | None = None,
+    ) -> FileUtilDirectoryListing:
         """Return directory children with the listing status preserved."""
-        result = self.list_directory_result(path)
+        result = self.list_directory_result(path, cancellation_probe)
         return FileUtilDirectoryListing(
             [item for item in result.items if item.is_dir],
             result.status,
@@ -228,9 +238,13 @@ class FileUtil:
         """Return only directory children of a path."""
         return self.get_child_dirs_result(path).items
 
-    def get_child_files_result(self, path: str) -> FileUtilDirectoryListing:
+    def get_child_files_result(
+        self,
+        path: str,
+        cancellation_probe: Callable[[], bool] | None = None,
+    ) -> FileUtilDirectoryListing:
         """Return file children with the listing status preserved."""
-        result = self.list_directory_result(path)
+        result = self.list_directory_result(path, cancellation_probe)
         return FileUtilDirectoryListing(
             [item for item in result.items if item.is_file],
             result.status,

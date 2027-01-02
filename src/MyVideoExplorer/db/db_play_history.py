@@ -5,20 +5,23 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_transaction import transaction
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.play_history import PlayHistory
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 
 class DbPlayHistory:
     def __init__(
-        self, settings_state: Any, path_utils: FileUtils | None = None
+        self,
+        settings_state: Any,
+        path_utils: FileUtils | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.path_utils = path_utils or FileUtils()
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
 
     def get_history(self, file_path: str) -> PlayHistory | None:
         db_path = self._get_db_path(file_path)
@@ -28,9 +31,9 @@ class DbPlayHistory:
         ):
             return None
 
-        DbMigrations(db_path).run_migrations()
+        DbMigrations(db_path, db_service=self.db_service).run_migrations()
         posix_path = self.path_utils.normalize_path(file_path)
-        with duckdb.connect(self.path_utils.normalize_path(db_path)) as con:
+        with self.db_service.connect(db_path) as con:
             result = con.execute(
                 "SELECT qty_played, last_played FROM media_file WHERE "
                 f"{self._file_path_predicate()}",
@@ -85,9 +88,9 @@ class DbPlayHistory:
         ):
             return False
 
-        DbMigrations(db_path).run_migrations()
+        DbMigrations(db_path, db_service=self.db_service).run_migrations()
         with (
-            duckdb.connect(self.path_utils.normalize_path(db_path)) as con,
+            self.db_service.connect(db_path) as con,
             transaction(con),
         ):
             updated = con.execute(query, parameters).fetchone()

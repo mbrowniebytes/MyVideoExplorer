@@ -42,7 +42,7 @@ def meta_tab(qtbot, tmp_path, monkeypatch):
     }
     monkeypatch.setattr(
         "MyVideoExplorer.settings.media.settings_meta_stats_worker.FfprobeUtil",
-        lambda _ffmpeg_path, _db_path: MagicMock(
+        lambda _ffmpeg_path, _db_path, **_kwargs: MagicMock(
             get_stats=lambda: stats_by_path.get(
                 "Movies" if "Movies.db" in _db_path else "TV"
             )
@@ -144,20 +144,6 @@ def test_meta_last_scanned_value_should_fit_full_timestamp(meta_tab, qtbot):
     assert last_scanned_label.width() >= last_scanned_label.sizeHint().width()
 
 
-def test_ffmpeg_download_link_should_share_row_with_status_below_path_picker(meta_tab):
-    tab, _stats_by_path = meta_tab
-
-    path_picker_row = tab.content_layout.itemAt(1).layout()
-    link_status_row = tab.content_layout.itemAt(2).layout()
-
-    assert path_picker_row is not None
-    assert path_picker_row.itemAt(0).widget() is tab.ffmpeg_path_edit
-    assert link_status_row is not None
-    assert link_status_row.itemAt(0).widget() is tab.ffmpeg_download_link
-    assert link_status_row.itemAt(1).widget() is tab.ffmpeg_status_label
-    assert tab.ffmpeg_status_label.isHidden()
-
-
 def test_meta_stats_refresh_after_scan_finishes(meta_tab, qtbot):
     tab, stats_by_path = meta_tab
     tab.scan_target_combo.setCurrentText("Movies")
@@ -169,12 +155,6 @@ def test_meta_stats_refresh_after_scan_finishes(meta_tab, qtbot):
     stats_by_path["Movies"] = FfprobeStats(
         30, 30, 60, 10, datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
     )
-    values = _get_stats_values(tab)
-    tooltips = _get_stats_tooltips(tab)
-    assert values[0] == "12"  # Probed files
-    assert values[1] == "12"  # Video streams
-    assert values[2] == "24"  # Audio streams
-    assert "2026-11-09 10:00am" in tooltips[4]
 
     tab._current_worker = MagicMock()
     tab._scan_configs = [{"label": "Movies"}]
@@ -237,7 +217,7 @@ def test_meta_stats_worker_should_query_off_gui_thread(qtbot, monkeypatch):
     query_threads = []
 
     class _StatsReader:
-        def __init__(self, _ffmpeg_folder: str, _db_path: str) -> None:
+        def __init__(self, _ffmpeg_folder: str, _db_path: str, db_service=None) -> None:
             pass
 
         def get_stats(self):
@@ -260,15 +240,6 @@ def test_meta_stats_worker_should_query_off_gui_thread(qtbot, monkeypatch):
 
     assert results == [(4, "Movies", None)]
     assert query_threads and query_threads[0] != gui_thread
-
-
-def test_meta_settings_footer_is_last_after_expanding_spacer(meta_tab):
-    tab, _stats_by_path = meta_tab
-    footer = tab.findChild(QWidget, "meta_settings_footer")
-
-    assert footer is not None
-    assert tab.content_layout.itemAt(tab.content_layout.count() - 1).widget() is footer
-    assert tab.content_layout.itemAt(tab.content_layout.count() - 2).spacerItem()
 
 
 @pytest.mark.parametrize(

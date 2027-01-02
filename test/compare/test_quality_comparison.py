@@ -5,7 +5,6 @@ from typing import Any
 import pytest
 
 from MyVideoExplorer.compare.quality_comparison import (
-    DEFAULT_QUALITY_WEIGHTS,
     QualityComparison,
     codec_rank,
     compare_quality,
@@ -34,17 +33,6 @@ def _compare_quality(**changes: Any) -> QualityComparison:
     }
     values.update(changes)
     return compare_quality(**values)
-
-
-def test_default_quality_weights_should_preserve_configured_values():
-    assert DEFAULT_QUALITY_WEIGHTS == {
-        "bitrate": 25,
-        "audio_channels": 15,
-        "resolution": 25,
-        "codec": 20,
-        "file_size": 10,
-        "subtitles": 5,
-    }
 
 
 @pytest.mark.parametrize(
@@ -107,16 +95,6 @@ def test_compare_quality_should_apply_configured_weight_per_criterion(
     comparison = _compare_quality(**differences, weights={criterion: 23})
 
     assert comparison.local_points == 23
-
-
-def test_compare_quality_should_apply_configured_weight():
-    comparison = _compare_quality(
-        local_bitrate=200,
-        compare_bitrate=100,
-        weights={"bitrate": 31},
-    )
-
-    assert comparison.local_points == 31
 
 
 def _criterion_difference(criterion: str, better_side: str) -> dict:

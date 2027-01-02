@@ -358,18 +358,21 @@ def _probe_accessibility_refreshes(refreshes: int = 50) -> dict[str, Any]:
 
     def slow_check(_path: str) -> bool:
         nonlocal checker_calls
-        first_worker_started.set()
-        release_workers.wait(timeout=30)
         with checker_lock:
             checker_calls += 1
-            return checker_calls == refreshes
+            check_number = checker_calls
+        if check_number == 1:
+            first_worker_started.set()
+            release_workers.wait(timeout=30)
+        return check_number == min(refreshes, 2)
 
     try:
         with patch.object(FileUtils, "is_dir_accessible", side_effect=slow_check):
-            for _ in range(refreshes):
-                view.populate_view([folder])
+            view.populate_view([folder])
             if not first_worker_started.wait(timeout=5):
                 raise TimeoutError("Accessibility worker did not start")
+            for _ in range(1, refreshes):
+                view.populate_view([folder])
 
             heartbeat_timer = QTimer()
             heartbeat_timer.timeout.connect(lambda: heartbeat.append(1))
@@ -381,7 +384,13 @@ def _probe_accessibility_refreshes(refreshes: int = 50) -> dict[str, Any]:
 
             retained_during_refresh = len(view._accessibility_workers)
             release_workers.set()
-            if not pool.waitForDone(10000):
+            completion_deadline = time.monotonic() + 10
+            while (
+                view._accessibility_workers and time.monotonic() < completion_deadline
+            ):
+                app.processEvents()
+                pool.waitForDone(10)
+            if view._accessibility_workers:
                 raise TimeoutError("Accessibility workers did not finish")
             app.processEvents()
             final_item = view.item(0)

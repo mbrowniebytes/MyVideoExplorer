@@ -9,8 +9,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
 from MyVideoExplorer.db import db_migrations, db_query
 from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
@@ -31,7 +29,7 @@ class FfprobeUtil:
     ) -> None:
         try:
             self.db_path = FileUtils.normalize_path(db_path)
-            self.db_service = db_service
+            self.db_service = db_service or MediaDatabaseService()
             self.ffprobe_path = self._resolve_ffprobe(ffmpeg_folder)
             self._init_db()
         except Exception:
@@ -41,10 +39,8 @@ class FfprobeUtil:
     def _init_db(self) -> None:
         """Ensure the database schema is up to date."""
         try:
-            migration = (
-                db_migrations.DbMigrations(self.db_path, db_service=self.db_service)
-                if self.db_service is not None
-                else db_migrations.DbMigrations(self.db_path)
+            migration = db_migrations.DbMigrations(
+                self.db_path, db_service=self.db_service
             )
             migration.run_migrations()
         except Exception:
@@ -73,9 +69,7 @@ class FfprobeUtil:
                 raise
 
     def _connect(self):
-        if self.db_service is not None:
-            return self.db_service.connect(self.db_path)
-        return duckdb.connect(self.db_path, read_only=False)
+        return self.db_service.connect(self.db_path)
 
     # ------------------------------------------------------------------ #
     # Public API

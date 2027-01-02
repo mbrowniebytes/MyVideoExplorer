@@ -26,11 +26,6 @@ class TestFolderListRandom:
         qtbot.addWidget(widget)
         return widget
 
-    def test_random_button_initial_state(self, folder_list):
-        """Verify that random button is disabled initially."""
-        assert folder_list.random_folder_button is not None
-        assert not folder_list.random_folder_button.isEnabled()
-
     def test_clear_filter_button_state_and_signal(self, folder_list, qtbot):
         assert folder_list.clear_filter_button.toolTip() == "Clear Filter and Search"
         assert not folder_list.clear_filter_button.icon().isNull()
@@ -45,16 +40,13 @@ class TestFolderListRandom:
         folder_list.set_clear_filter_enabled(False)
         assert not folder_list.clear_filter_button.isEnabled()
 
-    def test_random_button_enabled_when_folders_present(self, folder_list):
-        """Verify that random button is enabled when folders are loaded."""
-        items = [
-            FileUtilModel(type="dir", name="Folder A", full_path="/path/A", depth=0),
-        ]
-        folder_list.update_folder_list_by_items(items)
-        assert folder_list.random_folder_button.isEnabled()
+    def test_random_button_should_enable_and_disable_with_folder_items(
+        self, folder_list
+    ):
+        """Random button tracks the presence of loaded folders."""
+        assert folder_list.random_folder_button is not None
+        assert not folder_list.random_folder_button.isEnabled()
 
-    def test_random_button_disabled_when_empty(self, folder_list):
-        """Verify that random button is disabled when list is cleared."""
         items = [
             FileUtilModel(type="dir", name="Folder A", full_path="/path/A", depth=0),
         ]

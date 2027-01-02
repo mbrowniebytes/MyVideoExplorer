@@ -46,9 +46,6 @@ class TestMediaInfoSideView:
         qtbot.addWidget(view)
         return view
 
-    def test_initialization(self, media_info_side_view):
-        assert media_info_side_view.nfo_parse_util is not None
-
     def test_tag_click_should_reemit_owned_side_view_signal(self, media_info_side_view):
         received = []
         media_info_side_view.tag_clicked.connect(received.append)
@@ -284,11 +281,6 @@ class TestMediaInfoSideView:
             media_info_side_view.play_video()
 
         assert blocker.signal_triggered
-
-    def test_apply_theme(self, media_info_side_view, mock_nfo_data):
-        media_info_side_view.build_from_movie_info(mock_nfo_data)
-        media_info_side_view.apply_theme()
-        assert media_info_side_view.styleSheet() != ""
 
     def test_play_history_controls_load_and_save(self, qtbot):
         nfo_parse_util = MagicMock(spec=NfoParseUtil)

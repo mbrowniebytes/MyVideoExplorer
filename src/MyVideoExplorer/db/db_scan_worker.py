@@ -41,7 +41,7 @@ class ScanWorker(QThread):
         self.file_util = file_util
         self.nfo_util = nfo_util
         self.scan_new_only = scan_new_only
-        self.db_service = db_service
+        self.db_service = db_service or MediaDatabaseService(file_util.path_utils)
         self.lang = LangLoader.get_lang("en")
 
     @staticmethod
@@ -66,7 +66,8 @@ class ScanWorker(QThread):
         )
 
     def _backup_db(self, db_path: str) -> None:
-        backup_database(db_path)
+        with self.db_service.lock(db_path):
+            backup_database(db_path)
 
     def run(self):
         try:
@@ -202,14 +203,10 @@ class ScanWorker(QThread):
                 )
 
             if db_util is None:
-                db_util = (
-                    DbScanUtil(
-                        db_path,
-                        self.file_util.path_utils,
-                        db_service=self.db_service,
-                    )
-                    if self.db_service is not None
-                    else DbScanUtil(db_path, self.file_util.path_utils)
+                db_util = DbScanUtil(
+                    db_path,
+                    self.file_util.path_utils,
+                    db_service=self.db_service,
                 )
             db_util.save_media(
                 new_results,

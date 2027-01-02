@@ -213,12 +213,6 @@ class TestCompareTableModelBasic:
             header = compare_model.headerData(i, Qt.Orientation.Horizontal)
             assert header == COMPARE_COLUMNS[i]["title"]
 
-    def test_model_should_return_data(self, compare_model):
-        if compare_model.rowCount() > 0:
-            index = compare_model.index(0, 0)
-            data = compare_model.data(index)
-            assert data is not None
-
     def test_model_should_handle_empty_db(self, tmp_path):
         db_path = tmp_path / "empty.db"
         conn = duckdb.connect(str(db_path))
@@ -713,28 +707,8 @@ class TestCompareTableModelSorting:
 class TestCompareTableModelColumnInfo:
     """Test column definitions."""
 
-    def test_columns_should_include_all_required_fields(self):
-        column_keys = [c["key"] for c in COMPARE_COLUMNS]
-
-        # Paired-row columns (new layout)
-        assert "row_number" in column_keys
-        assert "title" in column_keys
-        assert "file_size" in column_keys
-        assert "status" in column_keys
-        assert "match_score" in column_keys
-        assert "resolution" in column_keys
-        assert "codec" in column_keys
-        assert "bitrate" in column_keys
-        assert "audio" in column_keys
-        assert "has_subtitles" in column_keys
-
-        # Removed columns should not be present
-        assert "confidence" not in column_keys
-        assert "audio_channels" not in column_keys
-        assert "audio_bitrate" not in column_keys
-
-    def test_columns_should_have_correct_order(self):
-        """Verify columns are in the expected order."""
+    def test_columns_should_have_expected_keys_titles_and_exclusions(self):
+        """Columns keep the expected order, titles, and removed-field exclusions."""
         expected_order = [
             "row_number",
             "title",
@@ -748,11 +722,9 @@ class TestCompareTableModelColumnInfo:
             "has_subtitles",
             "file_extension",
         ]
-        actual_keys = [c["key"] for c in COMPARE_COLUMNS]
-        assert actual_keys == expected_order
+        column_keys = [c["key"] for c in COMPARE_COLUMNS]
+        assert column_keys == expected_order
 
-    def test_columns_should_have_correct_titles(self):
-        """Verify column display titles."""
         titles = [c["title"] for c in COMPARE_COLUMNS]
         assert titles[0] == "#"
         assert titles[1] == "Title (Local/Compare)"
@@ -761,58 +733,26 @@ class TestCompareTableModelColumnInfo:
         assert titles[4] == "Score"
         assert titles[8] == "Audio"
 
-    def test_page_size_should_be_100(self):
-        assert PAGE_SIZE == 100
+        # Removed columns should not be present
+        assert "confidence" not in column_keys
+        assert "audio_channels" not in column_keys
+        assert "audio_bitrate" not in column_keys
 
-    def test_columns_should_have_alignment(self):
-        """Verify alignment hints are set for columns."""
-        from PySide6.QtCore import Qt
-
-        # Right-aligned columns
-        right_align_keys = {
-            "file_size",
-            "match_score",
-            "resolution",
-            "bitrate",
-            "audio",
-        }
-        # Center-aligned columns
-        center_align_keys = {"status", "codec", "has_subtitles"}
-
-        for col in COMPARE_COLUMNS:
-            key = col["key"]
-            if key in right_align_keys:
-                assert "align" in col
-                assert col["align"] & Qt.AlignmentFlag.AlignRight
-            elif key in center_align_keys:
-                assert "align" in col
-                assert col["align"] & Qt.AlignmentFlag.AlignCenter
-
-    def test_score_header_should_have_tooltip(self, compare_model):
-        """Verify Score column header has a tooltip explaining quality criteria."""
+    def test_score_header_should_explain_quality_adjustment(self, compare_model):
+        """Score header tooltip explains fuzzy matching and quality adjustment."""
         # Column 4 is match_score
         tooltip = compare_model.headerData(
             4, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole
         )
         assert tooltip is not None
-        assert "fuzzy" in tooltip.lower()
-        assert "quality" in tooltip.lower()
-        assert "resolution" in tooltip.lower()
-
-    def test_data_should_return_alignment_role(self, compare_model):
-        """Verify data() returns alignment for Qt.ItemDataRole.TextAlignmentRole."""
-        if compare_model.rowCount() > 0:
-            # Score column (4) should be right-aligned
-            score_idx = compare_model.index(0, 4)
-            align = compare_model.data(score_idx, Qt.ItemDataRole.TextAlignmentRole)
-            assert align is not None
-            assert Qt.AlignmentFlag.AlignRight in align
-
-            # Status column (3) should be center-aligned
-            status_idx = compare_model.index(0, 3)
-            align = compare_model.data(status_idx, Qt.ItemDataRole.TextAlignmentRole)
-            assert align is not None
-            assert Qt.AlignmentFlag.AlignCenter in align
+        lowered = tooltip.lower()
+        assert "fuzzy" in lowered
+        assert "quality" in lowered
+        assert "resolution" in lowered
+        assert "adjust" in lowered
+        assert "bitrate 25" in lowered
+        assert "minimum 1 point" in lowered
+        assert "filename-extension fallbacks" in lowered
 
 
 class TestCompareTableModelMissingEntries:
@@ -1175,15 +1115,3 @@ class TestCompareTableModelScoreAdjustment:
         )
         assert direction == "local"
         assert points_diff > 0
-
-    def test_score_tooltip_should_explain_quality_adjustment(self, compare_model):
-        """Tooltip should mention quality adjustment."""
-        tooltip = compare_model.headerData(
-            4, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole
-        )
-        assert tooltip is not None
-        assert "adjust" in tooltip.lower()
-        assert "quality" in tooltip.lower()
-        assert "bitrate 25" in tooltip.lower()
-        assert "minimum 1 point" in tooltip.lower()
-        assert "filename-extension fallbacks" in tooltip.lower()

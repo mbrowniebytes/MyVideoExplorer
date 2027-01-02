@@ -131,26 +131,6 @@ def test_filtered_items_with_folders_should_preserve_or_choose_selection(
     handler.image_list.update_image_from_folder.assert_not_called()
 
 
-def test_filtered_items_without_folders_should_clear_current_selection():
-    handler = _make_handler()
-    handler.controller.state.current_folder = "/media/Current"
-
-    def clear_current_folder(folder_path, force=False):
-        handler.controller.state.prior_folder = handler.controller.state.current_folder
-        handler.controller.state.current_folder = folder_path
-
-    handler.controller.set_current_folder.side_effect = clear_current_folder
-
-    handler.on_filtered_items([])
-    handler.on_filtered_items([])
-
-    assert handler.folder_list.populate_view.call_count == 2
-    handler.controller.set_current_folder.assert_called_once_with("", force=True)
-    assert handler.controller.state.current_folder == ""
-    assert handler.controller.state.prior_folder == "/media/Current"
-    handler.image_list.update_image_from_folder.assert_not_called()
-
-
 def test_empty_folder_selection_should_clear_media_context():
     handler = _make_handler()
     handler.controller.state.current_folder = ""
@@ -191,7 +171,9 @@ def test_empty_filtered_results_should_clear_context_through_controller_signal()
     )
 
     handler.on_filtered_items([])
+    handler.on_filtered_items([])
 
+    assert handler.folder_list.populate_view.call_count == 2
     assert controller.state.current_folder == ""
     assert controller.state.prior_folder == "/media/Current"
     assert controller.state.current_file == ""

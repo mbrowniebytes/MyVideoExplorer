@@ -23,6 +23,7 @@ from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.db.filters.db_filter import DbFilter
 from MyVideoExplorer.db.filters.db_filter_worker import (
     DbFilterWorker,
+    cancel_active_db_filter_workers,
     retain_db_filter_worker,
 )
 from MyVideoExplorer.db.filters.db_filters import DbFilters
@@ -1015,15 +1016,11 @@ class FolderFilters(QWidget, ThemableMixin):
             worker.cancel()
 
     def cancel_active_filter_query(self) -> None:
-        """Stop the current filter worker before app shutdown."""
+        """Stop and drain all retained filter workers before app shutdown."""
         self._filter_request_id += 1
-        worker = self._active_filter_worker
         self._cancel_filter_worker()
-        if (
-            worker is not None
-            and worker.isRunning()
-            and not worker.wait(FILTER_WORKER_SHUTDOWN_TIMEOUT_MS)
-        ):
+        overdue = cancel_active_db_filter_workers(FILTER_WORKER_SHUTDOWN_TIMEOUT_MS)
+        if overdue:
             error = "Folder filter worker exceeded shutdown timeout"
             logger.error(error)
             raise RuntimeError(error)

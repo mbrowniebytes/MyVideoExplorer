@@ -52,31 +52,20 @@ def test_app_state_handler_restores_saved_prior_folder_on_startup(tmp_path):
     )
 
 
-def test_app_state_handler_saves_last_folder_when_selection_is_empty():
+def test_app_state_handler_close_should_save_last_folder_and_close_only_once():
     QApplication.instance() or QApplication([])
     window = QMainWindow()
     container = MagicMock()
     container.controller.state.current_folder = ""
     container.controller.state.prior_folder = "/media/LastSelected"
-
     handler = AppStateHandler(container, window)
+
+    handler.close()
     handler.close()
 
     container.settings.settings_data_model.save_state.assert_called_once()
     saved_state = container.settings.settings_data_model.save_state.call_args.args[0]
     assert saved_state["prior_folder"] == "/media/LastSelected"
-
-
-def test_app_state_handler_close_should_save_and_close_logging_only_once():
-    QApplication.instance() or QApplication([])
-    window = QMainWindow()
-    container = MagicMock()
-    handler = AppStateHandler(container, window)
-
-    handler.close()
-    handler.close()
-
-    container.settings.settings_data_model.save_state.assert_called_once()
     container.log_util.log_memory.assert_called_once_with("Application closing...")
     container.log_util.close.assert_called_once_with()
 

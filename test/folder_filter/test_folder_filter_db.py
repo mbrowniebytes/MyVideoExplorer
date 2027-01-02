@@ -35,20 +35,25 @@ class TestFolderNavFiltersDB:
     @pytest.fixture
     def nav_filters(self, qtbot, settings_mock):
         file_util = MagicMock(spec=FileUtil)
-        # Mock build_hierarchy_from_paths
-        mock_dir = MagicMock(spec=FileUtilModel)
-        mock_dir.is_dir = True
-        mock_dir.is_file = False
-        mock_dir.full_path = "movies"
-        mock_dir.name = "movies"
 
-        mock_file = MagicMock(spec=FileUtilModel)
-        mock_file.is_dir = False
-        mock_file.is_file = True
-        mock_file.full_path = "movies/movie1.mp4"
-        mock_file.name = "movie1.mp4"
+        # Mock build_hierarchy_from_paths with a nested subfolder structure
+        def build_hierarchy_mock(paths, folder_path):
+            models = []
+            for p in [
+                "movies",
+                "movies/subdir1",
+                "movies/subdir1/movie1.mp4",
+                "movies/subdir1/movie2.mp4",
+            ]:
+                m = MagicMock(spec=FileUtilModel)
+                m.full_path = p
+                m.is_dir = p in ("movies", "movies/subdir1")
+                m.is_file = not m.is_dir
+                m.name = p.rsplit("/", maxsplit=1)[-1]
+                models.append(m)
+            return models
 
-        file_util.build_hierarchy_from_paths.return_value = [mock_dir, mock_file]
+        file_util.build_hierarchy_from_paths = build_hierarchy_mock
 
         nfo_util = MagicMock(spec=NfoParseUtil)
         # We need to ensure FolderFilterEngine also uses the updated db_enabled status
@@ -62,17 +67,18 @@ class TestFolderNavFiltersDB:
         return widget
 
     def test_apply_filters_db_enabled(self, nav_filters, qtbot, tmp_path):
-        # We need to mock duckdb
-        with patch("duckdb.connect") as mock_connect:
+        """DB filter uses the configured database and resolves nested matches to parent folders."""
+        with patch.object(nav_filters.db_filter.db_service, "open") as mock_open:
             mock_con = MagicMock()
-            mock_connect.return_value = mock_con
-            # Mock the query result
+            mock_open.return_value = mock_con
+            # Mock the query result with nested subfolder matches
             mock_con.execute.return_value.fetchall.return_value = [
-                ("movies/Film/movie1.mp4",)
+                ("movies/subdir1/movie1.mp4",),
+                ("movies/subdir1/movie2.mp4",),
             ]
 
             # Add a filter to ensure we get results back
-            nav_filters.filter_table.add_filter("File", "movie1")
+            nav_filters.filter_table.add_filter("File", "movie")
 
             on_complete_mock = MagicMock()
 
@@ -81,13 +87,9 @@ class TestFolderNavFiltersDB:
             )
             qtbot.waitUntil(lambda: on_complete_mock.called)
 
-            # Verify that duckdb was called
-            mock_connect.assert_called_with((tmp_path / "Test.db").as_posix())
+            mock_open.assert_called_with((tmp_path / "Test.db").as_posix())
 
-            # Verify that items were added
-            assert on_complete_mock.called
             items = on_complete_mock.call_args[0][0]
-            # We expect a dir
-            assert len(items) == 1
+            # Nested matches resolve to their parent directory
+            assert [item.full_path for item in items] == ["movies/subdir1"]
             assert items[0].is_dir
-            assert items[0].full_path == "movies/Film"

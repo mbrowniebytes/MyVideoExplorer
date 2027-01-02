@@ -35,14 +35,12 @@ class DbScanUtil:
     ):
         self.path_utils = path_utils or FileUtils()
         self.db_path = self.path_utils.normalize_path(db_path)
-        self.db_service = db_service
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
         self.lang = LangLoader.get_lang("en")
         self._init_db()
 
     def _connect(self):
-        if self.db_service is not None:
-            return self.db_service.connect(self.db_path)
-        return duckdb.connect(self.db_path, read_only=False)
+        return self.db_service.connect(self.db_path)
 
     @staticmethod
     def _normalize_array_value(value: Any) -> list[str] | None:

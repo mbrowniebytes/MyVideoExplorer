@@ -139,12 +139,7 @@ def load_playlists_from_json(
             return group_cache[group_key]
         group_id = filter_store.create_group(name)
         group_cache[group_key] = group_id
-        # Mark as system group
-        with filter_store._connect() as con:
-            con.execute(
-                "UPDATE filter_groups SET is_system = TRUE WHERE group_id = ?",
-                (group_id,),
-            )
+        filter_store.mark_group_as_system(group_id)
         return group_id
 
     # Collect all existing filters for update/delete matching

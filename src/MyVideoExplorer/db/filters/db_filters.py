@@ -33,9 +33,10 @@ from MyVideoExplorer.db.filters.saved_filter import (
     ManualFilterItem,
     SavedFilterRecord,
 )
-from MyVideoExplorer.tag_cloud.tag_util import validate_name
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
+from MyVideoExplorer.utils.text.name_validation import validate_name
 
 DEFAULT_FILTER_DB_PATH = Path("db") / "filter_catalog.db"
 FILTER_SORT_OPTIONS = {
@@ -66,16 +67,22 @@ class DbFilters:
         settings_state: Any,
         db_path: Path | str = DEFAULT_FILTER_DB_PATH,
         path_utils: FileUtils | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.db_path = Path(db_path)
         self.path_utils = path_utils or FileUtils()
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.db_filter = DbFilter(settings_state, self.path_utils)
+        self.db_filter = DbFilter(settings_state, self.path_utils, self.db_service)
         self._lock = threading.Lock()
         self._initialize()
         self._manual_order = FilterManualOrderStore(
-            self.settings_state, self.db_path, self.path_utils, self._lock
+            self.settings_state,
+            self.db_path,
+            self.path_utils,
+            self._lock,
+            self.db_service,
         )
         self._group_store = FilterGroupStore(self.db_path, self.path_utils)
         self._export_snapshot_reader = FilterCatalogExportSnapshotReader(
@@ -619,6 +626,10 @@ class DbFilters:
         Raises ValueError if a group with the same name already exists (case-insensitive).
         """
         return self._group_store.create_group(name)
+
+    def mark_group_as_system(self, group_id: int) -> None:
+        """Mark an existing filter group as system-owned."""
+        self._group_store.mark_group_as_system(group_id)
 
     def rename_group(self, group_id: int, new_name: str) -> None:
         """Rename a filter group.

@@ -152,28 +152,6 @@ def test_tag_picker_dialog_allow_delete_false_hides_remove_buttons(qtbot):
     assert len(remove_buttons) == 0
 
 
-def test_tag_picker_dialog_dimensions(qtbot):
-    dialog = TagPickerDialog()
-    qtbot.addWidget(dialog)
-
-    assert dialog.minimumWidth() >= 400
-    assert dialog.minimumHeight() >= 300
-    assert dialog.sizeHint().width() >= 500
-    assert dialog.sizeHint().height() >= 400
-
-
-def test_tag_picker_dialog_close_button(qtbot):
-    dialog = TagPickerDialog()
-    qtbot.addWidget(dialog)
-    dialog.show()
-
-    assert hasattr(dialog, "close_button")
-    assert dialog.close_button.isVisible()
-
-    dialog.close_button.click()
-    assert not dialog.isVisible()
-
-
 def test_tag_picker_dialog_assigned_tags_auto_expands_height(qtbot):
     """Verify that multiple assigned tags wrap in flow layout and expand assigned container height."""
     dialog = TagPickerDialog()

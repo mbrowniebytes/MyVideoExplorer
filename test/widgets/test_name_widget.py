@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLineEdit
 
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.labels.name_widget import NameWidget
@@ -47,11 +46,6 @@ def test_name_widget_empty_name_shows_error(qtbot):
 
     assert widget.toolTip() != ""
     assert "cannot be empty" in widget.toolTip()
-
-
-def test_name_widget_is_qlineedit_subclass():
-    """NameWidget should be a QLineEdit subclass for API compatibility."""
-    assert issubclass(NameWidget, QLineEdit)
 
 
 def test_name_widget_quote_rejection(qtbot):

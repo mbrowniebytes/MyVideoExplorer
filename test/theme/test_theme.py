@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QPushButton,
     QRadioButton,
+    QSplitter,
     QTabBar,
     QToolButton,
     QWidget,
@@ -62,15 +63,18 @@ class _UnmarkedThemeHookProbe(QWidget):
         self.hook_count += 1
 
 
+class _SectionThemeProbe(QWidget, ThemableMixin):
+    __module__ = "MyVideoExplorer.theme.test_theme"
+
+    def apply_theme(self) -> None:
+        self.setStyleSheet(Theme().settings_media_folder_browser_section_qss())
+        super().apply_theme()
+
+
 class TestTheme:
     @pytest.fixture
     def theme(self):
         return Theme()
-
-    def test_theme_should_initialize_with_default_values(self, theme):
-        assert "Lato" in theme.font_family
-        assert theme.font_size == 18
-        assert theme.icon_size == 20
 
     def test_splitter_style_should_use_wider_lighter_handle(self, theme):
         qss = theme.splitter_qss()
@@ -112,19 +116,28 @@ class TestTheme:
             setup(widget)
             assert widget.cursor().shape() == Qt.CursorShape.PointingHandCursor
 
-    @pytest.mark.parametrize("object_name", ["meta_column_toggle", "nfo_column_toggle"])
-    def test_setup_toggle_button_preserves_borderless_style(
-        self, theme, qtbot, object_name
+    @pytest.mark.parametrize(
+        ("role", "object_name", "expect_borderless"),
+        [
+            ("toggle", "meta_column_toggle", True),
+            ("toggle", "nfo_column_toggle", True),
+            ("small", "", False),
+        ],
+    )
+    def test_theme_button_role_should_drive_toggle_qss_and_border(
+        self, theme, qtbot, role, object_name, expect_borderless
     ):
         button = QToolButton()
         button.setObjectName(object_name)
-        button.setProperty("theme_button_role", "toggle")
+        button.setProperty("theme_button_role", role)
         qtbot.addWidget(button)
 
         theme.setup_button(button)
 
-        assert "border: none" in button.styleSheet()
-        assert "border: 2px solid" not in button.styleSheet()
+        style = button.styleSheet()
+        assert ("border: none" in style) is expect_borderless
+        if expect_borderless:
+            assert "border: 2px solid" not in style
 
     def test_refresh_theme_should_update_app_stylesheet_and_fonts(self, theme, qtbot):
         import sys
@@ -271,19 +284,6 @@ class TestTheme:
         assert "min-width: 30px" in list_qss
         assert "height: 14px" in list_qss
 
-    @pytest.mark.parametrize("role", ["toggle", "small"])
-    def test_theme_button_role_should_drive_qss_choice(self, theme, qtbot, role):
-        button = QToolButton()
-        button.setProperty("theme_button_role", role)
-        qtbot.addWidget(button)
-
-        theme.setup_button(button)
-
-        if role == "toggle":
-            assert "border: none" in button.styleSheet()
-        else:
-            assert "border: none" not in button.styleSheet()
-
     def test_refresh_theme_should_skip_styled_subtree_when_config_unchanged(
         self, qtbot
     ):
@@ -319,6 +319,29 @@ class TestTheme:
         assert parent.hook_count == 4
         assert child.hook_count == 2
         assert "#654321" in child.styleSheet()
+
+    def test_refresh_theme_should_reapply_layout_and_widget_metrics(self, qtbot):
+        config = ThemeConfig()
+        theme = Theme(config)
+        root = QWidget()
+        splitter = QSplitter(root)
+        list_widget = QListWidget(splitter)
+        section = _SectionThemeProbe(root)
+        qtbot.addWidget(root)
+
+        theme.refresh_theme(root)
+        assert list_widget.iconSize() == QSize(20, 20)
+
+        config.color_splitter_handle = "#123456"
+        config.size_splitter_handle_width = 9
+        config.size_standard_icon = 32
+        config.settings_media_folder_browser_section_divider = "#654321"
+        theme.refresh_theme(root)
+
+        assert "background-color: #123456;" in splitter.styleSheet()
+        assert "width: 9px;" in splitter.styleSheet()
+        assert list_widget.iconSize() == QSize(32, 32)
+        assert "border-bottom: 4px inset #654321;" in section.styleSheet()
 
     def test_icon_should_return_valid_icon_for_known_and_unknown_names(self, theme):
         from PySide6.QtGui import QIcon

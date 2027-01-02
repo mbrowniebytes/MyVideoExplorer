@@ -763,7 +763,12 @@ class CompareTab(SettingsBaseTab):
             self._next_btn.setEnabled(current + 1 < total)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Cancel any active paged database query before the tab closes."""
+        """Cancel active comparison work and paged queries before the tab closes."""
+        worker = getattr(self, "_worker", None)
+        if worker is not None:
+            worker.cancel()
+            self._worker = None
+            self._submitted_compare_db_path = None
         model = getattr(self, "_model", None)
         if model is not None:
             shutdown = getattr(model, "shutdown", None)

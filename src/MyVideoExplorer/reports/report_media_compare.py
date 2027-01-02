@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import tempfile
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import IO
@@ -28,7 +29,11 @@ def write_media_compare_report(
     *,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> Path:
-    """Write all comparison records to a grid-formatted CSV report."""
+    """Write comparison rows to CSV with formula-leading text apostrophe-prefixed.
+
+    The apostrophe is part of the exported field; stored and displayed titles
+    remain unchanged.
+    """
     database_path = Path(compare_db_path)
     output_path = Path(destination_path)
     temporary_path: Path | None = None
@@ -76,8 +81,22 @@ def _write_csv(
         rows = cursor.fetchmany(_REPORT_BATCH_SIZE)
         if not rows:
             break
-        writer.writerows(expand_to_display_rows(rows, row_offset))
+        display_rows = expand_to_display_rows(rows, row_offset)
+        writer.writerows(
+            tuple(_spreadsheet_safe_cell(value) for value in row)
+            for row in display_rows
+        )
         row_offset += len(rows)
+
+
+def _spreadsheet_safe_cell(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    for character in value:
+        if character.isspace() or unicodedata.category(character) in {"Cc", "Cf"}:
+            continue
+        return f"'{value}" if character in "=+-@" else value
+    return value
 
 
 def _raise_if_cancelled(

@@ -13,6 +13,7 @@ from MyVideoExplorer.app.window_placement import WindowPlacement
 from MyVideoExplorer.app_operations.app_operation_coordinator import (
     AppOperationCoordinator,
 )
+from MyVideoExplorer.compare.compare_worker import cancel_active_compare_workers
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
@@ -133,7 +134,9 @@ class AppContainer:
             self.str_util = StrUtil(self.log_util)
             self.font_util = FontUtil(self.log_util, self.file_util)
             self.db_play_history = DbPlayHistory(
-                self.settings.settings_data_model, self.path_utils
+                self.settings.settings_data_model,
+                self.path_utils,
+                db_service=self.db_service,
             )
             self.db_tags = DbTags(
                 self.settings.settings_data_model,
@@ -150,9 +153,12 @@ class AppContainer:
                 self.settings.settings_data_model,
                 self.log_util,
                 self.path_utils,
+                db_service=self.db_service,
             )
             self.media_nav_search_service = MediaNavSearch(
-                self.settings.settings_data_model, self.path_utils
+                self.settings.settings_data_model,
+                self.path_utils,
+                db_service=self.db_service,
             )
             self.folder_list = FolderList(
                 self.file_util, self.settings, self.log_util, self.lang
@@ -274,7 +280,13 @@ class AppContainer:
             application = QCoreApplication.instance()
             if application is not None:
                 application.aboutToQuit.connect(self.close_operation_workers)
+                application.aboutToQuit.connect(
+                    self.close_folder_list_accessibility_checks
+                )
+                application.aboutToQuit.connect(self.close_file_list_workers)
+                application.aboutToQuit.connect(self.close_media_info_workers)
                 application.aboutToQuit.connect(self.close_scan_workers)
+                application.aboutToQuit.connect(self.close_compare_workers)
                 application.aboutToQuit.connect(self.close_report_workers)
                 application.aboutToQuit.connect(self.video_player.shutdown)
 
@@ -307,6 +319,12 @@ class AppContainer:
         if file_util is not None:
             file_util.close()
 
+    def close_file_list_workers(self) -> None:
+        """Stop file-list enumeration before closing the filesystem service."""
+        file_list = getattr(self, "file_list", None)
+        if file_list is not None and not file_list.shutdown():
+            raise RuntimeError("File-list worker exceeded shutdown timeout")
+
     def close(self) -> None:
         """Close resources created by the container once, including partial setup."""
         if self._closed:
@@ -314,9 +332,13 @@ class AppContainer:
         self._closed = True
         errors: list[Exception] = []
         close_actions = [
+            self.close_folder_list_accessibility_checks,
+            self.close_file_list_workers,
+            self.close_media_info_workers,
             self.close_scan_workers,
             self.close_filter_query_worker,
             self.close_operation_workers,
+            self.close_compare_workers,
             self.close_report_workers,
             self.close_settings_workers,
         ]
@@ -334,6 +356,20 @@ class AppContainer:
                 errors.append(error)
         if errors:
             raise ExceptionGroup("Failed to close app container resources", errors)
+
+    def close_folder_list_accessibility_checks(self) -> None:
+        """Stop scoped folder-list accessibility checks before app shutdown."""
+        folder_list = getattr(self, "folder_list", None)
+        if folder_list is not None and not folder_list.close_accessibility_checks():
+            raise RuntimeError(
+                "Folder-list accessibility checks exceeded shutdown timeout"
+            )
+
+    def close_media_info_workers(self) -> None:
+        """Stop retained NFO parsing workers before closing filesystem services."""
+        media_info = getattr(self, "media_info", None)
+        if media_info is not None and not media_info.shutdown_nfo_workers():
+            raise RuntimeError("NFO parse worker exceeded shutdown timeout")
 
     def close_filter_query_worker(self) -> None:
         """Stop an active folder-filter query before releasing the application UI."""
@@ -355,6 +391,14 @@ class AppContainer:
         if overdue:
             raise RuntimeError(
                 f"{len(overdue)} report worker(s) exceeded shutdown timeout"
+            )
+
+    def close_compare_workers(self) -> None:
+        """Cancel and drain retained comparison workers during application shutdown."""
+        overdue = cancel_active_compare_workers()
+        if overdue:
+            raise RuntimeError(
+                f"{len(overdue)} comparison worker(s) exceeded shutdown timeout"
             )
 
     def resize_window(

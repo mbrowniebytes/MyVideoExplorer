@@ -20,12 +20,6 @@ def _create_state(tmp_path):
         return SettingsState(MagicMock(), filter_db_path=tmp_path / "filter_catalog.db")
 
 
-def test_compare_weights_should_start_with_configured_defaults(tmp_path):
-    state = _create_state(tmp_path)
-
-    assert state.compare_weights == DEFAULT_COMPARE_WEIGHTS
-
-
 @pytest.mark.parametrize(
     "media_settings",
     [

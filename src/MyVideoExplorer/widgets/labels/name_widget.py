@@ -3,8 +3,8 @@ from __future__ import annotations
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QLineEdit, QWidget
 
-from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.theme.theme import APP_THEME
+from MyVideoExplorer.utils.text.name_validation import validate_name
 from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 

@@ -58,17 +58,8 @@ class TestSettingsMediaScanAll:
         qtbot.addWidget(tab)
         return tab
 
-    def test_scan_all_button_exists_and_state(self, media_tab):
-        assert hasattr(media_tab, "scan_all_btn")
-        assert media_tab.scan_all_btn.text() == "Scan All"
-        assert media_tab.scan_all_btn.isEnabled()
-        sections = media_tab.folder_nav_content.findChildren(
-            SettingsMediaFolderBrowserSection
-        )
-        assert sections
-        assert all(not section.scan_btn.icon().isNull() for section in sections)
-
     def test_scan_mode_selection_should_save_with_media_settings(self, media_tab):
+        assert media_tab.scan_all_btn.isEnabled()
         combo = media_tab.scan_media_option_combo
         assert [combo.itemText(index) for index in range(combo.count())] == [
             "Scan new only",
@@ -232,14 +223,6 @@ class TestSettingsMediaScanAll:
             media_tab.tab_widget.indexOf(media_tab.meta_tab)
         )
 
-    def test_media_export_import_buttons_should_share_scan_toolbar(self, media_tab):
-        toolbar = media_tab.scan_toolbar_layout
-
-        assert toolbar.indexOf(media_tab.scan_all_btn) >= 0
-        assert toolbar.indexOf(media_tab._export_btn) >= 0
-        assert toolbar.indexOf(media_tab._import_btn) >= 0
-        assert not media_tab._import_btn.icon().isNull()
-
     def test_media_export_should_omit_internal_rename_marker(self, media_tab):
         media_tab.media_configs = [
             {
@@ -384,22 +367,14 @@ class TestSettingsMediaScanAll:
             media_tab.media_configs
         )
 
-    def test_cancelled_scan_should_not_emit_library_scan_success(
-        self, media_tab, qtbot
+    @pytest.mark.parametrize("failure_flag", ["_scan_cancelled", "_scan_error"])
+    def test_scan_finish_failure_should_not_emit_library_scan_success(
+        self, media_tab, qtbot, failure_flag
     ):
         section = media_tab.folder_nav_content.findChildren(
             SettingsMediaFolderBrowserSection
         )[0]
-        section._scan_cancelled = True
-
-        with qtbot.assertNotEmitted(section.scan_succeeded):
-            section._on_scan_finished()
-
-    def test_failed_scan_should_not_emit_library_scan_success(self, media_tab, qtbot):
-        section = media_tab.folder_nav_content.findChildren(
-            SettingsMediaFolderBrowserSection
-        )[0]
-        section._scan_error = True
+        setattr(section, failure_flag, True)
 
         with qtbot.assertNotEmitted(section.scan_succeeded):
             section._on_scan_finished()

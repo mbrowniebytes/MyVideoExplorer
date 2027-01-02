@@ -6,8 +6,10 @@ from unittest.mock import MagicMock
 
 import pytest
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QImage
 
 from MyVideoExplorer.file_list.file_list import FileList
+from MyVideoExplorer.image_list import image_decode_worker
 from MyVideoExplorer.image_list.image_list import ImageList
 from MyVideoExplorer.image_list.image_list_view import ImageListView
 from MyVideoExplorer.lang.lang_en import LangEn
@@ -41,6 +43,7 @@ class TestImageList:
             LangEn(),
         )
         il.build()
+        qtbot.addWidget(il)
         return il
 
     def test_initialization_should_start_with_no_images(self, image_list):
@@ -138,17 +141,126 @@ class TestImageList:
 
         with qtbot.waitSignal(image_list.image_selected_intent) as blocker:
             image_list.request_next_image(1)
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
 
         assert blocker.args[0].data == "img2.jpg"
         assert image_list.selected_image_index == 1
         assert image_list.selected_image_path == "img2.jpg"
-        image_list.image_list_view.load_pixmap.assert_called_with("img2.jpg")
+        assert image_list.image_list_view.load_qimage.call_args.args[0] == "img2.jpg"
 
-    def test_request_next_image_should_wrap_to_first_on_last_index(self, image_list):
+    def test_request_next_image_should_not_decode_preview_synchronously(
+        self, image_list
+    ):
+        image_list.images = ["img1.jpg", "img2.jpg"]
+        image_list.selected_image_index = 0
+
+        image_list.request_next_image(1)
+
+        image_list.image_list_view.load_pixmap.assert_not_called()
+
+    def test_request_next_image_should_keep_ui_responsive_during_decode(
+        self, image_list, monkeypatch, qtbot
+    ):
+        decode_started = threading.Event()
+        release_decode = threading.Event()
+        ui_callback_ran = threading.Event()
+        image_list.images = ["img1.jpg", "img2.jpg"]
+        image_list.selected_image_index = 0
+
+        def delayed_decode(_image_path):
+            decode_started.set()
+            release_decode.wait(2)
+            return QImage(2, 2, QImage.Format.Format_RGB32)
+
+        monkeypatch.setattr(image_decode_worker, "QImage", delayed_decode)
+        QTimer.singleShot(0, ui_callback_ran.set)
+        try:
+            image_list.request_next_image(1)
+            assert decode_started.wait(1)
+            qtbot.waitUntil(ui_callback_ran.is_set, timeout=1000)
+        finally:
+            release_decode.set()
+
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
+
+    def test_stale_decode_should_not_replace_a_newer_image(
+        self, image_list, monkeypatch, qtbot
+    ):
+        slow_decode_started = threading.Event()
+        release_slow_decode = threading.Event()
+        real_qimage = QImage
+        image_list.images = ["slow.jpg", "current.jpg"]
+        image_list.selected_image_index = -1
+
+        def delayed_decode(image_path):
+            if image_path == "slow.jpg":
+                slow_decode_started.set()
+                release_slow_decode.wait(2)
+            return real_qimage(2, 2, real_qimage.Format.Format_RGB32)
+
+        monkeypatch.setattr(image_decode_worker, "QImage", delayed_decode)
+        try:
+            image_list.request_next_image(1)
+            assert slow_decode_started.wait(1)
+            image_list.request_next_image(1)
+            qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
+            assert (
+                image_list.image_list_view.load_qimage.call_args.args[0]
+                == "current.jpg"
+            )
+        finally:
+            release_slow_decode.set()
+
+        qtbot.waitUntil(lambda: not image_list._retained_image_decodes)
+        assert [
+            call.args[0]
+            for call in image_list.image_list_view.load_qimage.call_args_list
+        ] == ["current.jpg"]
+
+    def test_image_selection_should_not_rescan_the_loaded_folder(
+        self, image_list, monkeypatch
+    ):
+        image_list.images = ["/media/movie/first.jpg", "/media/movie/second.jpg"]
+        image_list.selected_image_path = image_list.images[0]
+        image_list.selected_image_index = 0
+        image_list.image_selected_intent.connect(
+            lambda payload: image_list.update_image_from_item(payload.data)
+        )
+        scan = MagicMock()
+        monkeypatch.setattr(image_list, "_start_image_scan", scan)
+
+        image_list.request_next_image(1)
+
+        scan.assert_not_called()
+
+    def test_external_selection_should_reuse_an_image_in_the_loaded_folder(
+        self, image_list, monkeypatch, qtbot
+    ):
+        image_list.setProperty("current_folder", "C:/media/movie")
+        image_list.images = [
+            "C:/media/movie/first.jpg",
+            "C:/media/movie/second.jpg",
+        ]
+        image_list.selected_image_path = image_list.images[0]
+        image_list.selected_image_index = 0
+        scan = MagicMock()
+        monkeypatch.setattr(image_list, "_start_image_scan", scan)
+
+        image_list.update_image_from_item("C:/media/movie/SECOND.jpg")
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
+
+        scan.assert_not_called()
+        assert image_list.selected_image_index == 1
+        assert image_list.selected_image_path == "C:/media/movie/second.jpg"
+
+    def test_request_next_image_should_wrap_to_first_on_last_index(
+        self, image_list, qtbot
+    ):
         image_list.images = ["img1.jpg", "img2.jpg"]
         image_list.selected_image_index = 1
 
         image_list.request_next_image(1)
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
 
         assert image_list.selected_image_index == 0
         assert image_list.selected_image_path == "img1.jpg"
@@ -165,7 +277,7 @@ class TestImageList:
         ],
     )
     def test_request_next_image_with_arbitrary_step_should_wrap_from_selection(
-        self, image_list, selected_index, step, expected_index
+        self, image_list, qtbot, selected_index, step, expected_index
     ):
         emitted = []
         image_list.image_selected_intent.connect(emitted.append)
@@ -173,24 +285,27 @@ class TestImageList:
         image_list.selected_image_index = selected_index
 
         image_list.request_next_image(step)
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
 
         assert image_list.selected_image_index == expected_index
         assert image_list.selected_image_path == image_list.images[expected_index]
         assert [payload.data for payload in emitted] == [
             image_list.images[expected_index]
         ]
-        image_list.image_list_view.load_pixmap.assert_called_with(
-            image_list.images[expected_index]
+        assert (
+            image_list.image_list_view.load_qimage.call_args.args[0]
+            == image_list.images[expected_index]
         )
 
     def test_request_next_image_with_single_image_should_emit_same_selection(
-        self, image_list
+        self, image_list, qtbot
     ):
         emitted = []
         image_list.image_selected_intent.connect(emitted.append)
         image_list.images = ["only.jpg"]
 
         image_list.request_next_image(-7)
+        qtbot.waitUntil(lambda: image_list.image_list_view.load_qimage.called)
 
         assert image_list.selected_image_index == 0
         assert image_list.selected_image_path == "only.jpg"

@@ -12,7 +12,7 @@ import duckdb
 import pytest
 import shiboken6
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QStandardItemModel
+from PySide6.QtGui import QCloseEvent, QStandardItemModel
 from PySide6.QtWidgets import QHBoxLayout, QLabel
 
 from MyVideoExplorer.compare import (
@@ -375,7 +375,7 @@ def test_compare_job_while_running_should_preserve_paths_and_reject_overlap(
     release = Event()
 
     class DelayedCompareService:
-        def run_comparison(self, local_db_path, compare_db_path):
+        def run_comparison(self, local_db_path, compare_db_path, cancel_requested=None):
             calls.append((local_db_path, compare_db_path))
             started.set()
             release.wait(5)
@@ -555,7 +555,7 @@ def test_compare_job_when_tab_closes_should_retain_worker_until_finished(
     release = Event()
 
     class DelayedCompareService:
-        def run_comparison(self, local_db_path, compare_db_path):
+        def run_comparison(self, local_db_path, compare_db_path, cancel_requested=None):
             started.set()
             release.wait(5)
             return 1
@@ -577,6 +577,33 @@ def test_compare_job_when_tab_closes_should_retain_worker_until_finished(
     qtbot.waitUntil(lambda: worker not in _ACTIVE_COMPARE_WORKERS, timeout=5000)
 
 
+def test_compare_tab_close_should_cancel_active_worker(
+    compare_tab_widget, monkeypatch, qtbot
+):
+    started = Event()
+    cancellation_observed = Event()
+
+    class DelayedCompareService:
+        def run_comparison(self, local_db_path, compare_db_path, cancel_requested):
+            started.set()
+            while not cancel_requested():
+                Event().wait(0.01)
+            cancellation_observed.set()
+            return 0
+
+    monkeypatch.setattr(compare_worker, "CompareService", DelayedCompareService)
+    compare_tab_widget._on_compare()
+    worker = compare_tab_widget._worker
+    assert worker is not None
+    assert started.wait(2)
+
+    compare_tab_widget.closeEvent(QCloseEvent())
+
+    assert compare_tab_widget._worker is None
+    qtbot.waitUntil(lambda: worker not in _ACTIVE_COMPARE_WORKERS, timeout=5000)
+    assert cancellation_observed.is_set()
+
+
 def test_compare_job_after_failure_should_restore_controls_and_allow_retry(
     compare_tab_widget, monkeypatch, qtbot
 ):
@@ -584,7 +611,7 @@ def test_compare_job_after_failure_should_restore_controls_and_allow_retry(
     calls = []
 
     class RetryCompareService:
-        def run_comparison(self, local_db_path, compare_db_path):
+        def run_comparison(self, local_db_path, compare_db_path, cancel_requested=None):
             calls.append((local_db_path, compare_db_path))
             if len(calls) == 1:
                 raise RuntimeError("comparison failed")
@@ -633,7 +660,7 @@ def test_compare_query_failure_should_show_actionable_error_and_clear_on_recover
     qtbot.addWidget(compare_tab_widget)
 
     class EmptyComparisonService:
-        def run_comparison(self, local_db_path, compare_db_path):
+        def run_comparison(self, local_db_path, compare_db_path, cancel_requested=None):
             return 0
 
     monkeypatch.setattr(compare_worker, "CompareService", EmptyComparisonService)

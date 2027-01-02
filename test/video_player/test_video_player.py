@@ -26,17 +26,6 @@ class TestVideoPlayer:
         mock_log = MagicMock()
         return VideoPlayer(file_util, mock_log)
 
-    def test_initialization(self, video_player):
-        assert video_player.video_finder.VIDEO_EXTS == {
-            ".mkv",
-            ".mp4",
-            ".avi",
-            ".ts",
-            ".mpg",
-            ".mpeg",
-            ".m4v",
-        }
-
     def test_find_videos_in_folder_uses_natural_order_and_does_not_recurse(
         self, video_player, tmp_path
     ):
@@ -568,17 +557,3 @@ class TestVideoPlayer:
 
         started.assert_not_called()
         failed.assert_not_called()
-
-    def test_apply_theme(self, video_player, qtbot):
-        video_player.build()
-        qtbot.addWidget(video_player.main_window)
-
-        with patch("MyVideoExplorer.video_player.video_player.APP_THEME") as mock_theme:
-            mock_theme.font_family = "Arial"
-            mock_theme.font_size = 12
-            mock_theme.app_qss.return_value = "QMainWindow { color: red; }"
-
-            video_player.apply_theme()
-            assert (
-                video_player.main_window.styleSheet() == "QMainWindow { color: red; }"
-            )

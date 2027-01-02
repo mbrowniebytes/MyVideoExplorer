@@ -12,6 +12,9 @@ from MyVideoExplorer.utils.filesystem.file_util import (
     FileUtils,
     validate_path,
 )
+from MyVideoExplorer.utils.filesystem.file_util_scan_cancelled_error import (
+    FileUtilScanCancelledError,
+)
 from MyVideoExplorer.utils.media.media_constants import DEFAULT_GENRES
 
 
@@ -79,6 +82,8 @@ class TestFileUtil:
 
     def test_path_identity_should_preserve_names_and_reject_traversal_roots(self):
         assert FileUtils.normalize_path("/media/film ").endswith("/film ")
+        assert FileUtils.path_identity("/media/film ").endswith("/film ")
+        assert FileUtils.is_same_or_descendant("/media/film ", "/media")
         assert not FileUtils.is_same_or_descendant(
             "/media/../private/movie.mkv", "/media"
         )
@@ -92,13 +97,6 @@ class TestFileUtil:
         assert FileUtils.is_same_or_descendant(
             "//server/share/films/movie.mkv", "\\\\SERVER\\share"
         )
-
-    def test_trailing_space_path_should_keep_its_lexical_identity(self, tmp_path):
-        trailing_space = tmp_path / "film "
-
-        assert FileUtils.normalize_path(trailing_space).endswith("/film ")
-        assert FileUtils.path_identity(trailing_space).endswith("/film ")
-        assert FileUtils.is_same_or_descendant(trailing_space, tmp_path)
 
     def test_path_containment_should_remain_lexical_for_link_paths(
         self, monkeypatch, tmp_path
@@ -154,7 +152,7 @@ class TestFileUtil:
         monkeypatch.setattr(
             file_util,
             "_scan_directory",
-            lambda _path: (_ for _ in ()).throw(scan_error),
+            lambda _path, _cancellation_probe=None: (_ for _ in ()).throw(scan_error),
         )
 
         result = file_util.list_directory_result(str(folder))
@@ -183,7 +181,10 @@ class TestFileUtil:
         monkeypatch.setattr(
             file_util,
             "_scan_directory",
-            lambda _path: [valid_file, FailingDirEntry()],
+            lambda _path, _cancellation_probe=None: [
+                valid_file,
+                FailingDirEntry(),
+            ],
         )
 
         result = file_util.list_directory_result(str(folder))
@@ -191,6 +192,15 @@ class TestFileUtil:
         assert result.status == "partial"
         assert result.skipped_entry_count == 1
         assert [item.name for item in result.items] == ["valid.mkv"]
+
+    def test_directory_listing_result_should_stop_when_cancelled(
+        self, file_util, tmp_path
+    ):
+        folder = tmp_path / "folder"
+        folder.mkdir()
+
+        with pytest.raises(FileUtilScanCancelledError):
+            file_util.get_child_files_result(str(folder), lambda: True)
 
     def test_build_file_item_normalizes_to_posix(self, file_util, tmp_path):
         target = tmp_path / "movie.mp4"

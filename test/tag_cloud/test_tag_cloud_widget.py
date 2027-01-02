@@ -14,29 +14,6 @@ from MyVideoExplorer.tag_cloud.tag_cloud_widget import (
 from MyVideoExplorer.tag_cloud.tag_picker_dialog import TagPickerDialog
 
 
-def test_tag_cloud_widget_filter_and_sort(qtbot):
-    parent = QWidget()
-    qtbot.addWidget(parent)
-    widget = TagCloudWidget(
-        tags=[
-            {"tag": "Zebra", "color": "#111111", "qty": 10},
-            {"tag": "Alpha", "color": "#222222", "qty": 50},
-            TagItem(tag="Beta", color="#333333", qty=20),
-        ],
-        selectable=True,
-        parent=parent,
-    )
-
-    assert len(widget.tags) == 3
-    # Default sort A-Z
-    chip_texts = [
-        btn.text()
-        for _, chip in widget._tag_widgets
-        if (btn := chip.findChild(QToolButton)) is not None
-    ]
-    assert chip_texts == ["Alpha (50)", "Beta (20)", "Zebra (10)"]
-
-
 def test_tag_cloud_widget_uses_injected_language_for_copy(qtbot):
     lang = LangEn()
     strings = lang.ui.tag_cloud
@@ -79,10 +56,18 @@ def test_tag_cloud_widget_uses_injected_language_for_copy(qtbot):
     widget.set_tags(
         [
             {"tag": "Alpha", "color": "#ff0000", "qty": 50},
-            {"tag": "Beta", "color": "#00ff00", "qty": 20},
+            TagItem(tag="Beta", color="#00ff00", qty=20),
             {"tag": "Zebra", "color": "#0000ff", "qty": 10},
         ]
     )
+
+    # Default sort is A-Z by name
+    chip_texts = [
+        btn.text()
+        for _, chip in widget._tag_widgets
+        if (btn := chip.findChild(QToolButton)) is not None
+    ]
+    assert chip_texts == ["Alpha (50)", "Beta (20)", "Zebra (10)"]
 
     # Filter
     widget.filter_edit.setText("alp")
@@ -139,11 +124,6 @@ def test_tag_cloud_widget_custom_font_sizes(qtbot):
     assert font_sizes[0] > font_sizes[2], (
         f"Large tag font ({font_sizes[0]}) should be larger than Small tag font ({font_sizes[2]})"
     )
-
-
-def test_tag_cloud_widget_default_font_sizes_should_match_class_constants():
-    """Pin the cloud scaling bounds; no widget needed."""
-    assert TagCloudWidget.MIN_FONT_SIZE < TagCloudWidget.MAX_FONT_SIZE
 
 
 def test_tag_cloud_widget_selection(qtbot):

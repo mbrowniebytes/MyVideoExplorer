@@ -7,9 +7,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
-import duckdb
-
 from MyVideoExplorer.db.filters.filter_query_builder import FilterQueryBuilder
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
@@ -30,10 +29,14 @@ class DbFilter:
     """High-performance database-backed filtering using DuckDB vectorized execution."""
 
     def __init__(
-        self, settings_state: Any, path_utils: FileUtils | None = None
+        self,
+        settings_state: Any,
+        path_utils: FileUtils | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.path_utils = path_utils or FileUtils()
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
         self._query_builder = FilterQueryBuilder()
 
     @staticmethod
@@ -95,17 +98,15 @@ class DbFilter:
             if not Path(normalized_db_path).is_file():
                 continue
 
-            connection = duckdb.connect(normalized_db_path)
-            try:
-                rows = connection.execute(match_sql, match_params).fetchall()
-            except Exception:
-                logger.exception(
-                    "DbFilter media-folder count query failed on %s",
-                    normalized_db_path,
-                )
-                raise
-            finally:
-                connection.close()
+            with self.db_service.connect(normalized_db_path) as connection:
+                try:
+                    rows = connection.execute(match_sql, match_params).fetchall()
+                except Exception:
+                    logger.exception(
+                        "DbFilter media-folder count query failed on %s",
+                        normalized_db_path,
+                    )
+                    raise
 
             matched_folders: set[str] = set()
             for (file_path,) in rows:
@@ -245,30 +246,28 @@ class DbFilter:
                 continue
             visited_dbs.add(db_root_key)
 
-            connection = duckdb.connect(db_path_posix)
-            try:
-                connection_scope = (
-                    cancellation.register_connection(connection)
-                    if cancellation is not None
-                    else nullcontext()
-                )
-                with connection_scope:
-                    query_started = perf_counter()
-                    rows = connection.execute(sql, parameters).fetchall()
-                    logger.debug(
-                        "DbFilter folder SQL query: db=%s rows=%d elapsed_ms=%.3f",
-                        db_path_posix,
-                        len(rows),
-                        (perf_counter() - query_started) * 1000,
+            with self.db_service.connect(db_path_posix) as connection:
+                try:
+                    connection_scope = (
+                        cancellation.register_connection(connection)
+                        if cancellation is not None
+                        else nullcontext()
                     )
-                    if cancellation is not None:
-                        cancellation.raise_if_cancelled()
-            except Exception:
-                if cancellation is None or not cancellation.cancelled:
-                    logger.exception("DbFilter query failed on %s", db_path_posix)
-                raise
-            finally:
-                connection.close()
+                    with connection_scope:
+                        query_started = perf_counter()
+                        rows = connection.execute(sql, parameters).fetchall()
+                        logger.debug(
+                            "DbFilter folder SQL query: db=%s rows=%d elapsed_ms=%.3f",
+                            db_path_posix,
+                            len(rows),
+                            (perf_counter() - query_started) * 1000,
+                        )
+                        if cancellation is not None:
+                            cancellation.raise_if_cancelled()
+                except Exception:
+                    if cancellation is None or not cancellation.cancelled:
+                        logger.exception("DbFilter query failed on %s", db_path_posix)
+                    raise
 
             folders_by_path = folders_by_root.setdefault(cfg_path, {})
             for (file_path,) in rows:
@@ -360,32 +359,30 @@ class DbFilter:
                 continue
             seen_databases.add(db_key)
 
-            connection = duckdb.connect(normalized_db_path)
-            try:
-                connection_scope = (
-                    cancellation.register_connection(connection)
-                    if cancellation is not None
-                    else nullcontext()
-                )
-                with connection_scope:
-                    record_query_started = perf_counter()
-                    records = connection.execute(match_sql, match_params).fetchall()
-                    logger.debug(
-                        "DbFilter matching-video full-record query: db=%s "
-                        "records=%d elapsed_ms=%.3f",
-                        normalized_db_path,
-                        len(records),
-                        (perf_counter() - record_query_started) * 1000,
+            with self.db_service.connect(normalized_db_path) as connection:
+                try:
+                    connection_scope = (
+                        cancellation.register_connection(connection)
+                        if cancellation is not None
+                        else nullcontext()
                     )
-            except Exception:
-                if cancellation is None or not cancellation.cancelled:
-                    logger.exception(
-                        "DbFilter matching-video query failed on %s",
-                        normalized_db_path,
-                    )
-                raise
-            finally:
-                connection.close()
+                    with connection_scope:
+                        record_query_started = perf_counter()
+                        records = connection.execute(match_sql, match_params).fetchall()
+                        logger.debug(
+                            "DbFilter matching-video full-record query: db=%s "
+                            "records=%d elapsed_ms=%.3f",
+                            normalized_db_path,
+                            len(records),
+                            (perf_counter() - record_query_started) * 1000,
+                        )
+                except Exception:
+                    if cancellation is None or not cancellation.cancelled:
+                        logger.exception(
+                            "DbFilter matching-video query failed on %s",
+                            normalized_db_path,
+                        )
+                    raise
 
             configured_root_path = Path(self.path_utils.normalize_path(configured_root))
             record_processing_started = perf_counter()

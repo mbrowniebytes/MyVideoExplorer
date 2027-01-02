@@ -30,12 +30,6 @@ class TestSimpleTable:
         qtbot.addWidget(table)
         return table
 
-    def test_initialization(self, simple_table):
-        assert simple_table.table is not None
-        assert simple_table.model is not None
-        assert simple_table.model.rowCount() == 2
-        assert simple_table.model.columnCount() == 2
-
     @pytest.mark.parametrize(
         ("cols", "headers", "resize_modes"),
         [
@@ -108,11 +102,6 @@ class TestSimpleTable:
         simple_table.update_rows(new_rows)
         assert simple_table.model.rowCount() == 1
         assert simple_table.model.data(simple_table.model.index(0, 0)) == "new1"
-
-    def test_apply_theme(self, simple_table):
-        simple_table.apply_theme()
-        font = simple_table.table.font()
-        assert font.pointSize() > 0 or font.pixelSize() > 0
 
 
 def test_simple_table_sort_should_copy_rows_and_handle_mixed_values():

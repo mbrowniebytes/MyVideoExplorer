@@ -40,7 +40,9 @@ class DbMigrations:
             raise ValueError(f"Unsupported database type: {db_type}")
         self.db_path = FileUtils.normalize_path(db_path)
         self.db_type = db_type
-        self.db_service = db_service
+        self.db_service = db_service or (
+            MediaDatabaseService() if db_type == "media" else None
+        )
         self.migrations_dir = Path(__file__).parent / "migrations"
 
     _HEADER_START_RE = re.compile(r"^--\s*@migration\s*$")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from contextvars import ContextVar, Token
+from dataclasses import fields
 from typing import Any
 
 import qtawesome as qta
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSpinBox,
+    QSplitter,
     QTabBar,
     QTabWidget,
     QToolButton,
@@ -29,6 +31,7 @@ from MyVideoExplorer.theme.style.style_app import StyleApp
 from MyVideoExplorer.theme.style.style_button import StyleButton
 from MyVideoExplorer.theme.style.style_checkbox import StyleCheckbox
 from MyVideoExplorer.theme.style.style_combo import StyleCombo
+from MyVideoExplorer.theme.style.style_layout import StyleLayout
 from MyVideoExplorer.theme.style.style_list import StyleList
 from MyVideoExplorer.theme.style.style_tab import StyleTab
 
@@ -38,51 +41,10 @@ _ACTIVE_THEME_MANAGER: ContextVar[ThemeManager | None] = ContextVar(
     "active_theme_manager", default=None
 )
 
-# Per-manager QSS caches, keyed by (factory name, config key).
-# A config key captures the dataclass values that drive QSS generation; widgets are
-# re-styled only when the config actually changes, so a refresh with an unchanged
-# config skips regenerating thousands of identical stylesheets.
-_QSS_CONFIG_FIELDS = (
-    "font_family_default",
-    "font_size_base",
-    "indent_indicator",
-    "color_background_main",
-    "color_background_section",
-    "color_background_gradient",
-    "color_surface_primary",
-    "color_surface_alternate",
-    "color_surface_disabled",
-    "color_text_primary",
-    "color_text_muted",
-    "color_text_secondary",
-    "color_text_field_value",
-    "color_border_default",
-    "color_border_highlight",
-    "color_border_icon",
-    "color_interaction_hover",
-    "color_interaction_pressed",
-    "color_interaction_selected",
-    "color_interaction_selected_text",
-    "color_interaction_pixmap",
-    "color_scrollbar_background",
-    "color_scrollbar_handle",
-    "color_scrollbar_handle_hover",
-    "color_section_divider",
-    "size_border_radius_standard",
-    "padding_list_item_vertical",
-    "padding_list_item_horizontal",
-    "margin_list_item_vertical",
-    "margin_list_item_horizontal",
-    "padding_button_small_v",
-    "padding_button_small_h",
-    "padding_button_standard_v",
-    "padding_button_standard_h",
-)
-
 
 def _config_qss_key(config: ThemeConfig) -> tuple:
-    """Hashable fingerprint of the config fields that drive QSS generation."""
-    return tuple(getattr(config, field) for field in _QSS_CONFIG_FIELDS)
+    """Fingerprint every theme setting used by QSS and widget metrics."""
+    return tuple(getattr(config, field.name) for field in fields(config))
 
 
 def get_active_theme_manager() -> ThemeManager | None:
@@ -149,10 +111,7 @@ class ThemeManager:
         try:
             # Fingerprint of everything that drives styling: widgets stamped with
             # this fingerprint are already correctly styled and may be skipped.
-            self._config_fingerprint = (
-                _config_qss_key(self.config),
-                self.config.font_size_base,
-            )
+            self._config_fingerprint = _config_qss_key(self.config)
             app = self.app or QApplication.instance()
             self._inherited_default_font = (
                 app.font() if isinstance(app, QApplication) else None
@@ -332,6 +291,8 @@ class ThemeManager:
             self.setup_tabs(widget)
         elif isinstance(widget, QTabWidget):
             self.setup_tab_widget(widget)
+        elif isinstance(widget, QSplitter):
+            self.setup_splitter(widget)
         elif isinstance(widget, (QToolButton, QPushButton, QSpinBox, QRadioButton)):
             self.setup_button(widget)
         elif isinstance(widget, (QPlainTextEdit, QLineEdit)):
@@ -379,6 +340,9 @@ class ThemeManager:
 
     def setup_tab_widget(self, widget: QTabWidget) -> None:
         widget.setStyleSheet(self._cached_qss("tabs", StyleTab.get_tabs_qss))
+
+    def setup_splitter(self, widget: QSplitter) -> None:
+        widget.setStyleSheet(self._cached_qss("splitter", StyleLayout.get_splitter_qss))
 
     def setup_button(self, widget: QAbstractButton | QSpinBox) -> None:
         widget.setCursor(Qt.CursorShape.PointingHandCursor)

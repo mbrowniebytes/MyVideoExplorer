@@ -155,14 +155,13 @@ test_{functionality}_{condition}_should_{expected_result}
 Run the suite:
 
 ```text
-pytest
-```
+QT_QPA_PLATFORM=offscreen python -m pytest
 
 On Windows, run Qt tests offscreen:
 
 ```text
 $env:QT_QPA_PLATFORM = "offscreen"
-pytest
+python -m pytest
 ```
 
 Use `tmp_path` for temporary files and databases, and `qtbot` for Qt widgets,

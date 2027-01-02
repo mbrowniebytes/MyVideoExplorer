@@ -7,6 +7,7 @@ for backward compatibility.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ SCAN_META_OPTION_VALUES = (SCAN_META_OPTION_NEW_ONLY, SCAN_META_OPTION_RESCAN_AL
 DEFAULT_SCAN_META_OPTION = SCAN_META_OPTION_RESCAN_ALL
 
 _ICON_DEFAULT = "fa6s.folder"
+logger = logging.getLogger(__name__)
 
 
 def validated_scan_media_timeout(value: Any) -> int:
@@ -68,8 +70,10 @@ def load_media_settings(
     media_data = json_util.load_json(defaults_file)
     if settings_file.exists():
         media_data.update(json_util.load_json(settings_file))
-    media_configs = media_data.get("media_configs", current_configs)
-    normalize_media_config_paths(media_configs)
+    media_configs = normalize_media_config_paths(
+        media_data.get("media_configs", current_configs),
+        fallback_configs=current_configs,
+    )
     return {
         "media_configs": media_configs,
         "db_enabled": bool(media_data.get("db_enabled", current_db_enabled)),
@@ -91,10 +95,41 @@ def ensure_media_icons(media_configs: list[dict[str, Any]]) -> None:
             config["icon"] = _ICON_DEFAULT
 
 
-def normalize_media_config_paths(media_configs: list[dict[str, Any]]) -> None:
+def normalize_media_config_paths(
+    media_configs: Any,
+    *,
+    fallback_configs: Any = None,
+) -> list[dict[str, Any]]:
+    """Normalize valid media config dictionaries and recover malformed shapes."""
+    if not isinstance(media_configs, list):
+        logger.warning(
+            "Invalid media_configs setting: expected a list, got %s; "
+            "falling back to current configs",
+            type(media_configs).__name__,
+        )
+        media_configs = fallback_configs
+    if not isinstance(media_configs, list):
+        media_configs = []
+
+    normalized_configs: list[dict[str, Any]] = []
+    skipped_entries = 0
     for config in media_configs:
-        if isinstance(config, dict) and config.get("path"):
-            config["path"] = FileUtils.normalize_path(str(config["path"]))
+        if not isinstance(config, dict):
+            skipped_entries += 1
+            continue
+        normalized_config = dict(config)
+        if normalized_config.get("path"):
+            normalized_config["path"] = FileUtils.normalize_path(
+                str(normalized_config["path"])
+            )
+        normalized_configs.append(normalized_config)
+    if skipped_entries:
+        logger.warning(
+            "Skipped %s invalid media_configs entr%s",
+            skipped_entries,
+            "y" if skipped_entries == 1 else "ies",
+        )
+    return normalized_configs
 
 
 def media_settings_payload(state: Any) -> dict[str, Any]:

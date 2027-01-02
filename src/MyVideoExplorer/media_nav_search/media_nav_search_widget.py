@@ -148,11 +148,7 @@ class MediaNavSearchWidget(QWidget):
 
     def _tag_colors(self) -> dict[str, str]:
         catalog = self._tag_catalog()
-        return {
-            item["tag"].casefold(): item.get("color", "#808080")
-            for item in catalog
-            if isinstance(item, dict) and item.get("tag")
-        }
+        return self._tag_colors_for_catalog(catalog)
 
     def _tag_catalog(self) -> list[dict[str, str]]:
         tag_store = getattr(self.settings, "tag_store", None)

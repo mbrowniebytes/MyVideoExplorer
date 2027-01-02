@@ -18,6 +18,9 @@ from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.media_nav_search import media_nav_search as media_nav_search_module
 from MyVideoExplorer.media_nav_search.media_nav_search import MediaNavSearch
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
+    COMPARISON_OPERATORS,
+    DATE_OPERATORS,
+    QTY_OPERATORS,
     MediaNavSearchCriteria,
     media_nav_search_criteria_as_filters,
 )
@@ -45,9 +48,9 @@ class _SearchSettings:
         return config["db_path"]
 
 
-@pytest.fixture
-def media_db(tmp_path):
-    db_path = tmp_path / "media.duckdb"
+@pytest.fixture(scope="module")
+def media_db_template(tmp_path_factory):
+    db_path = tmp_path_factory.mktemp("media_nav_search") / "media.duckdb"
     DbMigrations(str(db_path)).run_migrations()
     rows = [
         (
@@ -107,6 +110,13 @@ def media_db(tmp_path):
                     last_played,
                 ),
             )
+    return db_path
+
+
+@pytest.fixture
+def media_db(media_db_template, tmp_path):
+    db_path = tmp_path / "media.duckdb"
+    copyfile(media_db_template, db_path)
     return db_path
 
 
@@ -201,14 +211,18 @@ def test_matching_file_paths_fetches_rows_in_bounded_batches(media_db, monkeypat
         def execute(self, query, parameters=()):
             return _CursorProxy(self.connection.execute(query, parameters))
 
+        def close(self):
+            self.connection.close()
+
+    search = _search(media_db)
     monkeypatch.setattr(
-        media_nav_search_module.duckdb,
-        "connect",
-        lambda *args, **kwargs: _ConnectionProxy(original_connect(*args, **kwargs)),
+        search.db_service,
+        "open",
+        lambda path: _ConnectionProxy(original_connect(path)),
     )
     monkeypatch.setattr(media_nav_search_module, "_QUERY_FETCH_BATCH_SIZE", 1)
 
-    paths = _search(media_db).matching_file_paths(MediaNavSearchCriteria(query=""))
+    paths = search.matching_file_paths(MediaNavSearchCriteria(query=""))
 
     assert len(paths) == 5
     assert fetchmany_calls >= 6
@@ -379,6 +393,19 @@ def test_year_comparison_operators(media_db, operator, value, expected):
         )
     )
     assert [item.name for item in results] == expected
+
+
+def test_search_dialog_comparison_controls_share_one_operator_mapping(qtbot):
+    dialog = MediaNavSearchOptionsDialog()
+    qtbot.addWidget(dialog)
+
+    expected_operators = list(COMPARISON_OPERATORS)
+    for combo in (dialog.year_operator, dialog.qty_operator, dialog.date_operator):
+        assert [combo.itemText(index) for index in range(combo.count())] == (
+            expected_operators
+        )
+    assert QTY_OPERATORS is COMPARISON_OPERATORS
+    assert DATE_OPERATORS is COMPARISON_OPERATORS
 
 
 def test_search_only_uses_selected_person_radio(media_db):
@@ -928,6 +955,27 @@ def test_tag_criteria_chip_uses_configured_tag_color(qtbot):
     chip = chip_item.widget()
     assert isinstance(chip, QWidget)
     assert "background-color: #12ab34" in chip.styleSheet()
+
+
+def test_tag_color_mapping_filters_malformed_catalog_entries(qtbot):
+    settings = SimpleNamespace(
+        settings_data_model=SimpleNamespace(
+            tags=[
+                None,
+                {},
+                {"tag": "Drama", "color": "#12ab34"},
+                {"tag": "Fallback"},
+            ]
+        ),
+        tag_store=None,
+    )
+    widget = MediaNavSearchWidget(settings)
+    qtbot.addWidget(widget)
+
+    assert widget._tag_colors() == {
+        "drama": "#12ab34",
+        "fallback": "#808080",
+    }
 
 
 def test_active_filter_chips_expand_to_fit(qtbot, monkeypatch):

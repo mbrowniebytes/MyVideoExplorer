@@ -4,8 +4,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
+from MyVideoExplorer.utils.text.name_validation import validate_name
 
 
 def sanitize_media_label(label: Any) -> str:

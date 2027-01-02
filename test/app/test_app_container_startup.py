@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from MyVideoExplorer.app import app_container as app_container_module
 from MyVideoExplorer.app.app_container import AppContainer
+from MyVideoExplorer.app.app_state_handler import AppStateHandler
 from MyVideoExplorer.app.signal_payload import SignalPayload
 
 _CONTAINER_PATCHES = [
@@ -56,6 +57,44 @@ def _make_container(container_patches):
     window = QMainWindow()
     container = AppContainer(window)
     return window, container
+
+
+@pytest.fixture
+def startup_settings_files(tmp_path, monkeypatch):
+    """Isolate settings file paths so startup reads an isolated defaults file."""
+    cfg_dir = tmp_path / "cfg"
+    cfg_dir.mkdir()
+    defaults_app_file = tmp_path / "defaults_app.json"
+    settings_app_file = cfg_dir / "settings_app.json"
+    default_data = {
+        "launch_app_size": "app_size_1600x900",
+        "launch_app_pos": "app_pos_center_center",
+        "log_level": "info",
+    }
+    defaults_app_file.write_text(json.dumps(default_data), encoding="utf-8")
+    settings_app_file.write_text(json.dumps(default_data), encoding="utf-8")
+
+    monkeypatch.setattr(
+        "MyVideoExplorer.app.app_container.DEFAULTS_APP_FILE", defaults_app_file
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.app.app_container.SETTINGS_APP_FILE", settings_app_file
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_state.DEFAULTS_APP_FILE", defaults_app_file
+    )
+    monkeypatch.setattr(
+        "MyVideoExplorer.settings.settings_state.SETTINGS_APP_FILE", settings_app_file
+    )
+    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
+
+
+def _apply_size_logs(mock_log):
+    return [
+        call
+        for call in mock_log.info.call_args_list
+        if len(call.args) > 0 and call.args[0] == "Applying window size"
+    ]
 
 
 def test_play_history_should_record_only_after_player_process_starts(
@@ -242,144 +281,37 @@ def test_app_container_preserves_existing_settings_app(tmp_path, monkeypatch, mo
 
 
 def test_app_startup_and_initialization_applies_window_size_once(
-    tmp_path, monkeypatch, container_patches
+    container_patches, startup_settings_files
 ):
     QApplication.instance() or QApplication([])
-
-    cfg_dir = tmp_path / "cfg"
-    cfg_dir.mkdir()
-    defaults_app_file = tmp_path / "defaults_app.json"
-    settings_app_file = cfg_dir / "settings_app.json"
-
-    default_data = {
-        "launch_app_size": "app_size_1600x900",
-        "launch_app_pos": "app_pos_center_center",
-        "log_level": "info",
-    }
-    defaults_app_file.write_text(json.dumps(default_data), encoding="utf-8")
-    settings_app_file.write_text(json.dumps(default_data), encoding="utf-8")
-
-    monkeypatch.setattr(
-        "MyVideoExplorer.app.app_container.DEFAULTS_APP_FILE", defaults_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.app.app_container.SETTINGS_APP_FILE", settings_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.DEFAULTS_APP_FILE", defaults_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.SETTINGS_APP_FILE", settings_app_file
-    )
-    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
 
     _, mock_log = container_patches
     window, container = _make_container(container_patches)
 
     # Count how many times "Applying window size" was logged during container init
-    apply_size_logs = [
-        call
-        for call in mock_log.info.call_args_list
-        if len(call.args) > 0 and call.args[0] == "Applying window size"
-    ]
+    apply_size_logs = _apply_size_logs(mock_log)
     assert len(apply_size_logs) == 1
     assert apply_size_logs[0].kwargs["extra_info"] == {"width": 1600, "height": 900}
 
     # Verify initialize() does not reapply window size
     mock_log.info.reset_mock()
-    from MyVideoExplorer.app.app_state_handler import AppStateHandler
-
     handler = AppStateHandler(container, window)
     handler.initialize()
 
-    apply_size_after = [
-        call
-        for call in mock_log.info.call_args_list
-        if len(call.args) > 0 and call.args[0] == "Applying window size"
-    ]
-    assert len(apply_size_after) == 0
+    assert _apply_size_logs(mock_log) == []
 
-
-def test_window_pos_changed_does_not_reapply_window_size(
-    tmp_path, monkeypatch, container_patches
-):
-    QApplication.instance() or QApplication([])
-
-    cfg_dir = tmp_path / "cfg"
-    cfg_dir.mkdir()
-    defaults_app_file = tmp_path / "defaults_app.json"
-    settings_app_file = cfg_dir / "settings_app.json"
-
-    default_data = {
-        "launch_app_size": "app_size_1600x900",
-        "launch_app_pos": "app_pos_center_center",
-        "log_level": "info",
-    }
-    defaults_app_file.write_text(json.dumps(default_data), encoding="utf-8")
-    settings_app_file.write_text(json.dumps(default_data), encoding="utf-8")
-
-    monkeypatch.setattr(
-        "MyVideoExplorer.app.app_container.DEFAULTS_APP_FILE", defaults_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.app.app_container.SETTINGS_APP_FILE", settings_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.DEFAULTS_APP_FILE", defaults_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.SETTINGS_APP_FILE", settings_app_file
-    )
-    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
-
-    _, mock_log = container_patches
-    _, container = _make_container(container_patches)
-
-    mock_log.info.reset_mock()
-    from MyVideoExplorer.app.app_signals import SignalPayload
-
+    # Verify a window position change does not reapply window size
     container.settings.settings_data_model.window_pos_changed.emit(
         SignalPayload(sender="test", data="app_pos_center_center")
     )
 
-    apply_size_logs = [
-        call
-        for call in mock_log.info.call_args_list
-        if len(call.args) > 0 and call.args[0] == "Applying window size"
-    ]
-    assert len(apply_size_logs) == 0
+    assert _apply_size_logs(mock_log) == []
 
 
 def test_media_root_change_updates_controller_once(
-    tmp_path, monkeypatch, container_patches
+    container_patches, startup_settings_files
 ):
     QApplication.instance() or QApplication([])
-
-    cfg_dir = tmp_path / "cfg"
-    cfg_dir.mkdir()
-    defaults_app_file = tmp_path / "defaults_app.json"
-    settings_app_file = cfg_dir / "settings_app.json"
-    default_data = {
-        "launch_app_size": "app_size_1600x900",
-        "launch_app_pos": "app_pos_center_center",
-        "log_level": "info",
-    }
-    defaults_app_file.write_text(json.dumps(default_data), encoding="utf-8")
-    settings_app_file.write_text(json.dumps(default_data), encoding="utf-8")
-
-    monkeypatch.setattr(
-        "MyVideoExplorer.app.app_container.DEFAULTS_APP_FILE", defaults_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.app.app_container.SETTINGS_APP_FILE", settings_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.DEFAULTS_APP_FILE", defaults_app_file
-    )
-    monkeypatch.setattr(
-        "MyVideoExplorer.settings.settings_state.SETTINGS_APP_FILE", settings_app_file
-    )
-    monkeypatch.setattr("MyVideoExplorer.settings.settings_state.CFG_DIR", cfg_dir)
 
     _, container = _make_container(container_patches)
     roots = ["/media/Movies", "/media/TV"]

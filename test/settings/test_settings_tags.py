@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from threading import Event, Timer
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLabel, QLineEdit, QToolButton
 
@@ -500,13 +501,14 @@ def test_settings_tags_can_create_tag(qtbot, tmp_path, monkeypatch):
     )
 
 
-def test_tag_import_rejected_write_should_report_failure(qtbot, monkeypatch):
+def test_tag_import_rejected_write_should_report_failure(qtbot):
     store = MagicMock()
     store.list_tags.return_value = []
     store.get_tag_counts.return_value = {}
     store.add_catalog_tag.return_value = False
     tab = SettingsTagsTab(MagicMock(), MagicMock(), LangEn(), tag_store=store)
     qtbot.addWidget(tab)
+    _wait_for_tag_catalog(qtbot, tab.tag_cloud_settings)
 
     with (
         patch("MyVideoExplorer.settings.settings_tags.QMessageBox.critical") as error,
@@ -518,17 +520,110 @@ def test_tag_import_rejected_write_should_report_failure(qtbot, monkeypatch):
             TagsExportPayload(app_version="1.0", tags=[TagItem(tag="Rejected")])
         )
         tab._on_import_finished()
+        qtbot.waitUntil(lambda: error.called, timeout=5000)
 
-    store.add_catalog_tag.assert_called_once_with("Rejected", "#808080")
+    store.add_catalog_tag.assert_called_once_with(
+        "Rejected", "#808080", publish_state=False
+    )
     error.assert_called_once()
     assert "Rejected" in error.call_args.args[2]
     success.assert_not_called()
 
 
+def test_tag_import_should_update_existing_colors_and_add_new_tags(
+    qtbot, tmp_path, monkeypatch
+):
+    _monkeypatch_cfg_paths(monkeypatch, tmp_path)
+    state, store = _make_state_and_store(tmp_path)
+    store.replace_catalog([{"tag": "Existing", "color": "#000000"}], {}, [])
+    tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
+    qtbot.addWidget(tab)
+    _wait_for_tag_catalog(qtbot, tab.tag_cloud_settings)
+    expected_tags = [
+        {"tag": "Existing", "color": "#ff0000"},
+        {"tag": "New", "color": "#00ff00"},
+    ]
+
+    with patch(
+        "MyVideoExplorer.settings.settings_tags.QMessageBox.information"
+    ) as success:
+        tab._on_import_data_ready(
+            TagsExportPayload(
+                app_version="1.0",
+                tags=[
+                    TagItem(tag="Existing", color="#ff0000"),
+                    TagItem(tag="New", color="#00ff00"),
+                ],
+            )
+        )
+        tab._on_import_finished()
+        qtbot.waitUntil(lambda: success.called, timeout=5000)
+
+    qtbot.waitUntil(
+        lambda: store.list_tags() == expected_tags and state.tags == expected_tags,
+        timeout=2000,
+    )
+    assert store.list_tags() == expected_tags
+
+
+def test_tag_import_persistence_should_not_block_the_gui(qtbot):
+    state = MagicMock()
+    store = MagicMock()
+    store.list_tags.return_value = []
+    write_started = Event()
+    release_write = Event()
+    ui_heartbeat = Event()
+
+    def delayed_write(*_args, **_kwargs):
+        write_started.set()
+        release_write.wait(2)
+        return True
+
+    store.add_catalog_tag.side_effect = delayed_write
+    tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
+    qtbot.addWidget(tab)
+    _wait_for_tag_catalog(qtbot, tab.tag_cloud_settings)
+    release_timer = Timer(0.2, release_write.set)
+    release_timer.start()
+    QTimer.singleShot(0, ui_heartbeat.set)
+
+    with (
+        patch(
+            "MyVideoExplorer.settings.settings_tags.QMessageBox.information"
+        ) as success,
+        patch("MyVideoExplorer.settings.settings_tags.QMessageBox.critical") as error,
+    ):
+        try:
+            tab._on_import_data_ready(
+                TagsExportPayload(
+                    app_version="1.0",
+                    tags=[TagItem(tag=f"Delayed Import {index}") for index in range(5)],
+                )
+            )
+            assert not release_write.is_set()
+            assert write_started.wait(1)
+            qtbot.waitUntil(ui_heartbeat.is_set, timeout=1000)
+            tab._on_import_finished()
+            assert not success.called
+        finally:
+            release_write.set()
+            release_timer.cancel()
+
+        qtbot.waitUntil(lambda: success.called or error.called, timeout=2000)
+
+    assert store.add_catalog_tag.call_count == 5
+    assert all(
+        call.kwargs["publish_state"] is False
+        for call in store.add_catalog_tag.call_args_list
+    )
+    success.assert_called_once()
+    error.assert_not_called()
+
+
 def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
     """Wiring check: the tag editor enforces shared name validation.
     The validation matrix itself lives in test_tag_util.py and in
-    test_normalize_tags_uses_shared_validation below."""
+    test_tag_name_validation_should_match_shared_pattern below."""
     _monkeypatch_cfg_paths(monkeypatch, tmp_path)
     state, store = _make_state_and_store(tmp_path)
     settings_tab = SettingsTagsTab(state, MagicMock(), LangEn(), tag_store=store)
@@ -568,46 +663,23 @@ def test_tag_name_validation(qtbot, tmp_path, monkeypatch):
     assert [tag["tag"] for tag in store.list_tags()] == ["Action"]
 
 
-def test_normalize_tags_uses_shared_validation():
-    """normalize_tags should use the shared name validation pattern."""
-    result = SettingsState.normalize_tags(
-        [
-            {"tag": "ValidTag", "color": "#ff0000"},
-            {"tag": "Has Space", "color": "#00ff00"},
-            {"tag": "Has-Dash", "color": "#0000ff"},
-            {"tag": "Has_Underscore", "color": "#ffff00"},
-            {"tag": "Has.Dot", "color": "#ff00ff"},
-            {"tag": "123", "color": "#00ffff"},
-            {"tag": "Sci/Fi", "color": "#ff0000"},
-            {"tag": "Tag's", "color": "#00ff00"},
-        ]
-    )
-    tag_names = [item["tag"] for item in result]
-    # Valid: alphanumeric, spaces, and allowed special characters
-    assert "ValidTag" in tag_names
-    assert "123" in tag_names
-    assert "Has Space" in tag_names
-    assert "Has-Dash" in tag_names
-    assert "Has_Underscore" in tag_names
-    assert "Has.Dot" in tag_names
-    # Invalid: slashes, quotes
-    assert "Sci/Fi" not in tag_names
-    assert "Tag's" not in tag_names
-
-
-def test_is_valid_tag_name():
-    """is_valid_tag_name should use the shared name validation pattern."""
-    # Valid: alphanumeric and allowed special characters
-    assert SettingsState.is_valid_tag_name("Action") is True
-    assert SettingsState.is_valid_tag_name("123") is True
-    assert SettingsState.is_valid_tag_name("Action123") is True
-    assert SettingsState.is_valid_tag_name("a") is True
-    assert SettingsState.is_valid_tag_name("Sci-Fi") is True
-    assert SettingsState.is_valid_tag_name("Sci_Fi") is True
-    assert SettingsState.is_valid_tag_name("tag!") is True
-    assert SettingsState.is_valid_tag_name("tag.") is True
-    # Invalid: empty, slashes, quotes
-    assert SettingsState.is_valid_tag_name("") is False
-    assert SettingsState.is_valid_tag_name("Has Space") is True
-    assert SettingsState.is_valid_tag_name("Sci/Fi") is False
-    assert SettingsState.is_valid_tag_name("tag's") is False
+@pytest.mark.parametrize(
+    ("tag_name", "is_valid"),
+    [
+        ("ValidTag", True),
+        ("Action123", True),
+        ("Has Space", True),
+        ("Has-Dash", True),
+        ("Has_Underscore", True),
+        ("Has.Dot", True),
+        ("123", True),
+        ("Sci/Fi", False),
+        ("Tag's", False),
+        ("", False),
+    ],
+)
+def test_tag_name_validation_should_match_shared_pattern(tag_name, is_valid):
+    """normalize_tags and is_valid_tag_name share the same validation."""
+    assert SettingsState.is_valid_tag_name(tag_name) is is_valid
+    result = SettingsState.normalize_tags([{"tag": tag_name, "color": "#ff0000"}])
+    assert [item["tag"] for item in result] == ([tag_name] if is_valid else [])

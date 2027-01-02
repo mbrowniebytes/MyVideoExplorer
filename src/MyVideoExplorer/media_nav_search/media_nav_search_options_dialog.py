@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from PySide6.QtCore import QDate, Qt, Signal
@@ -26,6 +27,7 @@ from MyVideoExplorer.media_nav_search.media_nav_search_chip_factory import (
     MediaNavSearchChipFactory,
 )
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
+    COMPARISON_OPERATORS,
     DATE_OPERATORS,
     QTY_OPERATORS,
     MediaNavSearchCriteria,
@@ -36,7 +38,6 @@ from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.combo_boxes.select_combo_box import SelectComboBox
 
-_YEAR_OPERATORS = {"=": "=", "!=": "!=", ">": ">", ">=": ">=", "<": "<", "<=": "<="}
 _UNSET_DATE = QDate(1900, 1, 1)
 
 
@@ -104,7 +105,7 @@ class MediaNavSearchOptionsDialog(QDialog, ThemableMixin):
         self._add_separator(layout)
 
         self.year_checkbox = QCheckBox(self.lang.ui.media_nav_search.year, self)
-        self.year_operator = self._make_operator_combo(_YEAR_OPERATORS)
+        self.year_operator = self._make_operator_combo(COMPARISON_OPERATORS)
         self.year_combo = SelectComboBox(self)
         self.year_combo.setObjectName("search_year_combo")
         self.year_combo.addItem(self.lang.ui.media_nav_search.any_year, userData=None)
@@ -268,7 +269,7 @@ class MediaNavSearchOptionsDialog(QDialog, ThemableMixin):
             checkbox.toggled.connect(control.setEnabled)
             control.setEnabled(checkbox.isChecked())
 
-    def _make_operator_combo(self, operators: dict[str, str]) -> QComboBox:
+    def _make_operator_combo(self, operators: Mapping[str, str]) -> QComboBox:
         combo = SelectComboBox(self)
         combo.addItems(list(operators))
         combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)

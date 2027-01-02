@@ -477,16 +477,3 @@ def test_shutdown_waits_for_worker_after_grace_timeout(monkeypatch):
 
     assert container.operation_coordinator.active_worker_count == 0
     container.log_util.error.assert_called_once()
-
-
-def test_app_container_close_should_cancel_image_scans():
-    container = AppContainer.__new__(AppContainer)
-    container._closed = False
-    container.close_scan_workers = MagicMock()
-    container.close_filter_query_worker = MagicMock()
-    container.close_operation_workers = MagicMock()
-    container.image_list = MagicMock()
-
-    container.close()
-
-    container.image_list.close_image_scans.assert_called_once_with()

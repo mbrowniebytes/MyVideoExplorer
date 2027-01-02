@@ -215,36 +215,28 @@ def test_startup_failure_should_close_app_and_preserve_original_error(
     assert app_main.sys.excepthook is original_excepthook
 
 
-def test_cleanup_failure_should_not_replace_startup_error(qtbot, monkeypatch):
-    startup_error = RuntimeError("event loop failed")
-    app_instance, _container, emergency_log = _configure_startup_failure(
-        monkeypatch, qtbot, "event_loop", startup_error
-    )
-    app_instance.close.side_effect = RuntimeError("cleanup failed")
-
-    with pytest.raises(RuntimeError) as raised:
-        app_main.run()
-
-    assert raised.value is startup_error
-    assert any("Cleanup also failed" in note for note in startup_error.__notes__)
-    emergency_log.assert_called_once()
-
-
-def test_logging_failure_should_fall_back_without_replacing_startup_error(
-    qtbot, monkeypatch
+@pytest.mark.parametrize("failure_mode", ["cleanup", "logging"])
+def test_cleanup_or_logging_failure_should_preserve_startup_error(
+    qtbot, monkeypatch, failure_mode
 ):
     startup_error = RuntimeError("event loop failed")
     app_instance, container, emergency_log = _configure_startup_failure(
         monkeypatch, qtbot, "event_loop", startup_error
     )
-    container.log_util.error.side_effect = RuntimeError("configured logger failed")
+    if failure_mode == "cleanup":
+        app_instance.close.side_effect = RuntimeError("cleanup failed")
+    else:
+        container.log_util.error.side_effect = RuntimeError("configured logger failed")
 
     with pytest.raises(RuntimeError) as raised:
         app_main.run()
 
     assert raised.value is startup_error
-    app_instance.close.assert_called_once_with()
     emergency_log.assert_called_once()
+    if failure_mode == "cleanup":
+        assert any("Cleanup also failed" in note for note in startup_error.__notes__)
+    else:
+        app_instance.close.assert_called_once_with()
 
 
 def test_container_construction_failure_should_preserve_original_error(

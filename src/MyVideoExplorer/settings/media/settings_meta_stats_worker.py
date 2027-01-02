@@ -29,16 +29,12 @@ class SettingsMetaStatsWorker(QThread):
         self._db_path = db_path
         self._generation = generation
         self._label = label
-        self._db_service = db_service
+        self._db_service = db_service or MediaDatabaseService()
 
     def run(self) -> None:
         try:
-            ffprobe_util = (
-                FfprobeUtil(
-                    self._ffmpeg_folder, self._db_path, db_service=self._db_service
-                )
-                if self._db_service is not None
-                else FfprobeUtil(self._ffmpeg_folder, self._db_path)
+            ffprobe_util = FfprobeUtil(
+                self._ffmpeg_folder, self._db_path, db_service=self._db_service
             )
             stats: FfprobeStats | None = ffprobe_util.get_stats()
         except Exception as error:

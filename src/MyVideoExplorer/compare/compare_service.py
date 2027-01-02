@@ -4,9 +4,9 @@ import heapq
 import logging
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
-import duckdb
 from rapidfuzz import fuzz, process
 
 from MyVideoExplorer.compare.compare_result import CompareResult
@@ -21,6 +21,7 @@ from MyVideoExplorer.compare.quality_comparison import (
     codec_rank,
     compare_quality,
 )
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 
 _logger = logging.getLogger(__name__)
 
@@ -29,6 +30,15 @@ _MediaFileSortKey = tuple[str, str, str, str, int, int]
 _MatchPriority = tuple[float, int, int, _MediaFileSortKey, _MediaFileSortKey]
 _MatchCandidate = tuple[_MatchPriority, int, int, float]
 _MAX_PRECOMPUTED_TITLE_CHOICE_ENTRIES = 500_000
+
+
+class ComparisonCancelled(Exception):
+    """Signal cooperative cancellation without treating it as a failure."""
+
+
+def _raise_if_cancelled(cancel_requested: Callable[[], bool] | None) -> None:
+    if cancel_requested is not None and cancel_requested():
+        raise ComparisonCancelled
 
 
 def build_compare_result(
@@ -70,13 +80,18 @@ def build_compare_result(
 class CompareService:
     """Core service for comparing media files between two DuckDB sources."""
 
-    def __init__(self, base_dir: Path = Path()) -> None:
+    def __init__(
+        self,
+        base_dir: Path = Path(),
+        db_service: MediaDatabaseService | None = None,
+    ) -> None:
         """Initialize the compare service.
 
         Args:
             base_dir: Base directory for importing compare databases.
         """
         self._base_dir = base_dir
+        self.db_service = db_service or MediaDatabaseService()
 
     def import_compare_db(self, source_path: Path, media_name: str) -> Path:
         """Copy a source DuckDB file to the compare directory.
@@ -106,6 +121,7 @@ class CompareService:
         self,
         local_db_path: Path,
         compare_db_path: Path,
+        cancel_requested: Callable[[], bool] | None = None,
     ) -> int:
         """Run comparison between local and compare databases.
 
@@ -116,14 +132,19 @@ class CompareService:
         Returns:
             Number of comparison results materialized.
         """
-        local_files = self._load_media_files(local_db_path)
-        compare_files = self._load_media_files(compare_db_path)
+        _raise_if_cancelled(cancel_requested)
+        local_files = self._load_media_files(local_db_path, cancel_requested)
+        compare_files = self._load_media_files(compare_db_path, cancel_requested)
 
-        results = self._fuzzy_match_titles(local_files, compare_files)
-        self._materialize_results(compare_db_path, results)
+        results = self._fuzzy_match_titles(local_files, compare_files, cancel_requested)
+        self._materialize_results(compare_db_path, results, cancel_requested)
         return len(results)
 
-    def _load_media_files(self, db_path: Path) -> list[MediaFileMeta]:
+    def _load_media_files(
+        self,
+        db_path: Path,
+        cancel_requested: Callable[[], bool] | None = None,
+    ) -> list[MediaFileMeta]:
         """Load media files with metadata from a DuckDB database.
 
         Args:
@@ -132,7 +153,6 @@ class CompareService:
         Returns:
             List of media file metadata.
         """
-        conn = duckdb.connect(str(db_path))
         query = """
             SELECT
                 mf.file_path,
@@ -163,10 +183,10 @@ class CompareService:
                 GROUP BY media_file_id
             ) sf ON mf.id = sf.media_file_id
         """
-        try:
+        _raise_if_cancelled(cancel_requested)
+        with self.db_service.connect(str(db_path)) as conn:
             rows = conn.execute(query).fetchall()
-        finally:
-            conn.close()
+        _raise_if_cancelled(cancel_requested)
 
         results = []
         for row in rows:
@@ -188,7 +208,10 @@ class CompareService:
         return results
 
     def _fuzzy_match_titles(
-        self, local_files: list[MediaFileMeta], compare_files: list[MediaFileMeta]
+        self,
+        local_files: list[MediaFileMeta],
+        compare_files: list[MediaFileMeta],
+        cancel_requested: Callable[[], bool] | None = None,
     ) -> list[CompareResult]:
         """Match titles greedily with deterministic year and path tie-breaks.
 
@@ -223,6 +246,7 @@ class CompareService:
 
         local_files = sorted(local_files, key=file_sort_key)
         compare_files = sorted(compare_files, key=file_sort_key)
+        _raise_if_cancelled(cancel_requested)
         local_keys = [file_sort_key(media) for media in local_files]
         compare_keys = [file_sort_key(media) for media in compare_files]
         results: list[CompareResult] = []
@@ -260,6 +284,7 @@ class CompareService:
         ):
             compare_indices = range(len(compare_files))
             for local_year in local_years:
+                _raise_if_cancelled(cancel_requested)
                 ordered_compare_indices = sorted(
                     compare_indices,
                     key=lambda compare_index: (
@@ -277,6 +302,7 @@ class CompareService:
         candidate_heap: list[_MatchCandidate] = []
 
         def queue_best_candidate(local_index: int) -> None:
+            _raise_if_cancelled(cancel_requested)
             local = local_files[local_index]
             choices = choice_maps_by_year.get(local.year)
             if choices is not None:
@@ -286,6 +312,7 @@ class CompareService:
                     scorer=fuzz.token_set_ratio,
                     score_cutoff=60,
                 )
+                _raise_if_cancelled(cancel_requested)
                 if best_match is not None:
                     _, score, compare_index = best_match
                     heapq.heappush(
@@ -296,6 +323,7 @@ class CompareService:
 
             best_candidate: _MatchCandidate | None = None
             for compare_index, compare in enumerate(compare_files):
+                _raise_if_cancelled(cancel_requested)
                 if compare_index in matched_compare_indices:
                     continue
 
@@ -314,6 +342,7 @@ class CompareService:
             queue_best_candidate(local_index)
 
         while candidate_heap:
+            _raise_if_cancelled(cancel_requested)
             _, li, ci, score = heapq.heappop(candidate_heap)
             if li in matched_local_indices:
                 continue
@@ -341,6 +370,7 @@ class CompareService:
 
         # Add unmatched local files as 'missing' entries
         for li, local in enumerate(local_files):
+            _raise_if_cancelled(cancel_requested)
             if li not in matched_local_indices:
                 results.append(
                     build_compare_result(
@@ -354,6 +384,7 @@ class CompareService:
 
         # Add compare files with no local match as 'missing' entries
         for ci, compare in enumerate(compare_files):
+            _raise_if_cancelled(cancel_requested)
             if ci not in matched_compare_indices:
                 results.append(
                     build_compare_result(
@@ -450,7 +481,10 @@ class CompareService:
         return codec_rank(codec, file_path)
 
     def _materialize_results(
-        self, compare_db_path: Path, results: list[CompareResult]
+        self,
+        compare_db_path: Path,
+        results: list[CompareResult],
+        cancel_requested: Callable[[], bool] | None = None,
     ) -> None:
         """Store comparison results in the compare database.
 
@@ -458,13 +492,14 @@ class CompareService:
             compare_db_path: Path to the compare database.
             results: List of comparison results.
         """
-        conn = duckdb.connect(str(compare_db_path))
-        try:
+        _raise_if_cancelled(cancel_requested)
+        with self.db_service.connect(str(compare_db_path)) as conn:
             conn.execute("BEGIN TRANSACTION")
             try:
                 conn.execute("DROP TABLE IF EXISTS compare_results")
                 conn.execute(CREATE_COMPARE_RESULTS_SQL)
                 for i, r in enumerate(results):
+                    _raise_if_cancelled(cancel_requested)
                     values = [i]
                     values.extend(
                         getattr(r, column) for column in COMPARE_RESULT_VALUE_COLUMNS
@@ -473,6 +508,7 @@ class CompareService:
                         INSERT_COMPARE_RESULTS_SQL,
                         values,
                     )
+                _raise_if_cancelled(cancel_requested)
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -482,5 +518,3 @@ class CompareService:
                         "Failed to roll back comparison result replacement"
                     )
                 raise
-        finally:
-            conn.close()

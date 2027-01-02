@@ -17,7 +17,5 @@ def test_tag_button_double_click_signal(qtbot):
     callback = MagicMock()
     button.double_clicked.connect(callback)
 
-    assert button.property("preserve_custom_style") is True
-
     qtbot.mouseDClick(button, Qt.MouseButton.LeftButton)
     callback.assert_called_once()

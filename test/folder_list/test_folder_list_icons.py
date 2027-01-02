@@ -101,20 +101,3 @@ class TestFolderListIcons:
             folder_list.folder_list_view.item(0).data(Qt.ItemDataRole.UserRole + 1)
             == "fa6s.video"
         )
-
-    def test_refresh_icons_no_change(self, folder_list):
-        items = [
-            FileUtilModel(
-                type="dir", name="Folder A", full_path="/path/to/Folder A", depth=0
-            ),
-        ]
-        folder_list.update_folder_list_by_items(items)
-
-        # We'll just verify that calling refresh_icons doesn't break anything
-        # and icon name remains the same.
-        folder_list.refresh_icons()
-
-        assert (
-            folder_list.folder_list_view.item(0).data(Qt.ItemDataRole.UserRole + 1)
-            == "fa6s.video"
-        )

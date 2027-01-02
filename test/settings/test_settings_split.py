@@ -264,6 +264,44 @@ class TestSettingsSplit:
         # Check if icon was added by migration/ensure logic
         assert state.media_configs[0]["icon"] == "fa6s.folder"
 
+    @pytest.mark.parametrize("malformed", [None, "not-a-list", 7, {"label": "Bad"}])
+    def test_load_settings_should_recover_from_malformed_media_configs(
+        self, setup_cfg, mock_log_util, malformed
+    ):
+        (setup_cfg / "settings_media.json").write_text(
+            json.dumps({"media_configs": malformed}), encoding="utf-8"
+        )
+
+        state = SettingsState(mock_log_util)
+
+        assert state.media_configs == []
+
+    def test_load_settings_should_keep_valid_entries_in_mixed_media_configs(
+        self, setup_cfg, mock_log_util
+    ):
+        (setup_cfg / "settings_media.json").write_text(
+            json.dumps(
+                {
+                    "media_configs": [
+                        {"label": "Loaded", "path": "/loaded"},
+                        "invalid",
+                        None,
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        state = SettingsState(mock_log_util)
+
+        assert state.media_configs == [
+            {
+                "label": "Loaded",
+                "path": "/loaded",
+                "icon": "fa6s.folder",
+            }
+        ]
+
     def test_backups_for_each_file(self, setup_cfg, mock_log_util):
         state = SettingsState(mock_log_util)
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from MyVideoExplorer.tag_cloud.tag_util import VALID_NAME_PATTERN
+from MyVideoExplorer.utils.text.name_validation import VALID_NAME_PATTERN
 
 VIDEO_PLAYER_DEFAULTS: tuple[tuple[str, str, bool], ...] = (
     # (player_id, label, is_default)

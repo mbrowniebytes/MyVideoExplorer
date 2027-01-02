@@ -25,6 +25,7 @@
   - large internal folder/file/code re-organizations
     - light internal optimizations (copilot)
     - light internal optimizations (lumo)
+    - light internal optimizations (qwen)
     - large internal optimizations (junie)
       - more processes separated from ui thread
       - more focused classes

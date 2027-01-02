@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 
 import pytest
 
@@ -31,7 +32,7 @@ def _read_caller_info(log_util: LogUtil) -> str:
     return log_util._get_caller_info()
 
 
-def test_development_config_should_log_all_levels_to_console_and_filter_file(
+def test_development_config_should_filter_console_and_file_by_configured_level(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", True)
@@ -50,8 +51,8 @@ def test_development_config_should_log_all_levels_to_console_and_filter_file(
     file_handler.flush()
 
     console_text = console_output.getvalue()
-    assert "debug message" in console_text
-    assert "info message" in console_text
+    assert "debug message" not in console_text
+    assert "info message" not in console_text
     assert "warning message" in console_text
     assert "error message" in console_text
 
@@ -62,7 +63,7 @@ def test_development_config_should_log_all_levels_to_console_and_filter_file(
     assert "error message" in file_text
 
 
-def test_development_config_should_reuse_console_handler_and_keep_it_at_debug(
+def test_development_config_should_reuse_console_handler_and_update_its_level(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(log_util_module, "IS_DEVELOPMENT", True)
@@ -78,7 +79,7 @@ def test_development_config_should_reuse_console_handler_and_keep_it_at_debug(
         if isinstance(handler, DevelopmentConsoleHandler)
     ]
     assert len(console_handlers) == 1
-    assert console_handlers[0].level == logging.DEBUG
+    assert console_handlers[0].level == logging.ERROR
     assert logging.getLogger().level == logging.DEBUG
     file_handler = configured.get_file_handler()
     assert file_handler is not None
@@ -126,7 +127,7 @@ def test_caller_info_should_skip_logging_implementation(monkeypatch):
 
     caller = _read_caller_info(LogUtil()).replace("\\", "/")
 
-    assert caller.endswith("test/utils/logging/test_log_util.py@31")
+    assert re.search(r"test/utils/logging/test_log_util\.py@\d+$", caller)
     assert "MyVideoExplorer/utils/logging/log_util.py@" not in caller
 
 

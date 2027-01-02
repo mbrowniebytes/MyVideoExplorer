@@ -199,6 +199,22 @@ def test_report_writes_all_statuses_grouped_by_status(compare_db: Path, tmp_path
     ]
 
 
+@pytest.mark.parametrize("title", ["=1+1", " \t-1+2", "\x00@SUM(1,1)", "\u200b+1"])
+def test_report_neutralizes_formula_leading_titles(
+    compare_db: Path, tmp_path: Path, title: str
+):
+    connection = duckdb.connect(str(compare_db))
+    _insert_comparison(connection, 1, "match", local_title=title, compare_title=title)
+    connection.close()
+    report_path = tmp_path / "report.csv"
+
+    write_media_compare_report(compare_db, report_path)
+
+    rows = _read_csv(report_path)
+    assert rows[1][1] == f"'{title}"
+    assert rows[2][1] == f"'{title}"
+
+
 def test_empty_report_contains_headers_only(compare_db: Path, tmp_path: Path):
     report_path = tmp_path / "empty.csv"
 

@@ -39,40 +39,65 @@ async def test_windows_launches_file_through_system_association():
     ]
 
 
+@pytest.mark.parametrize(
+    ("player_path", "extra_args", "expected_command", "expected_capture"),
+    [
+        (
+            r"C:\Apps\VLC\vlc.exe",
+            None,
+            ["C:\\Apps\\VLC\\vlc.exe", "C:/Videos/My Movie.mp4"],
+            True,
+        ),
+        (
+            r"C:\Apps\Custom\player.exe",
+            None,
+            ["C:\\Apps\\Custom\\player.exe", "C:/Videos/My Movie.mp4"],
+            False,
+        ),
+        (
+            r"C:\Apps\Custom\player.exe",
+            '--fullscreen --profile "My Profile"',
+            [
+                "C:\\Apps\\Custom\\player.exe",
+                "--fullscreen",
+                "--profile",
+                "My Profile",
+                "C:/Videos/My Movie.mp4",
+            ],
+            False,
+        ),
+    ],
+)
 @pytest.mark.asyncio
 @patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
 @patch("MyVideoExplorer.video_player.video_launcher.os.path.normpath")
-async def test_windows_launches_configured_player_with_video_path(
-    mock_normpath,
+async def test_play_via_player_should_build_command_from_player_and_arguments(
+    mock_normpath, player_path, extra_args, expected_command, expected_capture
 ):
-    log_util = MagicMock()
-    launcher = VideoLauncher(log_util)
+    launcher = VideoLauncher(MagicMock())
     mock_normpath.side_effect = lambda p: p
 
     with (
         patch(
             "MyVideoExplorer.video_player.video_launcher.CAPTURE_PLAYER_OUTPUT",
-            True,
+            expected_capture,
         ),
         patch.object(
-            launcher,
-            "_launch_process",
-            new_callable=AsyncMock,
+            launcher, "_launch_process", new_callable=AsyncMock
         ) as mock_launch,
-        patch.dict(
-            "MyVideoExplorer.video_player.video_launcher.os.environ",
-            {"QT_PLUGIN_PATH": "app/qt/plugins", "KEEP_ME": "value"},
-        ),
     ):
-        await launcher.play_via_player(
-            r"C:\Apps\VLC\vlc.exe", r"C:\Videos\My Movie.mp4"
-        )
+        if extra_args is None:
+            await launcher.play_via_player(player_path, r"C:\Videos\My Movie.mp4")
+        else:
+            await launcher.play_via_player(
+                player_path, r"C:\Videos\My Movie.mp4", extra_args
+            )
 
-    args, _kwargs = mock_launch.call_args
+    args, kwargs = mock_launch.call_args
     command = args[0]
-    assert command == ["C:\\Apps\\VLC\\vlc.exe", "C:/Videos/My Movie.mp4"]
-    assert _kwargs.get("clean_environment") is True
-    assert _kwargs.get("capture_output") is True
+    assert command == expected_command
+    assert kwargs.get("clean_environment") is True
+    assert kwargs.get("capture_output") is expected_capture
 
 
 @pytest.mark.asyncio
@@ -168,59 +193,6 @@ async def test_windows_arguments_should_preserve_unquoted_backslashes(mock_normp
         r"C:\Profiles\Media Player\player.ini",
         "C:/Videos/Movie.mkv",
     ]
-
-
-@pytest.mark.asyncio
-@patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
-@patch("MyVideoExplorer.video_player.video_launcher.os.path.normpath")
-async def test_custom_player_uses_windows_path_and_clean_environment(
-    mock_normpath,
-):
-    launcher = VideoLauncher(MagicMock())
-    mock_normpath.side_effect = lambda p: p
-
-    with patch.object(
-        launcher, "_launch_process", new_callable=AsyncMock
-    ) as mock_launch:
-        await launcher.play_via_player(
-            r"C:\Apps\Custom\player.exe", r"C:\Videos\My Movie.mp4"
-        )
-
-    args, _kwargs = mock_launch.call_args
-    command = args[0]
-    assert command == ["C:\\Apps\\Custom\\player.exe", "C:/Videos/My Movie.mp4"]
-    assert _kwargs.get("clean_environment") is True
-    assert _kwargs.get("capture_output") is False
-
-
-@pytest.mark.asyncio
-@patch("MyVideoExplorer.video_player.video_launcher.IS_WINDOWS", True)
-@patch("MyVideoExplorer.video_player.video_launcher.os.path.normpath")
-async def test_custom_arguments_are_passed_before_video_path(mock_normpath):
-    log_util = MagicMock()
-    launcher = VideoLauncher(log_util)
-    mock_normpath.side_effect = lambda p: p
-
-    with patch.object(
-        launcher, "_launch_process", new_callable=AsyncMock
-    ) as mock_launch:
-        await launcher.play_via_player(
-            r"C:\Apps\Custom\player.exe",
-            r"C:\Videos\My Movie.mp4",
-            '--fullscreen --profile "My Profile"',
-        )
-
-    args, _kwargs = mock_launch.call_args
-    command = args[0]
-    assert command == [
-        "C:\\Apps\\Custom\\player.exe",
-        "--fullscreen",
-        "--profile",
-        "My Profile",
-        "C:/Videos/My Movie.mp4",
-    ]
-    assert _kwargs.get("clean_environment") is True
-    assert _kwargs.get("capture_output") is False
 
 
 @pytest.mark.asyncio

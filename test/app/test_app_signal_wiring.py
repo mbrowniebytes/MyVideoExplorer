@@ -90,24 +90,9 @@ def test_component_signals_should_connect_to_interaction_handler():
     components[
         "image_list_view"
     ].title_widget.set_video_players.assert_called_once_with(player_configs)
-
-
-def test_video_launch_failure_should_route_to_interaction_handler():
-    wiring, components, _player_configs = _make_wiring()
-
-    wiring.wire_all_signals()
-
     components["video_player"].video_launch_failed.connect.assert_called_once_with(
-        components["interaction_handler"].on_video_launch_failed
+        handler.on_video_launch_failed
     )
-
-
-def test_root_refresh_failures_and_recovery_should_route_to_interaction_handler():
-    wiring, components, _player_configs = _make_wiring()
-
-    wiring.wire_all_signals()
-
-    handler = components["interaction_handler"]
     components["folder_nav"].root_refresh_failed.connect.assert_called_once_with(
         handler.on_root_refresh_failed
     )

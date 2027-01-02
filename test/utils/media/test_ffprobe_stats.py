@@ -101,7 +101,8 @@ def test_missing_video_bitrate_should_fall_back_to_container_bitrate(tmp_path):
 def test_scanned_id_query_failure_should_propagate(tmp_path, monkeypatch):
     util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
     monkeypatch.setattr(
-        "MyVideoExplorer.utils.media.ffprobe_util.duckdb.connect",
+        util.db_service,
+        "open",
         MagicMock(side_effect=RuntimeError("metadata table unavailable")),
     )
 

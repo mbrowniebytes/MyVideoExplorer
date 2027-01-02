@@ -9,6 +9,9 @@ import shiboken6
 from PySide6.QtCore import Qt, QThreadPool, QTimer
 from PySide6.QtGui import QColor
 
+from MyVideoExplorer.folder_list.folder_accessibility_check import (
+    FolderAccessibilityCheck,
+)
 from MyVideoExplorer.folder_list.folder_list_view import FolderListView
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
@@ -247,6 +250,55 @@ class TestFolderListView:
 
         qtbot.waitUntil(lambda: view.item(0).foreground().color() == QColor("gray"))
 
+    def test_shutdown_should_suppress_late_accessibility_results(
+        self, view, qtbot, monkeypatch
+    ):
+        check_started = Event()
+        release_check = Event()
+        accessibility_style = MagicMock()
+
+        def slow_check(_path: str) -> bool:
+            check_started.set()
+            release_check.wait(2)
+            return False
+
+        monkeypatch.setattr(FileUtils, "is_dir_accessible", slow_check)
+        monkeypatch.setattr(view, "_set_accessibility_style", accessibility_style)
+        view.populate_view(_folders(1))
+        assert check_started.wait(1)
+
+        try:
+            assert not view.shutdown_accessibility_checks(timeout_ms=20)
+        finally:
+            release_check.set()
+
+        qtbot.waitUntil(lambda: not view._accessibility_workers, timeout=1000)
+        accessibility_style.assert_not_called()
+
+    def test_shutdown_should_not_wait_for_unrelated_global_pool_work(self, view):
+        check_started = Event()
+        release_check = Event()
+        check_finished = Event()
+
+        def slow_check(_path: str) -> bool:
+            check_started.set()
+            release_check.wait(2)
+            check_finished.set()
+            return True
+
+        unrelated_check = FolderAccessibilityCheck(
+            0, ["/unrelated"], checker=slow_check
+        )
+        QThreadPool.globalInstance().start(unrelated_check)
+        assert check_started.wait(1)
+
+        try:
+            assert view.shutdown_accessibility_checks(timeout_ms=20)
+        finally:
+            release_check.set()
+
+        assert check_finished.wait(1)
+
     def test_stale_accessibility_result_should_not_style_refreshed_rows(
         self, view, qtbot, monkeypatch
     ):
@@ -302,7 +354,7 @@ class TestFolderListView:
             return path.endswith("Folder 49")
 
         monkeypatch.setattr(FileUtils, "is_dir_accessible", delayed_check)
-        pool = QThreadPool.globalInstance()
+        pool = view._accessibility_thread_pool
         original_thread_count = pool.maxThreadCount()
         pool.setMaxThreadCount(1)
         timer = QTimer(view)

@@ -34,7 +34,6 @@ from MyVideoExplorer.db.filters.db_filter_worker import (
 )
 from MyVideoExplorer.folder_filter.folder_filter_table import FolderFilterTable
 from MyVideoExplorer.lang.lang_en import LangEn
-from MyVideoExplorer.tag_cloud.tag_util import validate_name
 from MyVideoExplorer.theme.theme import APP_THEME
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_validation_error import (
@@ -44,6 +43,7 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
     FilterCriterion,
     validate_filter_criteria,
 )
+from MyVideoExplorer.utils.text.name_validation import validate_name
 from MyVideoExplorer.widgets.buttons.action_button import ActionButton
 from MyVideoExplorer.widgets.buttons.delayed_delete_button import DelayedDeleteButton
 from MyVideoExplorer.widgets.combo_boxes.combo_box_delegate import (

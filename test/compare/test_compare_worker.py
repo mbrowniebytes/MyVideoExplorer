@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Event
 
 import pytest
-from PySide6.QtWidgets import QApplication
 
+from MyVideoExplorer.compare import compare_worker
 from MyVideoExplorer.compare.compare_worker import CompareWorker
 
 
@@ -14,10 +15,9 @@ class TestCompareWorker:
     """Test CompareWorker signal emission and execution."""
 
     @pytest.fixture(autouse=True)
-    def _app(self):
+    def _app(self, qapp):
         """Ensure a QApplication exists for QThread."""
-        if not QApplication.instance():
-            QApplication.instance()
+        return qapp
 
     def test_worker_should_finish_with_count_progress_and_no_failures(
         self, local_test_db, compare_test_db, qtbot
@@ -55,3 +55,32 @@ class TestCompareWorker:
 
         assert worker.error is not None
         assert worker.result_count is None
+
+    def test_worker_cancel_should_stop_a_running_comparison(self, monkeypatch):
+        started = Event()
+        release = Event()
+
+        class DelayedCompareService:
+            def run_comparison(
+                self, local_db_path, compare_db_path, cancel_requested=None
+            ):
+                started.set()
+                if cancel_requested is None:
+                    release.wait(5)
+                else:
+                    while not cancel_requested():
+                        Event().wait(0.01)
+                return 0
+
+        monkeypatch.setattr(compare_worker, "CompareService", DelayedCompareService)
+        worker = CompareWorker(Path("local.db"), Path("compare.db"))
+
+        try:
+            worker.start()
+            assert started.wait(2)
+            worker.cancel()
+        finally:
+            release.set()
+            assert worker.wait(5000)
+
+        assert worker.was_cancelled

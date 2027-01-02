@@ -64,6 +64,20 @@ class FilterGroupStore:
             )
             return int(group_id)
 
+    def mark_group_as_system(self, group_id: int) -> None:
+        """Mark an existing filter group as system-owned."""
+        with self._connect() as con, transaction(con):
+            exists = con.execute(
+                "SELECT 1 FROM filter_groups WHERE group_id = ?",
+                (group_id,),
+            ).fetchone()
+            if exists is None:
+                raise KeyError(f"Filter group not found: {group_id}")
+            con.execute(
+                "UPDATE filter_groups SET is_system = TRUE WHERE group_id = ?",
+                (group_id,),
+            )
+
     def rename_group(self, group_id: int, new_name: str) -> None:
         """Rename a filter group, rejecting system groups and duplicate names."""
         new_name = new_name.strip()

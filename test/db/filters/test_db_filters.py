@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +39,22 @@ def test_saved_filter_store_migrates_once_and_preserves_criteria(tmp_path):
     reopened = DbFilters(settings, db_path)
 
     assert [item["name"] for item in reopened.list_filters()] == ["Legacy", "New"]
+
+
+def test_mark_group_as_system_uses_the_filter_store_api(tmp_path):
+    store = DbFilters(SimpleNamespace(media_configs=[]), tmp_path / "filters.db")
+    group_id = store.create_group("Imported")
+
+    store.mark_group_as_system(group_id)
+
+    group = next(
+        group for group in store.list_groups() if group["group_id"] == group_id
+    )
+    assert group["is_system"] is True
+    with pytest.raises(ValueError, match="System filter groups cannot be renamed"):
+        store.rename_group(group_id, "Renamed")
+    with pytest.raises(ValueError, match="System filter groups cannot be deleted"):
+        store.delete_group(group_id)
 
 
 def test_filter_catalog_migration_adds_manual_fields_to_existing_catalog(tmp_path):
@@ -165,8 +182,11 @@ def test_renaming_filter_preserves_cached_counts_when_criteria_are_unchanged(
     assert renamed["total_count"] == 12
 
 
-def _create_manual_filter_store(tmp_path: Path) -> DbFilters:
-    media_db = tmp_path / "manual_media.db"
+@pytest.fixture(scope="module")
+def manual_media_db_template(tmp_path_factory):
+    """Build one migrated media DB with two playlist rows for the module."""
+    template_dir = tmp_path_factory.mktemp("manual_media")
+    media_db = template_dir / "manual_media.db"
     DbMigrations(str(media_db)).run_migrations()
     with duckdb.connect(media_db.as_posix()) as con:
         con.executemany(
@@ -180,6 +200,14 @@ def _create_manual_filter_store(tmp_path: Path) -> DbFilters:
                 (102, "/media/a/Group/Beta.mp4", "Beta", 9),
             ],
         )
+    return media_db
+
+
+@pytest.fixture
+def manual_filter_store(manual_media_db_template, tmp_path):
+    """Copy the shared media DB per test and build a DbFilters store."""
+    media_db = tmp_path / "manual_media.db"
+    shutil.copy2(manual_media_db_template, media_db)
     settings = SimpleNamespace(
         media_configs=[{"path": "/media/a", "db": media_db.as_posix()}],
         get_db_path=lambda config: config["db"],
@@ -187,8 +215,10 @@ def _create_manual_filter_store(tmp_path: Path) -> DbFilters:
     return DbFilters(settings, tmp_path / "manual_filters.db")
 
 
-def test_manual_filter_refresh_preserves_order_and_appends_new_matches(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_manual_filter_refresh_preserves_order_and_appends_new_matches(
+    manual_filter_store,
+):
+    store = manual_filter_store
     store.save_filter(
         "Playlist",
         [],
@@ -219,8 +249,10 @@ def test_manual_filter_refresh_preserves_order_and_appends_new_matches(tmp_path)
         ).fetchall() == [(1,), (2,)]
 
 
-def test_filter_export_snapshot_captures_filters_groups_and_manual_order(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_filter_export_snapshot_captures_filters_groups_and_manual_order(
+    manual_filter_store,
+):
+    store = manual_filter_store
     group_id = store.create_group("Playlists")
     store.save_filter(
         "Manual",
@@ -265,8 +297,10 @@ def test_filter_export_snapshot_captures_filters_groups_and_manual_order(tmp_pat
     assert (group_id, "Playlists", False) in snapshot.groups
 
 
-def test_scan_marks_only_missing_manual_rows_and_refresh_removes_them(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_scan_marks_only_missing_manual_rows_and_refresh_removes_them(
+    manual_filter_store,
+):
+    store = manual_filter_store
     store.save_filter(
         "Playlist",
         [],
@@ -305,8 +339,10 @@ def test_scan_marks_only_missing_manual_rows_and_refresh_removes_them(tmp_path):
     assert refreshed_filter["needs_rebuild"] is False
 
 
-def test_scan_marks_changed_media_id_missing_without_relinking(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_scan_marks_changed_media_id_missing_and_refresh_relinks_it(
+    manual_filter_store,
+):
+    store = manual_filter_store
     store.save_filter(
         "Playlist",
         [],
@@ -324,18 +360,27 @@ def test_scan_marks_changed_media_id_missing_without_relinking(tmp_path):
         con.execute("UPDATE media_file SET id = 103 WHERE id = 101")
 
     assert store.mark_manual_items_stale("/media/a") == ["Playlist"]
-    assert store.get_manual_items("Playlist") == [
-        {
-            "media_folder": "/media/a",
-            "media_id": 101,
-            "rel_path": "Group/Alpha.mp4",
-            "status": "missing",
-        }
+    assert store.get_manual_items("Playlist")[0]["status"] == "missing"
+    stale_filter = store.get_filter("Playlist")
+    assert stale_filter is not None
+    assert stale_filter["needs_rebuild"] is True
+
+    store.refresh_filter("Playlist")
+
+    assert [
+        (item["media_id"], item["status"])
+        for item in store.get_manual_items("Playlist")
+    ] == [
+        (103, "exists"),
+        (102, "exists"),
     ]
+    refreshed_filter = store.get_filter("Playlist")
+    assert refreshed_filter is not None
+    assert refreshed_filter["needs_rebuild"] is False
 
 
-def test_live_sort_modes_return_ordered_video_results(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_live_sort_modes_return_ordered_video_results(manual_filter_store):
+    store = manual_filter_store
 
     results = store.db_filter.matching_videos([], sort_option="qty_played")
 
@@ -343,8 +388,10 @@ def test_live_sort_modes_return_ordered_video_results(tmp_path):
     assert all(item["status"] == "exists" for item in results)
 
 
-def test_filter_rename_preserves_manual_rows_and_delete_cleans_them(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_filter_rename_preserves_manual_rows_and_delete_cleans_them(
+    manual_filter_store,
+):
+    store = manual_filter_store
     store.save_filter(
         "Before",
         [],
@@ -366,8 +413,10 @@ def test_filter_rename_preserves_manual_rows_and_delete_cleans_them(tmp_path):
         assert con.execute("SELECT count(*) FROM filter_manual_list").fetchone() == (0,)
 
 
-def test_non_manual_refresh_does_not_change_persisted_manual_rows(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_non_manual_refresh_does_not_change_persisted_manual_rows(
+    manual_filter_store,
+):
+    store = manual_filter_store
     store.save_filter(
         "Changed Mode",
         [],
@@ -394,15 +443,19 @@ def test_non_manual_refresh_does_not_change_persisted_manual_rows(tmp_path):
     assert store.get_manual_items("Changed Mode") == before
 
 
-def test_mark_manual_items_stale_should_raise_for_unknown_folder(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_mark_manual_items_stale_should_raise_for_unknown_folder(
+    manual_filter_store,
+):
+    store = manual_filter_store
 
     with pytest.raises(ValueError, match="No configured media folder matches"):
         store.mark_manual_items_stale("/media/does-not-exist")
 
 
-def test_mark_manual_items_stale_should_raise_when_media_db_is_missing(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_mark_manual_items_stale_should_raise_when_media_db_is_missing(
+    manual_filter_store,
+):
+    store = manual_filter_store
     media_db = Path(store.settings_state.media_configs[0]["db"])
     media_db.unlink()
 
@@ -410,8 +463,10 @@ def test_mark_manual_items_stale_should_raise_when_media_db_is_missing(tmp_path)
         store.mark_manual_items_stale("/media/a")
 
 
-def test_mark_manual_items_stale_should_be_idempotent_for_already_missing(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_mark_manual_items_stale_should_be_idempotent_for_already_missing(
+    manual_filter_store,
+):
+    store = manual_filter_store
     store.save_filter(
         "Playlist",
         [],
@@ -447,8 +502,10 @@ def test_mark_manual_items_stale_should_be_idempotent_for_already_missing(tmp_pa
     ]
 
 
-def test_mark_manual_items_stale_should_report_every_affected_filter(tmp_path):
-    store = _create_manual_filter_store(tmp_path)
+def test_mark_manual_items_stale_should_report_every_affected_filter(
+    manual_filter_store,
+):
+    store = manual_filter_store
     for name in ("First", "Second"):
         store.save_filter(
             name,

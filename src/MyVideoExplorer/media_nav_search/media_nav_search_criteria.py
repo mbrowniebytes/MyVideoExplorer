@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 from MyVideoExplorer.utils.filtering.filter_criteria_value import (
@@ -16,15 +18,18 @@ TEXT_SEARCH_FIELDS = frozenset(
 NAME_SEARCH_FIELDS = frozenset({"folder_name", "file_name", "movie_name"})
 PERSON_SEARCH_FIELDS = frozenset({"director", "actor"})
 ALL_SEARCH_FIELDS = {"tags", "year", "qty_played", "last_played"}
-QTY_OPERATORS = {
-    "=": "=",
-    "!=": "!=",
-    ">": ">",
-    ">=": ">=",
-    "<": "<",
-    "<=": "<=",
-}
-DATE_OPERATORS = QTY_OPERATORS
+COMPARISON_OPERATORS: Mapping[str, str] = MappingProxyType(
+    {
+        "=": "=",
+        "!=": "!=",
+        ">": ">",
+        ">=": ">=",
+        "<": "<",
+        "<=": "<=",
+    }
+)
+QTY_OPERATORS = COMPARISON_OPERATORS
+DATE_OPERATORS = COMPARISON_OPERATORS
 
 
 @dataclass(frozen=True)

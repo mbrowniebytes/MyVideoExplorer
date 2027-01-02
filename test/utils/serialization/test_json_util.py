@@ -5,7 +5,7 @@ import os
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -142,7 +142,9 @@ class TestJsonUtil:
         assert len(set(staged_paths)) == 2
         assert list(tmp_path.glob(".settings.json.*.tmp")) == []
 
-    def test_backup_file(self, tmp_path, json_util):
+    def test_backup_file_should_create_backup_and_rotate_to_max(
+        self, tmp_path, json_util
+    ):
         file_path = tmp_path / "settings_ui.json"
         file_path.write_text("content")
 
@@ -152,81 +154,55 @@ class TestJsonUtil:
         assert len(backups) == 1
         assert backups[0].read_text() == "content"
 
-    def test_backup_file_rotation(self, tmp_path, json_util):
+        # Simulate older backups; rotation keeps only the max_backups newest.
+        backup_dir = tmp_path / "backups"
+        for name, text in [
+            ("settings_ui_2026-04-01.json", "old1"),
+            ("settings_ui_2026-04-02.json", "old2"),
+            ("settings_ui_2026-04-03.json", "old3"),
+        ]:
+            (backup_dir / name).write_text(text)
+
+        json_util.backup_file(file_path, max_backups=2)
+
+        assert len(list(backup_dir.glob("settings_ui_*.json"))) == 2
+
+    def test_backup_file_should_skip_unchanged_content_and_preserve_same_day_versions(
+        self, tmp_path, json_util
+    ):
         file_path = tmp_path / "settings_ui.json"
         file_path.write_text("content")
 
         backup_dir = tmp_path / "backups"
         backup_dir.mkdir()
 
-        # Create manual old backups
-        (backup_dir / "settings_ui_2026-04-01.json").write_text("old1")
-        (backup_dir / "settings_ui_2026-04-02.json").write_text("old2")
-        (backup_dir / "settings_ui_2026-04-03.json").write_text("old3")
-
-        json_util.backup_file(file_path, max_backups=2)
-
-        backups = sorted(backup_dir.glob("settings_ui_*.json"), reverse=True)
-        # Today's backup + 1 old backup (rotation should keep most recent by name)
-        assert len(backups) == 2
-
-    def test_backup_file_no_change(self, tmp_path, json_util, monkeypatch):
-        monkeypatch.setenv("PYTEST_CURRENT_TEST", "true")
-        file_path = tmp_path / "settings_ui.json"
-        content = "content"
-        file_path.write_text(content)
-
-        backup_dir = tmp_path / "backups"
-        backup_dir.mkdir()
-
-        # Create a backup with same content (from "yesterday")
-        yesterday = datetime.now(UTC) - timedelta(days=1)
-        yesterday_str = yesterday.strftime("%Y-%m-%d")
-        backup_path = backup_dir / f"settings_ui_{yesterday_str}.json"
-        backup_path.write_text(content)
+        # A backup with identical content blocks a new backup regardless of date.
+        (backup_dir / "settings_ui_2026-04-01.json").write_text("content")
 
         json_util.backup_file(file_path)
 
-        # Should still have only 1 backup (the old one)
         backups = list(backup_dir.glob("settings_ui_*.json"))
         assert len(backups) == 1
-        assert yesterday_str in backups[0].name
+        assert "2026-04-01" in backups[0].name
 
-    def test_backup_file_with_change(self, tmp_path, json_util, monkeypatch):
-        monkeypatch.setenv("PYTEST_CURRENT_TEST", "true")
-        file_path = tmp_path / "settings_ui.json"
-        content = "new content"
-        file_path.write_text(content)
-
-        backup_dir = tmp_path / "backups"
-        backup_dir.mkdir()
-
-        # Create a backup with different content
-        (backup_dir / "settings_ui_2026-04-01.json").write_text("old content")
-
+        # Changed content adds a new same-day backup beside the old one.
+        file_path.write_text("new content")
         json_util.backup_file(file_path)
 
-        # Should have 2 backups now
         backups = list(backup_dir.glob("settings_ui_*.json"))
         assert len(backups) == 2
-
         today_str = datetime.now(UTC).astimezone().strftime("%Y-%m-%d")
         today_backup = backup_dir / f"settings_ui_{today_str}.json"
         assert today_backup.exists()
-        assert today_backup.read_text() == content
+        assert today_backup.read_text() == "new content"
 
-    def test_backup_file_should_preserve_multiple_same_day_versions(
-        self, tmp_path, json_util
-    ):
-        file_path = tmp_path / "settings_ui.json"
-        file_path.write_text("first", encoding="utf-8")
-        json_util.backup_file(file_path)
-        file_path.write_text("second", encoding="utf-8")
-
+        # Further same-day changes are preserved as numbered versions.
+        file_path.write_text("second")
         json_util.backup_file(file_path)
 
-        backups = list((tmp_path / "backups").glob("settings_ui_*.json"))
+        backups = list(backup_dir.glob("settings_ui_*.json"))
         assert {backup.read_text(encoding="utf-8") for backup in backups} == {
-            "first",
+            "content",
+            "new content",
             "second",
         }

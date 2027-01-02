@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from MyVideoExplorer.db.db_scan_worker import ScanWorker
 from MyVideoExplorer.settings.media.settings_media_folder_browser_section import (
     SettingsMediaFolderBrowserSection,
 )
-from MyVideoExplorer.settings.settings_media_db import same_media_database_path
+from MyVideoExplorer.settings.settings_media_db import (
+    get_media_db_filename,
+    same_media_database_path,
+)
 from MyVideoExplorer.settings.settings_state import SettingsState
 
 
@@ -36,36 +41,21 @@ def test_settings_state_get_db_path(tmp_path):
             assert state.get_db_path({"label": ".."}) == "db/media_media.db"
 
 
-def test_get_media_db_filename_matches_state_and_workers():
-    from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("Documentaries", "db/media_Documentaries.db"),
+        ("", "db/media_media.db"),
+        (None, "db/media_media.db"),
+        ("..", "db/media_media.db"),
+        ("Sci-Fi / Fantasy", "db/media_Sci-Fi _ Fantasy.db"),
+    ],
+)
+def test_get_media_db_filename_should_match_state_and_workers(label, expected):
+    assert get_media_db_filename(label) == expected
 
-    assert get_media_db_filename("Documentaries") == "db/media_Documentaries.db"
-    assert get_media_db_filename("") == "db/media_media.db"
-    assert get_media_db_filename(None) == "db/media_media.db"
-    assert get_media_db_filename("..") == "db/media_media.db"
-    assert get_media_db_filename("Sci-Fi / Fantasy") == "db/media_Sci-Fi _ Fantasy.db"
-
-
-def test_scan_worker_get_db_path():
-    mock_file_util = MagicMock()
-    mock_nfo_util = MagicMock()
-
-    worker = ScanWorker(
-        {"label": "Documentaries", "path": "/path"}, mock_file_util, mock_nfo_util
-    )
-    assert worker._get_db_path() == "db/media_Documentaries.db"
-
-    worker_empty = ScanWorker(
-        {"label": "", "path": "/path"}, mock_file_util, mock_nfo_util
-    )
-    assert worker_empty._get_db_path() == "db/media_media.db"
-
-    worker_special = ScanWorker(
-        {"label": "Sci-Fi / Fantasy", "path": "/path"},
-        mock_file_util,
-        mock_nfo_util,
-    )
-    assert worker_special._get_db_path() == "db/media_Sci-Fi _ Fantasy.db"
+    worker = ScanWorker({"label": label, "path": "/path"}, MagicMock(), MagicMock())
+    assert worker._get_db_path() == expected
 
 
 def test_rename_db_for_media_config(tmp_path, monkeypatch):

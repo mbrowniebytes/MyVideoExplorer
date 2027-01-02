@@ -10,6 +10,7 @@ from typing import Any
 import duckdb
 
 from MyVideoExplorer.db import db_query
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.media_file_metadata import MediaFileMetadata
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.settings.settings_state import SettingsState
@@ -35,9 +36,11 @@ class FolderFilterEngine:
         settings_state: SettingsState,
         log_util: LogUtil | None = None,
         path_utils: FileUtils | None = None,
+        db_service: MediaDatabaseService | None = None,
     ):
         self.log_util = log_util
         self.path_utils = path_utils or FileUtils()
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
         self.nfo_parse_util = nfo_parse_util
         self.settings_state = settings_state
         if self.log_util:
@@ -246,8 +249,7 @@ class FolderFilterEngine:
                     ):
                         # Query DB
                         db_path_str = self.path_utils.normalize_path(db_path)
-                        con = duckdb.connect(db_path_str)
-                        try:
+                        with self.db_service.connect(db_path_str) as con:
                             try:
                                 path_match = (
                                     "lower(file_path) = lower(?)"
@@ -271,9 +273,6 @@ class FolderFilterEngine:
                                     db_query.DbQuery.MediaFile.SELECT_METADATA,
                                     (item_path,),
                                 ).fetchone()
-                        finally:
-                            con.close()
-
                         if res:
                             movie_info = MediaFileMetadata(*res[:10]).to_movie_info()
                             if len(res) >= 12:

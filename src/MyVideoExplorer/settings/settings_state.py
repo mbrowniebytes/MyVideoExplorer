@@ -18,6 +18,7 @@ from MyVideoExplorer.db.filters.db_filters import (
     _UnsetValue,
 )
 from MyVideoExplorer.db.filters.saved_filter import SavedFilterRecord
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.settings import settings_state_helpers
 from MyVideoExplorer.settings.filters.filter_import_result import FilterImportResult
 from MyVideoExplorer.settings.filters.settings_filter_import import (
@@ -105,7 +106,12 @@ class SettingsState(QObject):
     filter_counts_changed = Signal()
     media_folder_selection_changed = Signal(object)
 
-    def __init__(self, log_util: Any, filter_db_path: Path | str | None = None) -> None:
+    def __init__(
+        self,
+        log_util: Any,
+        filter_db_path: Path | str | None = None,
+        db_service: MediaDatabaseService | None = None,
+    ) -> None:
         super().__init__()
 
         self.log_util = log_util
@@ -140,6 +146,7 @@ class SettingsState(QObject):
         self.filter_store = DbFilters(
             self,
             db_path=filter_db_path or DEFAULT_FILTER_DB_PATH,
+            db_service=db_service,
         )
         legacy_filters = (
             self.saved_filters if isinstance(self.saved_filters, list) else []
@@ -299,8 +306,10 @@ class SettingsState(QObject):
         media_data = self.json_util.load_json(DEFAULTS_MEDIA_FILE)
         if SETTINGS_MEDIA_FILE.exists():
             media_data.update(self.json_util.load_json(SETTINGS_MEDIA_FILE))
-        self.media_configs = media_data.get("media_configs", self.media_configs)
-        self._normalize_media_config_paths()
+        self.media_configs = normalize_media_config_paths(
+            media_data.get("media_configs", self.media_configs),
+            fallback_configs=self.media_configs,
+        )
         self._db_enabled = media_data.get("db_enabled", self._db_enabled)
         self.ffmpeg_path = media_data.get("ffmpeg_path", "")
         self.compare_weights = self._validated_compare_weights(
@@ -592,7 +601,10 @@ class SettingsState(QObject):
                 config["icon"] = "fa6s.folder"
 
     def _normalize_media_config_paths(self) -> None:
-        normalize_media_config_paths(self.media_configs)
+        self.media_configs = normalize_media_config_paths(
+            self.media_configs,
+            fallback_configs=self.media_configs,
+        )
 
     def load_filters(self) -> None:
         """Reload saved filters from the database-backed catalog."""

@@ -49,19 +49,6 @@ def _make_settings_state(tmp_path: Path) -> SettingsState:
         return SettingsState(MagicMock(), filter_db_path=tmp_path / "filter.db")
 
 
-def test_make_settings_state_should_restore_all_module_paths(tmp_path):
-    names = [
-        name
-        for name in vars(ss)
-        if name in {"CFG_DIR", "PACKAGE_CFG_DIR"}
-        or name.startswith(("SETTINGS_", "DEFAULTS_"))
-        and name.endswith("_FILE")
-    ]
-    original = {name: getattr(ss, name) for name in names}
-    _make_settings_state(tmp_path)
-    assert {name: getattr(ss, name) for name in names} == original
-
-
 def test_settings_state_construction_should_preserve_project_sentinels(tmp_path):
     project_paths = (
         Path("cfg/settings_app.json"),
@@ -181,13 +168,11 @@ def _make_filter_store(tmp_path: Path) -> DbFilters:
     return DbFilters(state, db_path=tmp_path / "filter.db")
 
 
-def test_save_filter_rejects_invalid_name_characters(tmp_path):
+@pytest.mark.parametrize("invalid_name", ["Path/To/Filter", "Filter's"])
+def test_save_filter_should_reject_invalid_name_characters(tmp_path, invalid_name):
     store = _make_filter_store(tmp_path)
-    try:
-        store.save_filter("Path/To/Filter", [])
-        assert False, "Expected ValueError"
-    except ValueError as exc:
-        assert "Name may only contain" in str(exc)
+    with pytest.raises(ValueError, match="Name may only contain"):
+        store.save_filter(invalid_name, [])
 
 
 def test_save_filter_rejects_duplicate_names_case_insensitive(tmp_path):
@@ -210,15 +195,6 @@ def test_save_filter_allows_rename_to_same_name_case(tmp_path):
     assert len(filters) == 1
     names = {f["name"] for f in filters}
     assert "MyFilter" in names
-
-
-def test_save_filter_rejects_name_with_quotes(tmp_path):
-    store = _make_filter_store(tmp_path)
-    try:
-        store.save_filter("Filter's", [])
-        assert False, "Expected ValueError"
-    except ValueError as exc:
-        assert "Name may only contain" in str(exc)
 
 
 def test_save_filter_without_original_name_should_update_existing(tmp_path):

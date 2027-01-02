@@ -1,17 +1,34 @@
 from __future__ import annotations
 
+from threading import Event, Timer
+from time import sleep
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QSignalSpy
 
 from MyVideoExplorer.file_list.file_list import FileList
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.utils.filesystem.file_util import FileUtil
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+
+
+def _populate(file_list: FileList, folder_path: str) -> None:
+    if not folder_path:
+        file_list._apply_listing(folder_path, (), "ok")
+        return
+    listing = file_list.file_util.get_child_files_result(folder_path)
+    file_list._apply_listing(folder_path, listing.items, listing.status)
+
+
+def _wait_for_refresh(qtbot, file_list: FileList) -> None:
+    qtbot.waitUntil(
+        lambda: file_list._worker is None and file_list._population_generation is None,
+        timeout=5000,
+    )
 
 
 class TestFileList:
@@ -42,7 +59,7 @@ class TestFileList:
             items=mock_file_items, status="ok"
         )
 
-        file_list.update_file_list("/dummy/path")
+        _populate(file_list, "/dummy/path")
 
         assert file_list.file_list_view.count() == 3
         assert "video1.mp4" in file_list.file_list_view.item(0).text()
@@ -61,7 +78,7 @@ class TestFileList:
         file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
             items=mock_file_items, status="ok"
         )
-        file_list.update_file_list("/dummy/path")
+        _populate(file_list, "/dummy/path")
 
         target_path = "/path/to/video2.mkv"
         file_list.set_selected_file(target_path)
@@ -77,7 +94,7 @@ class TestFileList:
         file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
             items=mock_file_items, status="ok"
         )
-        file_list.update_file_list("/dummy/path")
+        _populate(file_list, "/dummy/path")
         file_list.show()
 
         view = file_list.file_list_view
@@ -92,26 +109,90 @@ class TestFileList:
 
         assert blocker.args[0].data == "/path/to/video1.mp4"
 
-    def test_refresh(self, file_list, mock_file_items):
+    def test_refresh(self, file_list, mock_file_items, qtbot):
         """Verify refresh calls update_file_list."""
         file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
             items=mock_file_items, status="ok"
         )
 
         file_list.refresh("/refresh/path")
+        _wait_for_refresh(qtbot, file_list)
 
-        cast(MagicMock, file_list.file_util.get_child_files_result).assert_called_with(
-            "/refresh/path"
-        )
+        listing_call = cast(MagicMock, file_list.file_util.get_child_files_result)
+        assert listing_call.call_args.args[0] == "/refresh/path"
+        assert callable(listing_call.call_args.args[1])
         assert file_list.file_list_view.count() == 3
 
-    def test_refresh_different_folder_should_reload(self, file_list, mock_file_items):
+    def test_refresh_should_not_block_while_enumerating_a_large_folder(
+        self, file_list, qtbot
+    ):
+        release = Event()
+        timer = Timer(0.2, release.set)
+
+        def delayed_listing(_path, *_args, **_kwargs):
+            release.wait(5)
+            return SimpleNamespace(items=[], status="ok")
+
+        file_list.file_util.get_child_files_result.side_effect = delayed_listing
+        timer.start()
+        try:
+            file_list.refresh("/slow-folder")
+            assert not release.is_set()
+        finally:
+            release.set()
+            timer.cancel()
+        _wait_for_refresh(qtbot, file_list)
+
+    def test_refresh_should_populate_rows_incrementally(
+        self, file_list, qtbot, monkeypatch
+    ):
+        items = [
+            FileUtilModel(
+                type="file", name=f"video-{index}.mkv", full_path=f"/videos/{index}.mkv"
+            )
+            for index in range(6)
+        ]
+        file_list.ROW_BATCH_SIZE = 2
+        file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
+            items=items, status="ok"
+        )
+
+        original_add_file_item = file_list.file_list_view.add_file_item
+
+        def delayed_add_file_item(item):
+            sleep(0.005)
+            original_add_file_item(item)
+
+        monkeypatch.setattr(
+            file_list.file_list_view, "add_file_item", delayed_add_file_item
+        )
+        row_counts = []
+        timer = QTimer()
+        timer.setInterval(1)
+        timer.timeout.connect(
+            lambda: row_counts.append(file_list.file_list_view.count())
+        )
+        timer.start()
+        try:
+            file_list.refresh("/videos")
+            _wait_for_refresh(qtbot, file_list)
+        finally:
+            timer.stop()
+
+        assert file_list.file_list_view.count() == len(items)
+        assert any(0 < count < len(items) for count in row_counts)
+
+    def test_refresh_different_folder_should_reload(
+        self, file_list, mock_file_items, qtbot
+    ):
         file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
             items=mock_file_items, status="ok"
         )
 
         file_list.refresh("/first/path")
+        _wait_for_refresh(qtbot, file_list)
         file_list.refresh("/second/path")
+        _wait_for_refresh(qtbot, file_list)
 
         assert (
             cast(MagicMock, file_list.file_util.get_child_files_result).call_count == 2
@@ -119,7 +200,7 @@ class TestFileList:
         assert file_list.file_list_view.property("current_folder") == "/second/path"
 
     def test_refresh_same_folder_should_reload_only_when_forced_and_restore_selection(
-        self, file_list, mock_file_items
+        self, file_list, mock_file_items, qtbot
     ):
         added_item = FileUtilModel(
             type="file", name="video3.mp4", full_path="/path/to/video3.mp4"
@@ -134,6 +215,7 @@ class TestFileList:
         ]
 
         file_list.refresh("/refresh/path")
+        _wait_for_refresh(qtbot, file_list)
         file_list.set_selected_file("/path/to/video2.mkv")
         file_list.refresh("/refresh/path")
         assert (
@@ -141,6 +223,7 @@ class TestFileList:
         )
 
         file_list.refresh("/refresh/path", force=True)
+        _wait_for_refresh(qtbot, file_list)
 
         assert (
             cast(MagicMock, file_list.file_util.get_child_files_result).call_count == 2
@@ -161,8 +244,56 @@ class TestFileList:
         )
 
         file_list.refresh("/refresh/path", force=True)
+        _wait_for_refresh(qtbot, file_list)
         assert file_list.file_list_view.count() == 0
         assert file_list.file_list_view.currentRow() == -1
+
+    def test_refresh_should_ignore_results_from_a_stale_folder(self, file_list, qtbot):
+        slow_started = Event()
+        release_slow = Event()
+        stale_item = FileUtilModel(
+            type="file", name="stale.mkv", full_path="/slow/stale.mkv"
+        )
+        current_item = FileUtilModel(
+            type="file", name="current.mkv", full_path="/current/current.mkv"
+        )
+
+        def delayed_listing(folder_path, _cancellation_probe):
+            if folder_path == "/slow":
+                slow_started.set()
+                release_slow.wait(5)
+                return SimpleNamespace(items=[stale_item], status="ok")
+            return SimpleNamespace(items=[current_item], status="ok")
+
+        file_list.file_util.get_child_files_result.side_effect = delayed_listing
+        file_list.refresh("/slow")
+        assert slow_started.wait(2)
+
+        try:
+            file_list.refresh("/current")
+            _wait_for_refresh(qtbot, file_list)
+        finally:
+            release_slow.set()
+
+        qtbot.waitUntil(lambda: not file_list._workers, timeout=5000)
+        assert file_list.file_list_view.property("current_folder") == "/current"
+        assert file_list.file_list_view.count() == 1
+        assert file_list.file_list_view.item(0).text() == "current.mkv"
+
+    def test_shutdown_should_cancel_and_wait_for_active_listing(self, file_list):
+        started = Event()
+
+        def wait_for_cancellation(_folder_path, cancel_requested):
+            started.set()
+            while not cancel_requested():
+                Event().wait(0.01)
+            return SimpleNamespace(items=[], status="ok")
+
+        file_list.file_util.get_child_files_result.side_effect = wait_for_cancellation
+        file_list.refresh("/slow")
+        assert started.wait(2)
+
+        assert file_list.shutdown()
 
     def test_keyboard_selection_should_emit_once_and_programmatic_selection_should_not(
         self, file_list, mock_file_items, qtbot
@@ -170,7 +301,7 @@ class TestFileList:
         file_list.file_util.get_child_files_result.return_value = SimpleNamespace(
             items=mock_file_items, status="ok"
         )
-        file_list.update_file_list("/dummy/path")
+        _populate(file_list, "/dummy/path")
         view = file_list.file_list_view
         spy = QSignalSpy(file_list.file_selected_intent)
         file_list.show()
@@ -203,9 +334,9 @@ class TestFileList:
             SimpleNamespace(items=mock_file_items, status="ok"),
         ]
 
-        file_list.update_file_list("/populated")
+        _populate(file_list, "/populated")
         file_list.set_selected_file("/path/to/video1.mp4")
-        file_list.update_file_list("")
+        _populate(file_list, "")
 
         assert file_list.title_label.text() == file_list.lang.ui.file_list.title
         assert file_list.help_icon.toolTip() == file_list.lang.ui.file_list.tooltip
@@ -213,12 +344,12 @@ class TestFileList:
         assert file_list.file_list_view.count() == 0
         assert file_list.file_list_view.currentRow() == -1
 
-        file_list.update_file_list("/empty")
+        _populate(file_list, "/empty")
         assert file_list.title_label.text() == "Folder Contents: (0)"
         assert "Files in folder: 0" in file_list.help_icon.toolTip()
         assert not file_list.explorer_button.isHidden()
 
-        file_list.update_file_list("/populated")
+        _populate(file_list, "/populated")
         assert file_list.title_label.text() == "Folder Contents: (3)"
         assert not file_list.explorer_button.isHidden()
 
@@ -229,7 +360,7 @@ class TestFileList:
             items=[], status="unreadable"
         )
 
-        file_list.update_file_list("/inaccessible")
+        _populate(file_list, "/inaccessible")
 
         assert file_list.title_label.text() == (
             file_list.lang.ui.file_list.title_unavailable
@@ -245,7 +376,7 @@ class TestFileList:
             items=mock_file_items[:1], status="partial"
         )
 
-        file_list.update_file_list("/partially-readable")
+        _populate(file_list, "/partially-readable")
 
         assert file_list.file_list_view.count() == 1
         assert file_list.title_label.text() == (
@@ -268,7 +399,7 @@ class TestFileList:
             status="ok",
         )
 
-        file_list.update_file_list("/videos")
+        _populate(file_list, "/videos")
 
         assert file_list.file_list_view.item(0).toolTip() == (
             "Localized: video.mkv|Localized unknown|/videos/video.mkv"

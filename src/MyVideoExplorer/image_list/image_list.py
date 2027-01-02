@@ -5,12 +5,13 @@ import threading
 import weakref
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QCloseEvent, QFont, QImage
 from PySide6.QtWidgets import QWidget
 
 from MyVideoExplorer.app.signal_flow import SignalFlow
 from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.file_list.file_list import FileList
+from MyVideoExplorer.image_list.image_decode_worker import ImageDecodeWorker
 from MyVideoExplorer.image_list.image_list_view import ImageListView
 from MyVideoExplorer.image_list.image_scan_result import ImageScanResult
 from MyVideoExplorer.image_list.image_scan_worker import ImageScanWorker
@@ -59,6 +60,9 @@ class ImageList(QWidget, ThemableMixin):
         self._active_image_scan: ImageScanWorker | None = None
         self._active_image_scan_cancel_event: threading.Event | None = None
         self._retained_image_scans: set[ImageScanWorker] = set()
+        self._image_decode_generation = 0
+        self._active_image_decode: ImageDecodeWorker | None = None
+        self._retained_image_decodes: set[ImageDecodeWorker] = set()
 
     def set_selected_image(self, image_path: str) -> None:
         if not image_path:
@@ -66,9 +70,11 @@ class ImageList(QWidget, ThemableMixin):
             self._clear_preview()
             return
 
-        if image_path == self.selected_image_path:
+        if self._is_selected_image(image_path):
             return
 
+        if self._select_existing_image(image_path):
+            return
         self._load_folder_images(image_path)
 
     def build(self):
@@ -168,7 +174,7 @@ class ImageList(QWidget, ThemableMixin):
 
         self.selected_image_index = new_index
         self.selected_image_path = image_path
-        self.image_list_view.load_pixmap(image_path)
+        self._start_image_decode(image_path)
         payload = SignalPayload(
             data=image_path,
             sender=self.__class__.__name__,
@@ -189,6 +195,8 @@ class ImageList(QWidget, ThemableMixin):
     def _reset_image_state(self) -> None:
         self._image_scan_generation += 1
         self._cancel_active_image_scan()
+        self._image_decode_generation += 1
+        self._cancel_active_image_decode()
         self.images = []
         self.selected_image_index = -1
         self.selected_image_path = ""
@@ -207,7 +215,84 @@ class ImageList(QWidget, ThemableMixin):
         return True
 
     def update_image_from_item(self, image_path: str) -> None:
+        if self._is_selected_image(image_path):
+            return
+        if self._select_existing_image(image_path):
+            return
         self._load_folder_images(image_path)
+
+    def _is_selected_image(self, image_path: str) -> bool:
+        return bool(
+            image_path
+            and self.selected_image_path
+            and FileUtils.path_identity(image_path)
+            == FileUtils.path_identity(self.selected_image_path)
+        )
+
+    def _select_existing_image(self, image_path: str) -> bool:
+        if not image_path:
+            return False
+        image_key = FileUtils.path_identity(image_path)
+        current_folder = self.property("current_folder")
+        if current_folder and FileUtils.path_identity(
+            FileUtils.parent(image_path)
+        ) != FileUtils.path_identity(current_folder):
+            return False
+
+        for index, known_path in enumerate(self.images):
+            if FileUtils.path_identity(known_path) != image_key:
+                continue
+            self.selected_image_index = index
+            self.selected_image_path = known_path
+            self._start_image_decode(known_path)
+            return True
+        return False
+
+    def _start_image_decode(self, image_path: str) -> None:
+        self._image_decode_generation += 1
+        generation = self._image_decode_generation
+        self._cancel_active_image_decode()
+        self.image_list_view.show_loading_state()
+
+        worker = ImageDecodeWorker(generation, image_path, parent=self)
+        self._active_image_decode = worker
+        self._retained_image_decodes.add(worker)
+        worker.completed.connect(self._on_image_decoded)
+        worker.failed.connect(self._on_image_decode_failed)
+        worker.finished.connect(
+            lambda worker=worker: self._release_image_decode(worker)
+        )
+        worker.start()
+
+    def _on_image_decoded(
+        self, generation: int, image_path: str, image: object
+    ) -> None:
+        if (
+            generation != self._image_decode_generation
+            or image_path != self.selected_image_path
+            or not isinstance(image, QImage)
+        ):
+            return
+        self._active_image_decode = None
+        self.image_list_view.load_qimage(image_path, image)
+
+    def _on_image_decode_failed(
+        self, generation: int, image_path: str, error: str
+    ) -> None:
+        if (
+            generation != self._image_decode_generation
+            or image_path != self.selected_image_path
+        ):
+            return
+        self._active_image_decode = None
+        self.log_util.error(f"Failed to decode image {image_path}: {error}")
+        self.image_list_view.load_qimage(image_path, None)
+
+    def _release_image_decode(self, worker: ImageDecodeWorker) -> None:
+        self._retained_image_decodes.discard(worker)
+        if self._active_image_decode is worker:
+            self._active_image_decode = None
+        worker.deleteLater()
 
     def update_image_from_folder(
         self, folder_path: str, preferred_image_path: str | None = None
@@ -236,6 +321,8 @@ class ImageList(QWidget, ThemableMixin):
         folder_path: str,
         preferred_image_path: str | None = None,
     ) -> None:
+        self._image_decode_generation += 1
+        self._cancel_active_image_decode()
         self._image_scan_generation += 1
         generation = self._image_scan_generation
         self._cancel_active_image_scan()
@@ -317,15 +404,31 @@ class ImageList(QWidget, ThemableMixin):
             self._active_image_scan = None
         self._active_image_scan_cancel_event = None
 
+    def _cancel_active_image_decode(self) -> None:
+        if self._active_image_decode is not None:
+            self._active_image_decode.cancel()
+            self._active_image_decode = None
+
     def close_image_scans(self) -> None:
         """Cancel active image discovery before the app releases dependencies."""
         self._image_scan_generation += 1
         self._cancel_active_image_scan()
+        self._image_decode_generation += 1
+        self._cancel_active_image_decode()
         for worker in tuple(self._retained_image_scans):
+            worker.cancel()
+        for worker in tuple(self._retained_image_decodes):
             worker.cancel()
         for worker in tuple(self._retained_image_scans):
             worker.wait()
+        for worker in tuple(self._retained_image_decodes):
+            worker.wait()
         self._retained_image_scans.clear()
+        self._retained_image_decodes.clear()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.close_image_scans()
+        event.accept()
 
     def _has_valid_media_folders(self) -> bool:
         """Return True if settings contains at least one existing media folder path."""

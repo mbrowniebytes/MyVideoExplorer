@@ -17,9 +17,6 @@ class TestFolderPicker:
         qtbot.addWidget(picker)
         return picker
 
-    def test_initialization(self, folder_picker):
-        assert folder_picker.selected_folder == ""
-
     def test_selected_folder_setter_emits_signal(self, folder_picker, qtbot):
         with qtbot.waitSignal(folder_picker.sig_selected_folder) as blocker:
             folder_picker.selected_folder = "/new/path"

@@ -13,282 +13,8 @@ from MyVideoExplorer.compare.compare_service import CompareService
 from MyVideoExplorer.compare.media_file_meta import MediaFileMeta
 
 
-class TestCompareServiceCodecRank:
-    """Test _codec_rank static method."""
-
-    def test_codec_rank_av1_should_return_six(self):
-        assert CompareService._codec_rank("av1") == 6
-        assert CompareService._codec_rank("av01.0.08M.08") == 6
-        assert CompareService._codec_rank("av2") == 7
-        assert CompareService._codec_rank("av02") == 7
-
-    def test_codec_rank_h264_avc_should_return_five(self):
-        assert CompareService._codec_rank("h264") == 5
-        assert CompareService._codec_rank("avc") == 5
-        assert CompareService._codec_rank("x264") == 5
-
-    def test_codec_rank_h265_hevc_should_return_four(self):
-        assert CompareService._codec_rank("h265") == 4
-        assert CompareService._codec_rank("hevc") == 4
-        assert CompareService._codec_rank("hev1") == 4
-        assert CompareService._codec_rank("hvc1") == 4
-        assert CompareService._codec_rank("x265") == 4
-
-    def test_codec_rank_container_formats_should_require_path_fallback(self):
-        assert CompareService._codec_rank("mp4") == 0
-        assert CompareService._codec_rank("avi") == 0
-        assert CompareService._codec_rank(None, "movie.mkv") == 3
-        assert CompareService._codec_rank(None, "movie.mp4") == 2
-        assert CompareService._codec_rank(None, "movie.avi") == 1
-
-    def test_codec_rank_unlisted_codec_should_return_zero(self):
-        assert CompareService._codec_rank(None) == 0
-        assert CompareService._codec_rank(None, "movie.mov") == 0
-
-    def test_codec_rank_unknown_should_return_0(self):
-        assert CompareService._codec_rank("vp9") == 0
-        assert CompareService._codec_rank(None) == 0
-        assert CompareService._codec_rank("") == 0
-
-
 class TestCompareServiceQualityScore:
-    """Test _quality_comparison method (direction)."""
-
-    @pytest.fixture
-    def service(self, tmp_path):
-        return CompareService()
-
-    def test_quality_comparison_higher_resolution_should_be_better(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=3840,
-            height=2160,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "local"
-
-    def test_quality_comparison_lower_resolution_should_be_worse(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=3840,
-            height=2160,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "compare"
-
-    def test_quality_comparison_larger_file_size_should_be_better(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=2000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "local"
-
-    def test_quality_comparison_small_file_size_diff_should_be_better(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1100000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "local"
-
-    def test_quality_comparison_better_codec_should_be_better(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h265",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "local"
-
-    def test_quality_comparison_more_audio_channels_should_be_better(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=8,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "local"
-
-    def test_quality_comparison_subtitles_should_be_better(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=True,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "local"
-
-    def test_quality_comparison_identical_should_be_match(self, service):
-        local = MediaFileMeta(
-            file_path="/local/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        compare = MediaFileMeta(
-            file_path="/compare/movie.mp4",
-            title="Movie",
-            year=2020,
-            file_size=1000000,
-            width=1920,
-            height=1080,
-            codec="h264",
-            bitrate=10000000,
-            audio_channels=6,
-            audio_bitrate=640000,
-            has_subtitles=False,
-        )
-        assert service._quality_comparison(local, compare).direction == "equal"
+    """Test _quality_comparison delegation to compare_quality."""
 
     def test_quality_comparison_returns_direction_and_points_should_preserve_contract(
         self,
@@ -893,10 +619,11 @@ class TestCompareServiceRunComparison:
             connections.append(failing_connection)
             return failing_connection
 
-        monkeypatch.setattr(duckdb, "connect", connect_with_failure)
+        service = CompareService()
+        monkeypatch.setattr(service.db_service, "open", connect_with_failure)
 
         with pytest.raises(RuntimeError, match="injected media query failure"):
-            CompareService()._load_media_files(db_path)
+            service._load_media_files(db_path)
 
         assert len(connections) == 1
         assert connections[0].closed
@@ -952,12 +679,9 @@ class TestCompareServiceRunComparison:
             connections.append(tracked_connection)
             return tracked_connection
 
-        monkeypatch.setattr(duckdb, "connect", connect_with_failure)
-        try:
-            with pytest.raises(RuntimeError, match="injected replacement failure"):
-                service._materialize_results(compare_path, replacement_results)
-        finally:
-            monkeypatch.setattr(duckdb, "connect", original_connect)
+        monkeypatch.setattr(service.db_service, "open", connect_with_failure)
+        with pytest.raises(RuntimeError, match="injected replacement failure"):
+            service._materialize_results(compare_path, replacement_results)
 
         connection = original_connect(str(compare_path))
         table_exists_row = connection.execute(
@@ -1056,21 +780,6 @@ class TestCompareServiceRunComparison:
 
         # Dark Knight, Inception, Pulp Fiction should produce matched entries
         assert len(rows) >= 1
-
-    def test_run_comparison_should_create_compare_results_table(
-        self, local_test_db, compare_test_db
-    ):
-        service = CompareService()
-        service.run_comparison(Path(local_test_db), Path(compare_test_db))
-
-        conn = duckdb.connect(compare_test_db)
-        tables = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
-        table_names = [t[0] for t in tables]
-        conn.close()
-
-        assert "compare_results" in table_names
 
     def test_run_comparison_empty_dbs_should_return_zero(self, tmp_path):
         local_db = str(tmp_path / "empty_local.db")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from unittest.mock import MagicMock
 
 import duckdb
@@ -22,9 +23,11 @@ from MyVideoExplorer.utils.filtering.filter_criteria_value import (
 )
 
 
-@pytest.fixture
-def test_media_db(tmp_path):
-    db_file = tmp_path / "media_test.db"
+@pytest.fixture(scope="module")
+def media_db_template(tmp_path_factory):
+    """Build one migrated media database shared by the whole module."""
+    template_dir = tmp_path_factory.mktemp("media_db")
+    db_file = template_dir / "media_test.db"
     DbMigrations(str(db_file)).run_migrations()
 
     con = duckdb.connect(db_file.as_posix())
@@ -38,6 +41,14 @@ def test_media_db(tmp_path):
         """
     )
     con.close()
+    return db_file
+
+
+@pytest.fixture
+def test_media_db(media_db_template, tmp_path):
+    """Copy the shared media database into each test's own directory."""
+    db_file = tmp_path / "media_test.db"
+    shutil.copy2(media_db_template, db_file)
     return db_file
 
 

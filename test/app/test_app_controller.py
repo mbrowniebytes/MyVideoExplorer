@@ -44,13 +44,23 @@ class TestAppController:
         else:
             assert roots == ["/Media", "/media"]
 
-    def test_set_current_file(self, controller, qtbot):
-        with qtbot.waitSignal(controller.signals.file_changed) as blocker:
-            controller.set_current_file("/file.txt")
+    @pytest.mark.parametrize(
+        ("method_name", "signal_name", "state_attr", "value"),
+        [
+            ("set_current_file", "file_changed", "current_file", "/file.txt"),
+            ("set_current_image", "image_changed", "current_image", "/img.jpg"),
+            ("set_current_tab", "tab_changed", "current_tab", MediaInfoTab.INFO),
+        ],
+    )
+    def test_set_current_value_should_update_state_and_emit_signal(
+        self, controller, qtbot, method_name, signal_name, state_attr, value
+    ):
+        with qtbot.waitSignal(getattr(controller.signals, signal_name)) as blocker:
+            getattr(controller, method_name)(value)
 
-        assert controller.state.current_file == "/file.txt"
+        assert getattr(controller.state, state_attr) == value
         assert isinstance(blocker.args[0], SignalPayload)
-        assert blocker.args[0].data == "/file.txt"
+        assert blocker.args[0].data == value
 
     def test_reselect_current_folder_should_not_emit(self, controller):
         controller.set_root_folders(["/root"])
@@ -62,15 +72,3 @@ class TestAppController:
         controller.set_current_folder("/root")
 
         assert emitted == []
-
-    def test_set_current_tab(self, controller, qtbot):
-        with qtbot.waitSignal(controller.signals.tab_changed) as blocker:
-            controller.set_current_tab(MediaInfoTab.INFO)
-
-        assert controller.state.current_tab is MediaInfoTab.INFO
-        assert isinstance(blocker.args[0], SignalPayload)
-        assert blocker.args[0].data is MediaInfoTab.INFO
-
-    def test_selection_changed_emitted(self, controller, qtbot):
-        with qtbot.waitSignal(controller.signals.image_changed):
-            controller.set_current_image("/img.jpg")

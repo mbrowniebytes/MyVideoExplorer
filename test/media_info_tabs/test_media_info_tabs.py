@@ -27,7 +27,7 @@ class _SettingsStub(QWidget):
         return self
 
 
-class TestMediaTabs:
+class TestMediaInfoTabs:
     @pytest.fixture
     def media_tabs(self, qtbot):
         mock_log = MagicMock()
@@ -59,9 +59,6 @@ class TestMediaTabs:
         assert not tab_bar.isTabVisible(3)
         assert media_tabs.settings_button.toolTip() == "Settings"
 
-    def test_build_returns_lifecycle_owner_widget(self, media_tabs):
-        assert media_tabs.build() is media_tabs
-
     def test_tab_changed_emits_signal(self, media_tabs, qtbot):
         with qtbot.waitSignal(media_tabs.tab_selection_changed) as blocker:
             media_tabs.tab_container.setCurrentIndex(1)
@@ -69,14 +66,14 @@ class TestMediaTabs:
         assert media_tabs.active_tab_id is MediaInfoTab.INFO
 
     def test_show_settings_tab(self, media_tabs):
-        media_tabs.show_settings_tab()
+        media_tabs.settings_button.click()
         assert (
             media_tabs.tab_container.currentWidget()
             is media_tabs._tab_pages[MediaInfoTab.SETTINGS]
         )
 
-    def test_settings_corner_button_selects_settings_page(self, media_tabs):
-        media_tabs.settings_button.click()
+        media_tabs.show_tab(MediaInfoTab.MEDIA)
+        media_tabs.show_settings_tab()
         assert (
             media_tabs.tab_container.currentWidget()
             is media_tabs._tab_pages[MediaInfoTab.SETTINGS]
@@ -168,7 +165,6 @@ class TestMediaTabs:
             assert tab_bar.font().pointSize() == 12
             media_tabs.media_info.apply_theme.assert_called()
 
-    def test_theme_refresh_traverses_visible_wrapper(self, media_tabs):
         with patch.object(media_tabs.media_info, "apply_theme") as apply_theme:
             APP_THEME.refresh_theme(root_widget=media_tabs)
 

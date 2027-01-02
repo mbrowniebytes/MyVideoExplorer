@@ -58,3 +58,73 @@ def test_app_container_close_should_cancel_retained_report_workers():
         container.close_report_workers()
 
     cancel_reports.assert_called_once_with()
+
+
+def test_app_container_close_should_cancel_retained_comparison_workers():
+    container = AppContainer.__new__(AppContainer)
+
+    with patch(
+        "MyVideoExplorer.app.app_container.cancel_active_compare_workers",
+        return_value=(MagicMock(),),
+    ) as cancel_comparisons:
+        with pytest.raises(
+            RuntimeError,
+            match=r"1 comparison worker\(s\) exceeded shutdown timeout",
+        ):
+            container.close_compare_workers()
+
+    cancel_comparisons.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("component_attr", "drain_method", "close_method", "timeout_message"),
+    [
+        (
+            "file_list",
+            "shutdown",
+            "close_file_list_workers",
+            "File-list worker exceeded shutdown timeout",
+        ),
+        (
+            "folder_list",
+            "close_accessibility_checks",
+            "close_folder_list_accessibility_checks",
+            "Folder-list accessibility checks exceeded shutdown timeout",
+        ),
+        (
+            "media_info",
+            "shutdown_nfo_workers",
+            "close_media_info_workers",
+            "NFO parse worker exceeded shutdown timeout",
+        ),
+    ],
+)
+def test_app_container_close_should_drain_workers_or_report_timeout(
+    component_attr, drain_method, close_method, timeout_message
+):
+    container = AppContainer.__new__(AppContainer)
+    component = MagicMock()
+    drain = getattr(component, drain_method)
+    setattr(container, component_attr, component)
+
+    drain.return_value = True
+    getattr(container, close_method)()
+    drain.assert_called_once_with()
+
+    drain.return_value = False
+    with pytest.raises(RuntimeError, match=timeout_message):
+        getattr(container, close_method)()
+    assert drain.call_count == 2
+
+
+def test_app_container_close_should_cancel_image_scans():
+    container = AppContainer.__new__(AppContainer)
+    container._closed = False
+    container.close_scan_workers = MagicMock()
+    container.close_filter_query_worker = MagicMock()
+    container.close_operation_workers = MagicMock()
+    container.image_list = MagicMock()
+
+    container.close()
+
+    container.image_list.close_image_scans.assert_called_once_with()

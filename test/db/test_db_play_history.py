@@ -5,6 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import duckdb
+import pytest
 
 from MyVideoExplorer.db.db_migrations import DbMigrations
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
@@ -28,22 +29,28 @@ def get_required_history(history: DbPlayHistory, file_path: str) -> PlayHistory:
     return result
 
 
-def test_play_history_updates_indexed_video(tmp_path):
+@pytest.fixture(scope="module")
+def migrated_db(tmp_path_factory):
+    """One migrated media database shared by the history tests."""
+    db_path = tmp_path_factory.mktemp("play_history") / "movies.db"
+    DbMigrations(str(db_path)).run_migrations()
+    return db_path
+
+
+def test_play_history_updates_indexed_video(tmp_path, migrated_db):
     media_root = tmp_path / "movies"
     media_root.mkdir()
     video_path = media_root / "Film" / "film.mkv"
     video_path.parent.mkdir()
     video_path.touch()
     case_variant_path = video_path.with_name("Film.mkv")
-    db_path = tmp_path / "movies.db"
-    DbMigrations(str(db_path)).run_migrations()
-    with duckdb.connect(str(db_path)) as con:
+    with duckdb.connect(str(migrated_db)) as con:
         con.execute(
             "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
             (SnowflakeIdGenerator().generate(), video_path.as_posix()),
         )
 
-    history = DbPlayHistory(MockSettingsState(media_root, db_path))
+    history = DbPlayHistory(MockSettingsState(media_root, migrated_db))
 
     assert get_required_history(history, str(video_path)).qty_played == 0
     assert history.record_playback(str(video_path))
@@ -71,13 +78,11 @@ def test_play_history_updates_indexed_video(tmp_path):
     assert get_required_history(history, str(video_path)).last_played == overridden_date
 
 
-def test_play_history_does_not_report_unindexed_video_as_updated(tmp_path):
+def test_play_history_does_not_report_unindexed_video_as_updated(tmp_path, migrated_db):
     media_root = tmp_path / "movies"
     media_root.mkdir()
     video_path = media_root / "missing.mkv"
-    db_path = tmp_path / "movies.db"
-    DbMigrations(str(db_path)).run_migrations()
-    history = DbPlayHistory(MockSettingsState(media_root, db_path))
+    history = DbPlayHistory(MockSettingsState(media_root, migrated_db))
 
     assert history.get_history(str(video_path)) is None
     assert not history.record_playback(str(video_path))

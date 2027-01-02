@@ -10,6 +10,7 @@ import duckdb
 
 from MyVideoExplorer.db.db_transaction import transaction
 from MyVideoExplorer.db.filters.saved_filter import ManualFilterItem
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 logger = logging.getLogger(__name__)
@@ -24,11 +25,13 @@ class FilterManualOrderStore:
         db_path: Path,
         path_utils: FileUtils,
         lock: threading.Lock,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.db_path = db_path
         self.path_utils = path_utils
         self._lock = lock
+        self.db_service = db_service or MediaDatabaseService(path_utils)
 
     def _connect(self) -> duckdb.DuckDBPyConnection:
         return duckdb.connect(self.path_utils.normalize_path(self.db_path))
@@ -190,7 +193,7 @@ class FilterManualOrderStore:
                 )
                 file_paths.append(full_path)
 
-            with duckdb.connect(normalized_db_path) as media_con:
+            with self.db_service.connect(normalized_db_path) as media_con:
                 resolved_rows = media_con.execute(
                     f"""
                     SELECT id, file_path
@@ -261,7 +264,7 @@ class FilterManualOrderStore:
                 self.path_utils.normalize_path(f"{root_path}/{rel_path.lstrip('/')}")
                 for _, _, rel_path, _ in entries
             ]
-            with duckdb.connect(normalized_db_path) as media_con:
+            with self.db_service.connect(normalized_db_path) as media_con:
                 resolved_rows = media_con.execute(
                     f"""
                     SELECT id, file_path

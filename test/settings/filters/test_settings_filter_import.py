@@ -28,6 +28,23 @@ def test_packaged_playlist_templates_should_load_with_group_and_visibility(
     assert by_name["Sci-Fi Classics"]["is_visible"] is True
     assert by_name["Action Favorites"]["group_name"] == "Playlists"
     assert by_name["Action Favorites"]["is_visible"] is True
+    playlists_group = next(
+        group for group in filter_store.list_groups() if group["name"] == "Playlists"
+    )
+    assert playlists_group["is_system"] is True
+
+
+def test_playlist_import_should_reuse_existing_group_case_insensitively(filter_store):
+    existing_group_id = filter_store.create_group("playlists")
+
+    load_playlists_from_json(filter_store, JsonUtil(MagicMock()))
+
+    group = next(
+        group
+        for group in filter_store.list_groups()
+        if group["group_id"] == existing_group_id
+    )
+    assert group["is_system"] is False
 
 
 def test_flat_playlist_array_should_load_through_json_value_api(

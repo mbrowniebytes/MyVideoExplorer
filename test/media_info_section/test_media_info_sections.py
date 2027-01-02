@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
@@ -90,42 +91,42 @@ def test_empty_detail_builds_should_create_consistent_labels_and_tables(qtbot):
         assert table.model.rowCount() == 0
 
 
-def test_section_rebuilds_after_nested_source_mutation(qtbot):
-    section = MediaInfoActorsSection(LangEn())
-    qtbot.addWidget(section)
-    actor_items = [{"order": 1, "name": "Actor A", "role": "Hero"}]
+@pytest.mark.parametrize("section_kind", ["actors", "ids", "streams"])
+def test_sections_should_rebuild_after_nested_source_mutation(qtbot, section_kind):
+    if section_kind == "actors":
+        section = MediaInfoActorsSection(LangEn())
+        qtbot.addWidget(section)
+        actor_items = [{"order": 1, "name": "Actor A", "role": "Hero"}]
 
-    section.build(actor_items)
-    actor_items[0]["name"] = "Updated Actor"
-    section.build(actor_items)
+        section.build(actor_items)
+        actor_items[0]["name"] = "Updated Actor"
+        section.build(actor_items)
 
-    actor_table = section.actors_table_widget
-    assert actor_table is not None
-    assert (
-        actor_table.model.data(
-            actor_table.model.index(0, 1), Qt.ItemDataRole.DisplayRole
+        actor_table = section.actors_table_widget
+        assert actor_table is not None
+        assert (
+            actor_table.model.data(
+                actor_table.model.index(0, 1), Qt.ItemDataRole.DisplayRole
+            )
+            == "Updated Actor"
         )
-        == "Updated Actor"
-    )
+        return
 
-
-def test_id_section_rebuilds_after_nested_source_mutation(qtbot):
     section = MediaInfoDetailsSection(LangEn())
     qtbot.addWidget(section)
-    identifier_items = [{"type": "imdbid", "id": "tt1234567"}]
 
-    section.build_ids(identifier_items)
-    identifier_items[0]["id"] = "tt7654321"
-    section.build_ids(identifier_items)
+    if section_kind == "ids":
+        identifier_items = [{"type": "imdbid", "id": "tt1234567"}]
 
-    id_widget = section.findChild(LabelValueWidget)
-    assert id_widget is not None
-    assert "tt7654321" in id_widget.label_value.text()
+        section.build_ids(identifier_items)
+        identifier_items[0]["id"] = "tt7654321"
+        section.build_ids(identifier_items)
 
+        id_widget = section.findChild(LabelValueWidget)
+        assert id_widget is not None
+        assert "tt7654321" in id_widget.label_value.text()
+        return
 
-def test_stream_section_rebuilds_after_nested_source_mutation(qtbot):
-    section = MediaInfoDetailsSection(LangEn())
-    qtbot.addWidget(section)
     video_items = [{"resolution": "1920x1080"}]
 
     section.build_videos(video_items)
@@ -210,30 +211,20 @@ def test_common_section_should_reuse_field_widgets_for_same_view_mode(qtbot):
     assert updated_title_widget.label_value.text() == "Updated title"
 
 
-def test_actor_section_theme_refresh_should_reapply_child_table_theme(
-    qtbot, monkeypatch
+@pytest.mark.parametrize("section_kind", ["actors", "details"])
+def test_section_theme_refresh_should_reapply_child_table_theme(
+    qtbot, monkeypatch, section_kind
 ):
-    section = MediaInfoActorsSection(LangEn())
-    qtbot.addWidget(section)
-    section.build([{"order": 1, "name": "Actor A"}])
-    table = section.actors_table_widget
-    assert table is not None
-
-    monkeypatch.setattr(APP_THEME, "_refreshing", True)
-    section.apply_theme()
-
-    assert section.styleSheet() == APP_THEME.bottom_border_qss()
-    assert table.table.styleSheet() == APP_THEME.table_qss()
-    assert table.table.horizontalHeader().font().family() == APP_THEME.font_family
-
-
-def test_details_section_theme_refresh_should_reapply_child_table_theme(
-    qtbot, monkeypatch
-):
-    section = MediaInfoDetailsSection(LangEn())
-    qtbot.addWidget(section)
-    section.build_videos([])
-    table = section.findChild(SimpleTableWidget)
+    if section_kind == "actors":
+        section = MediaInfoActorsSection(LangEn())
+        qtbot.addWidget(section)
+        section.build([{"order": 1, "name": "Actor A"}])
+        table = section.actors_table_widget
+    else:
+        section = MediaInfoDetailsSection(LangEn())
+        qtbot.addWidget(section)
+        section.build_videos([])
+        table = section.findChild(SimpleTableWidget)
     assert table is not None
 
     monkeypatch.setattr(APP_THEME, "_refreshing", True)

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from MyVideoExplorer.app.signal_flow import SignalFlow
 from MyVideoExplorer.app.signal_payload import SignalPayload
 from MyVideoExplorer.media_info.media_info_view import MediaInfoView
+from MyVideoExplorer.media_info.nfo_parse_worker import NfoParseWorker
 from MyVideoExplorer.media_info_side.media_info_side_view import MediaInfoSideView
 from MyVideoExplorer.media_info_tabs.media_info_tab import MediaInfoTab
 from MyVideoExplorer.theme.themable_mixin import ThemableMixin
@@ -15,6 +19,8 @@ from MyVideoExplorer.utils.ui.ui_utils import UIUtils
 
 
 class MediaInfo(QWidget, ThemableMixin):
+    NFO_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
+
     play_video_requested = Signal(object)
 
     def __init__(
@@ -34,6 +40,10 @@ class MediaInfo(QWidget, ThemableMixin):
         self.current_image_path: str = ""
         self.current_tab_id: MediaInfoTab | None = None
         self._are_child_signals_connected = False
+        self._nfo_generation = 0
+        self._active_nfo_worker: NfoParseWorker | None = None
+        self._retained_nfo_workers: set[NfoParseWorker] = set()
+        self._closed = False
 
         self.media_info_layout = self._ui_utils.apply_compact_layout(self, QVBoxLayout)
 
@@ -60,6 +70,8 @@ class MediaInfo(QWidget, ThemableMixin):
         Omit ``image_path`` to retain the current selection; pass an empty string
         when the selection is explicitly cleared.
         """
+        if self._closed:
+            return
         if image_path is not None:
             self.set_image_path(image_path)
 
@@ -68,12 +80,95 @@ class MediaInfo(QWidget, ThemableMixin):
 
         self.current_folder_path = folder_path
         self.current_tab_id = tab_id
+        self._nfo_generation += 1
+        generation = self._nfo_generation
+        self._cancel_active_nfo_worker()
 
         # Backward-compatible alias.
         self.folder_path = self.current_folder_path
 
-        self.media_info_view.refresh(folder_path=folder_path)
-        self.media_info_side_view.refresh(folder_path=folder_path)
+        self.media_info_view.clear_nfo()
+        self.media_info_side_view.clear_nfo()
+        if not folder_path:
+            return
+
+        worker = NfoParseWorker(
+            self.media_info_view.nfo_parse_util,
+            generation,
+            folder_path,
+            parent=self,
+        )
+        self._active_nfo_worker = worker
+        self._retained_nfo_workers.add(worker)
+        worker.completed.connect(self._on_nfo_parse_completed)
+        worker.failed.connect(self._on_nfo_parse_failed)
+        worker.finished.connect(lambda worker=worker: self._release_nfo_worker(worker))
+        worker.start()
+
+    def _on_nfo_parse_completed(
+        self, generation: int, folder_path: str, movie_info: object
+    ) -> None:
+        if (
+            self._closed
+            or generation != self._nfo_generation
+            or folder_path != self.current_folder_path
+        ):
+            return
+        if movie_info is not None and not isinstance(movie_info, dict):
+            self._on_nfo_parse_failed(
+                generation, folder_path, "NFO parser returned invalid data"
+            )
+            return
+        self.media_info_view.set_movie_info(movie_info)
+        self.media_info_side_view.set_movie_info(movie_info)
+
+    def _on_nfo_parse_failed(
+        self, generation: int, folder_path: str, error: str
+    ) -> None:
+        if (
+            self._closed
+            or generation != self._nfo_generation
+            or folder_path != self.current_folder_path
+        ):
+            return
+        self.log_util.error(f"Failed to parse NFO in {folder_path}: {error}")
+        self.media_info_view.set_movie_info(None)
+        self.media_info_side_view.set_movie_info(None)
+
+    def _cancel_active_nfo_worker(self) -> None:
+        if self._active_nfo_worker is not None:
+            self._active_nfo_worker.cancel()
+            self._active_nfo_worker = None
+
+    def _release_nfo_worker(self, worker: NfoParseWorker) -> None:
+        self._retained_nfo_workers.discard(worker)
+        if self._active_nfo_worker is worker:
+            self._active_nfo_worker = None
+        worker.deleteLater()
+
+    def shutdown_nfo_workers(self) -> bool:
+        """Cancel and bounded-wait for retained metadata parse workers."""
+        self._closed = True
+        self._nfo_generation += 1
+        deadline = time.monotonic() + self.NFO_WORKER_SHUTDOWN_TIMEOUT_MS / 1000
+        workers = tuple(self._retained_nfo_workers)
+        for worker in workers:
+            worker.cancel()
+
+        overdue = False
+        for worker in workers:
+            remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            try:
+                overdue = not worker.wait(remaining_ms) or overdue
+            except RuntimeError:
+                continue
+        return not overdue
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.shutdown_nfo_workers():
+            event.accept()
+        else:
+            event.ignore()
 
     def set_image_path(self, image_path: str) -> None:
         self.current_image_path = image_path

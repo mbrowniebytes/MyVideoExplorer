@@ -5,7 +5,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import duckdb
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QWidget
 
@@ -45,7 +44,7 @@ class FfprobeWorker(QThread):
         self.media_config = media_config
         self.scan_new_only = scan_new_only
         self.file_util = file_util
-        self.db_service = db_service
+        self.db_service = db_service or MediaDatabaseService()
 
     def _get_db_path(self) -> str:
         """Compute the media database path from the config label."""
@@ -64,11 +63,7 @@ class FfprobeWorker(QThread):
 
             # Ensure migrations are applied
             try:
-                migration = (
-                    DbMigrations(db_path, db_service=self.db_service)
-                    if self.db_service is not None
-                    else DbMigrations(db_path)
-                )
+                migration = DbMigrations(db_path, db_service=self.db_service)
                 migration.run_migrations()
                 logger.info("DB migrations applied for %s", db_path)
             except Exception as exc:
@@ -81,12 +76,7 @@ class FfprobeWorker(QThread):
             files_to_scan: list[tuple[int, str]] = []
 
             try:
-                connection = (
-                    self.db_service.connect(db_path)
-                    if self.db_service is not None
-                    else duckdb.connect(db_path, read_only=False)
-                )
-                with connection as con:
+                with self.db_service.connect(db_path) as con:
                     rows = con.execute(
                         db_query.DbQuery.MediaFile.SELECT_VIDEO_FILES,
                         (video_exts,),
@@ -106,12 +96,8 @@ class FfprobeWorker(QThread):
             # Filter by scan mode
             if self.scan_new_only:
                 try:
-                    ff_util = (
-                        FfprobeUtil(
-                            self.ffmpeg_folder, db_path, db_service=self.db_service
-                        )
-                        if self.db_service is not None
-                        else FfprobeUtil(self.ffmpeg_folder, db_path)
+                    ff_util = FfprobeUtil(
+                        self.ffmpeg_folder, db_path, db_service=self.db_service
                     )
                     scanned_ids = ff_util.get_scanned_file_ids()
                     logger.info(

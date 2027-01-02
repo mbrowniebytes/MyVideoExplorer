@@ -178,11 +178,11 @@ class LogUtil:
             if existing_console_handler is None:
                 console_handler = DevelopmentConsoleHandler(sys.stdout)
                 console_handler.setFormatter(formatter)
-                console_handler.setLevel(logging.DEBUG)
+                console_handler.setLevel(effective_level)
                 root_logger.addHandler(console_handler)
             else:
                 existing_console_handler.setFormatter(formatter)
-                existing_console_handler.setLevel(logging.DEBUG)
+                existing_console_handler.setLevel(effective_level)
 
         existing_handler = next(
             (

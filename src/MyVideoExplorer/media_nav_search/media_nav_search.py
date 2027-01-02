@@ -6,8 +6,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
+from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.media_nav_search.media_nav_search_criteria import (
     DATE_OPERATORS,
@@ -43,9 +42,11 @@ class MediaNavSearch:
         self,
         settings_state: MediaNavSearchSettingsProtocol,
         path_utils: FileUtils | None = None,
+        db_service: MediaDatabaseService | None = None,
     ) -> None:
         self.settings_state = settings_state
         self.path_utils = path_utils or FileUtils()
+        self.db_service = db_service or MediaDatabaseService(self.path_utils)
 
     def search(
         self,
@@ -126,7 +127,7 @@ class MediaNavSearch:
                 continue
             visited_databases.add(database_root)
 
-            with duckdb.connect(self.path_utils.normalize_path(db_path)) as connection:
+            with self.db_service.connect(db_path) as connection:
                 connection_scope = (
                     cancellation.register_connection(connection)
                     if cancellation is not None
@@ -175,7 +176,11 @@ class MediaNavSearch:
             parameters.append(tag.casefold())
 
         if "qty_played" in criteria.fields:
-            if criteria.qty_operator not in QTY_OPERATORS or criteria.qty_value is None:
+            if (
+                criteria.qty_operator is None
+                or criteria.qty_operator not in QTY_OPERATORS
+                or criteria.qty_value is None
+            ):
                 raise ValueError("Choose a valid Qty Played operator and value.")
             if criteria.qty_value < 0:
                 raise ValueError("Qty Played must not be negative.")
@@ -185,7 +190,11 @@ class MediaNavSearch:
             parameters.append(criteria.qty_value)
 
         if "last_played" in criteria.fields:
-            if criteria.date_operator not in DATE_OPERATORS or not criteria.date_start:
+            if (
+                criteria.date_operator is None
+                or criteria.date_operator not in DATE_OPERATORS
+                or not criteria.date_start
+            ):
                 raise ValueError("Choose a valid Date Last Played operator and date.")
             try:
                 date_start = date.fromisoformat(criteria.date_start)

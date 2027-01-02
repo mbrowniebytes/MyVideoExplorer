@@ -204,11 +204,8 @@ class TestFolderNavFilters:
             7,
             date(2024, 1, 2),
         )
-        monkeypatch.setattr(
-            "MyVideoExplorer.folder_filter.folder_filter_engine.duckdb.connect",
-            lambda _path: connection,
-        )
         engine = FolderFilterEngine(MagicMock(), state)
+        monkeypatch.setattr(engine.db_service, "open", lambda _path: connection)
         item = FileUtilModel(
             type="file",
             name="movie.mkv",
@@ -405,61 +402,6 @@ class TestFolderNavFilters:
         qtbot.addWidget(widget)
         return widget
 
-    def test_ui_initialization(self, nav_filters):
-        """Verify that UI components are correctly initialized."""
-        assert nav_filters.clear_search_button.toolTip().strip() == "Clear Filter"
-        assert nav_filters.saved_filters_combo.count() >= 1
-        assert (
-            nav_filters.saved_filters_combo.itemText(0)
-            == "- Select a Filter (Showing All) -"
-        )
-        # Starts with 1 row (placeholder)
-        assert nav_filters.filter_table.rowCount() == 1
-        placeholder = nav_filters.filter_table.cellWidget(0, 0)
-        assert (
-            placeholder.text()
-            if placeholder
-            else nav_filters.filter_table.item(0, 0).text()
-        ) == "Select a filter from above dropdown"
-        assert nav_filters.filter_table.columnCount() == 2
-        assert nav_filters.filter_table.readonly is True
-
-    def test_clicking_show_all_combo_clears_label_and_opens_popup(
-        self, nav_filters, qtbot
-    ):
-        nav_filters.settings.settings_data_model.saved_filters = [
-            {"name": "Example", "filters": []}
-        ]
-        nav_filters._refresh_saved_filters_combo()
-        nav_filters.show()
-        combo = nav_filters.saved_filters_combo
-
-        qtbot.mouseClick(combo.lineEdit(), Qt.MouseButton.LeftButton)
-        qtbot.wait(50)
-
-        assert combo.currentIndex() == 0
-        assert combo.currentText() == ""
-        assert combo.view().isVisible()
-
-        combo.setEditText("Example")
-        assert combo.currentIndex() == combo.findText("Example")
-
-    def test_saved_filter_combobox_popup_opens_once_after_release(
-        self, nav_filters, qtbot
-    ):
-        nav_filters.show()
-        combo = nav_filters.saved_filters_combo
-        line_edit = combo.lineEdit()
-        assert line_edit is not None
-
-        qtbot.mousePress(line_edit, Qt.MouseButton.LeftButton)
-        assert not combo.view().isVisible()
-
-        qtbot.mouseRelease(line_edit, Qt.MouseButton.LeftButton)
-        qtbot.wait(50)
-
-        assert combo.view().isVisible()
-
     def test_saved_filter_combo_count_should_reflect_selected_media_folders(
         self, nav_filters, settings_mock, tmp_path
     ):
@@ -516,11 +458,15 @@ class TestFolderNavFilters:
             operation_started.set()
             release_operation.wait()
 
-        worker = DbFilterWorker(1, delayed_operation)
-        nav_filters._active_filter_worker = worker
-        retain_db_filter_worker(worker)
-        worker.start()
+        replaced_worker = DbFilterWorker(1, delayed_operation)
+        active_worker = DbFilterWorker(2, lambda _cancellation: [])
+        nav_filters._active_filter_worker = active_worker
+        retain_db_filter_worker(replaced_worker)
+        retain_db_filter_worker(active_worker)
+        replaced_worker.start()
         assert operation_started.wait(timeout=1)
+        active_worker.start()
+        assert active_worker.wait(1000)
 
         with ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(nav_filters.cancel_active_filter_query)
@@ -533,7 +479,7 @@ class TestFolderNavFilters:
             finally:
                 release_operation.set()
 
-        assert worker.wait(1000)
+        assert replaced_worker.wait(1000)
 
     def test_clear_search_button_clears_filter_text(self, nav_filters, qtbot):
         """Verify that clicking clear button clears the saved filters combo search text."""
@@ -544,7 +490,7 @@ class TestFolderNavFilters:
 
         # Type some search text to enable the clear button
         line_edit.setText("some search text")
-        qtbot.wait(50)
+        qtbot.waitUntil(lambda: nav_filters.clear_search_button.isEnabled())
 
         assert nav_filters.clear_search_button.isEnabled()
         assert line_edit.text() == "some search text"

@@ -50,7 +50,9 @@ class Settings(QWidget, ThemableMixin):
         self.db_service = db_service or MediaDatabaseService(self.file_util.path_utils)
 
         # Data Model (State Management)
-        self.settings_data_model = SettingsState(self.log_util)
+        self.settings_data_model = SettingsState(
+            self.log_util, db_service=self.db_service
+        )
         self._tag_store: DbTags | None = None
 
         # View Components (Settings Tabs) - Initialized in _build_ui

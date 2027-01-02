@@ -52,7 +52,6 @@ class FolderList(QWidget, ThemableMixin):
     folder_sort_changed = Signal(str)
     media_nav_clear_search_requested = Signal()
     media_nav_search_requested = Signal(object)
-    HISTORY_FOLDER_LENGTH = 100
 
     def __init__(
         self,
@@ -381,6 +380,10 @@ class FolderList(QWidget, ThemableMixin):
         """Updates the view with a list of items."""
         self._cancel_folder_tasks()
         self.populate_view(items)
+
+    def close_accessibility_checks(self) -> bool:
+        """Cancel and drain folder accessibility checks during teardown."""
+        return self.folder_list_view.shutdown_accessibility_checks()
 
     def apply_theme(self) -> None:
         self.folder_list_view.apply_theme()

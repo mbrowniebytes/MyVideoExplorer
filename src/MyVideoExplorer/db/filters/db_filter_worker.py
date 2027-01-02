@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import weakref
 from collections.abc import Callable
 
@@ -61,3 +62,23 @@ def retain_db_filter_worker(worker: DbFilterWorker) -> None:
             _ACTIVE_WORKERS.discard(completed_worker)
 
     worker.finished.connect(release_worker)
+
+
+def cancel_active_db_filter_workers(
+    timeout_ms: int = 2000,
+) -> tuple[DbFilterWorker, ...]:
+    """Cancel and bounded-wait for every retained database filter worker."""
+    workers = tuple(_ACTIVE_WORKERS)
+    for worker in workers:
+        worker.cancel()
+
+    deadline = time.monotonic() + max(0, timeout_ms) / 1000
+    overdue: list[DbFilterWorker] = []
+    for worker in workers:
+        remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+        try:
+            if not worker.wait(remaining_ms):
+                overdue.append(worker)
+        except RuntimeError:
+            continue
+    return tuple(overdue)

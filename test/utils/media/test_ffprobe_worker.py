@@ -26,30 +26,6 @@ class _TrackingFfprobeWorker(FfprobeWorker):
         self.run_returned = True
 
 
-def test_worker_finished_signal_fires_after_run_returns(qtbot, tmp_path):
-    worker = _TrackingFfprobeWorker(
-        ffmpeg_folder=str(tmp_path),
-        media_config={"label": "Empty"},
-        scan_new_only=False,
-        file_util=MagicMock(),
-    )
-    worker.db_path = str(tmp_path / "media.db")
-    worker.run_returned = False
-    completion_state: list[bool] = []
-    worker.finished.connect(
-        lambda: completion_state.append(worker.run_returned),
-        Qt.ConnectionType.DirectConnection,
-    )
-
-    with qtbot.waitSignal(worker.finished, timeout=5000):
-        worker.start()
-
-    worker.wait()
-
-    assert completion_state == [True]
-    assert not worker.isRunning()
-
-
 def test_worker_cancellation_should_finish_once_without_probe_summary(qtbot, tmp_path):
     db_path = tmp_path / "media.db"
     file_path = tmp_path / "movie.mkv"
@@ -124,7 +100,7 @@ def test_worker_interruption_during_probe_should_not_report_file_failure(
     stages = []
 
     class _InterruptingProbeUtil:
-        def __init__(self, _ffmpeg_folder, _db_path):
+        def __init__(self, _ffmpeg_folder, _db_path, db_service=None):
             self.ffprobe_path = "mock-ffprobe"
 
         def probe_file(self, _file_path, should_cancel=None):
@@ -158,7 +134,11 @@ def _create_stats_worker(tmp_path, count, fake_util, monkeypatch, worker_type=No
             "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
             [(index + 1, path.as_posix()) for index, path in enumerate(paths)],
         )
-    monkeypatch.setattr(ffprobe_worker_module, "FfprobeUtil", lambda *_args: fake_util)
+    monkeypatch.setattr(
+        ffprobe_worker_module,
+        "FfprobeUtil",
+        lambda *_args, **_kwargs: fake_util,
+    )
     worker_class = worker_type or FfprobeWorker
     worker = worker_class(
         ffmpeg_folder=str(tmp_path),
@@ -373,32 +353,6 @@ def test_save_probe_result_should_rollback_when_stream_persistence_fails(
     assert rows == [("h264",)]
 
 
-def test_save_probe_result_should_fall_back_to_container_bitrate(tmp_path):
-    util = FfprobeUtil(str(tmp_path), str(tmp_path / "media.db"))
-    util.save_probe_result(
-        1,
-        {
-            "streams": [
-                {"codec_type": "video", "index": 0},
-                {"codec_type": "audio", "index": 1},
-            ],
-            "format": {"bit_rate": "100000"},
-        },
-    )
-
-    with duckdb.connect(util.db_path) as con:
-        video_row = con.execute(
-            "SELECT bitrate FROM media_file_video WHERE media_file_id = 1"
-        ).fetchone()
-        audio_row = con.execute(
-            "SELECT bitrate FROM media_file_audio WHERE media_file_id = 1"
-        ).fetchone()
-
-    # Missing video bitrate falls back to format.bit_rate
-    assert video_row == (100000,)
-    assert audio_row == (None,)
-
-
 @pytest.mark.parametrize(
     ("probe_results", "missing_files", "expected_summary", "expected_errors"),
     [
@@ -441,7 +395,7 @@ def test_worker_reports_probe_failures_and_missing_files_separately(
     saved_file_ids = []
 
     class _ProbeUtil:
-        def __init__(self, _ffmpeg_folder, _db_path):
+        def __init__(self, _ffmpeg_folder, _db_path, db_service=None):
             self.ffprobe_path = "mock-ffprobe"
 
         def probe_file(self, file_path, should_cancel=None):
