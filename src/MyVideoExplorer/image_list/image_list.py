@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pathlib
 import threading
+import time
 import weakref
 
 from PySide6.QtCore import Signal
@@ -23,6 +24,8 @@ from MyVideoExplorer.utils.filesystem.file_util import FileUtil, FileUtils
 from MyVideoExplorer.utils.logging.log_util import LogUtil
 from MyVideoExplorer.utils.media.nfo_parse_util import NfoParseUtil
 from MyVideoExplorer.utils.text.str_util import StrUtil
+
+IMAGE_WORKER_SHUTDOWN_TIMEOUT_MS = 2000
 
 
 class ImageList(QWidget, ThemableMixin):
@@ -409,8 +412,11 @@ class ImageList(QWidget, ThemableMixin):
             self._active_image_decode.cancel()
             self._active_image_decode = None
 
-    def close_image_scans(self) -> None:
-        """Cancel active image discovery before the app releases dependencies."""
+    def close_image_scans(
+        self,
+        timeout_ms: int = IMAGE_WORKER_SHUTDOWN_TIMEOUT_MS,
+    ) -> tuple[object, ...]:
+        """Cancel image workers and wait only within a shared shutdown deadline."""
         self._image_scan_generation += 1
         self._cancel_active_image_scan()
         self._image_decode_generation += 1
@@ -419,12 +425,24 @@ class ImageList(QWidget, ThemableMixin):
             worker.cancel()
         for worker in tuple(self._retained_image_decodes):
             worker.cancel()
-        for worker in tuple(self._retained_image_scans):
-            worker.wait()
-        for worker in tuple(self._retained_image_decodes):
-            worker.wait()
-        self._retained_image_scans.clear()
-        self._retained_image_decodes.clear()
+        deadline = time.monotonic() + timeout_ms / 1000
+        overdue: list[object] = []
+        workers = tuple(self._retained_image_scans) + tuple(
+            self._retained_image_decodes
+        )
+        for worker in workers:
+            try:
+                if not worker.isRunning():
+                    continue
+                remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+                if not worker.wait(remaining_ms):
+                    overdue.append(worker)
+            except RuntimeError:
+                continue
+        if not overdue:
+            self._retained_image_scans.clear()
+            self._retained_image_decodes.clear()
+        return tuple(overdue)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.close_image_scans()

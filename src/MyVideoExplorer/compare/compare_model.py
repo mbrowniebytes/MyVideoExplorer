@@ -27,10 +27,13 @@ from MyVideoExplorer.compare.compare_format import (
     format_resolution as format_compare_resolution,
 )
 from MyVideoExplorer.compare.compare_format import format_score as format_compare_score
+from MyVideoExplorer.compare.compare_page_repository import (
+    ComparePageRepository,
+    ComparePageRequest,
+)
 from MyVideoExplorer.compare.compare_page_worker import ComparePageWorker
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMN_INDEX,
-    COMPARE_RESULT_PROJECTION,
 )
 from MyVideoExplorer.compare.quality_comparison import (
     codec_rank,
@@ -251,94 +254,6 @@ class CompareTableModel(QAbstractTableModel):
         self._sort_column = column
         self._sort_order = order
         self._load_page()
-
-    def _build_query(self) -> tuple[str, list[Any]]:
-        """Build the SQL query with filters.
-
-        Returns:
-            Tuple of (query string, params list).
-        """
-        query = f"SELECT {COMPARE_RESULT_PROJECTION} FROM compare_results WHERE TRUE"
-        params: list[Any] = []
-
-        if not self._show_missing:
-            query += " AND status != 'missing'"
-
-        if self._status_filters:
-            placeholders = ", ".join("?" for _ in self._status_filters)
-            query += f" AND status IN ({placeholders})"
-            params.extend(self._status_filters)
-
-        if self._search_query:
-            search_param = f"%{self._search_query}%"
-            # Search by raw text fields
-            query += (
-                " AND ("
-                " local_title ILIKE ?"
-                " OR compare_title ILIKE ?"
-                " OR local_codec ILIKE ?"
-                " OR compare_codec ILIKE ?"
-                " OR status ILIKE ?"
-                " OR local_file_path ILIKE ?"
-                " OR compare_file_path ILIKE ?"
-                # Search by formatted file size (GB)
-                " OR COALESCE(ROUND(CAST(local_file_size AS DOUBLE) / 1073741824, 2) || ' GB', '') ILIKE ?"
-                " OR COALESCE(ROUND(CAST(compare_file_size AS DOUBLE) / 1073741824, 2) || ' GB', '') ILIKE ?"
-                # Search by formatted bitrate (Mbps)
-                " OR COALESCE(ROUND(CAST(local_bitrate AS DOUBLE) / 1000000, 1) || ' Mbps', '') ILIKE ?"
-                " OR COALESCE(ROUND(CAST(compare_bitrate AS DOUBLE) / 1000000, 1) || ' Mbps', '') ILIKE ?"
-                # Search by formatted resolution (WxH)
-                " OR COALESCE(CAST(local_width AS VARCHAR) || 'x' || CAST(local_height AS VARCHAR), '') ILIKE ?"
-                " OR COALESCE(CAST(compare_width AS VARCHAR) || 'x' || CAST(compare_height AS VARCHAR), '') ILIKE ?"
-                # Search by formatted audio (channels @ bitrateMbps)
-                " OR COALESCE(CAST(local_audio_channels AS VARCHAR) || ' @ ' || ROUND(CAST(local_audio_bitrate AS DOUBLE) / 1000000, 1) || 'Mbps', '') ILIKE ?"
-                " OR COALESCE(CAST(compare_audio_channels AS VARCHAR) || ' @ ' || ROUND(CAST(compare_audio_bitrate AS DOUBLE) / 1000000, 1) || 'Mbps', '') ILIKE ?"
-                ")"
-            )
-            params.extend([search_param] * 15)
-
-        if self._sort_column >= 0:
-            raw_key = COMPARE_COLUMNS[self._sort_column]["key"]
-            assert isinstance(raw_key, str)
-            col_key = raw_key
-            direction = (
-                "ASC" if self._sort_order == Qt.SortOrder.AscendingOrder else "DESC"
-            )
-            # Map display column keys to DB columns for sorting
-            db_col = self._sort_key_to_db_col(col_key)
-            if db_col:
-                query += f" ORDER BY {db_col} {direction}"
-            else:
-                query += " ORDER BY match_score DESC"
-        else:
-            query += " ORDER BY match_score DESC"
-
-        return query, params
-
-    def _sort_key_to_db_col(self, key: str) -> str:
-        """Map a display column key to a DB column for sorting.
-
-        For paired rows, sort by the local value of each column.
-
-        Args:
-            key: Display column key.
-
-        Returns:
-            DB column name or empty string.
-        """
-        mapping = {
-            "row_number": "row_id",
-            "title": "local_title",
-            "match_score": "match_score",
-            "status": "status",
-            "resolution": "local_width",
-            "codec": "local_codec",
-            "bitrate": "local_bitrate",
-            "audio": "local_audio_channels",
-            "has_subtitles": "local_has_subtitles",
-            "file_size": "local_file_size",
-        }
-        return mapping.get(key, "")
 
     def _format_resolution(self, width: int | None, height: int | None) -> str:
         """Format resolution as 'WxH' string.
@@ -679,19 +594,27 @@ class CompareTableModel(QAbstractTableModel):
         request_id = self._request_id
         self._cancel_active_page_worker()
 
-        base_query, params = self._build_query()
-        count_query = f"SELECT COUNT(*) FROM ({base_query})"
         offset = self._current_page * PAGE_SIZE
-        page_params = params + [PAGE_SIZE, offset]
-        page_query = base_query + " LIMIT ? OFFSET ?"
+        sort_key: str | None = None
+        if self._sort_column >= 0:
+            raw_key = COMPARE_COLUMNS[self._sort_column]["key"]
+            if isinstance(raw_key, str):
+                sort_key = raw_key
+        page_request = ComparePageRequest(
+            status_filters=tuple(self._status_filters),
+            search_query=self._search_query,
+            show_missing=self._show_missing,
+            sort_key=sort_key,
+            ascending=self._sort_order == Qt.SortOrder.AscendingOrder,
+            limit=PAGE_SIZE,
+            offset=offset,
+        )
+        repository = ComparePageRepository(self._compare_db_path)
 
         worker = ComparePageWorker(
             request_id,
-            self._compare_db_path,
-            count_query,
-            params,
-            page_query,
-            page_params,
+            repository,
+            page_request,
         )
         worker.page_loaded.connect(self._on_page_loaded)
         worker.page_failed.connect(self._on_page_failed)

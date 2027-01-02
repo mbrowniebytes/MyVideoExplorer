@@ -133,9 +133,23 @@ class VideoPlayer(QObject):
             cancel_event.set()
 
     def shutdown(self) -> None:
-        """Prevent new requests and stop discovery before the Qt event loop exits."""
+        """Prevent new requests, stop discovery, and drain launch tasks."""
         self._closing = True
         self.cancel_pending_discovery()
+        tasks = tuple(task for task in self._launch_tasks if not task.done())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            loop.call_soon_threadsafe(
+                lambda remaining=tasks: asyncio.gather(
+                    *remaining,
+                    return_exceptions=True,
+                )
+            )
 
     def _on_destroyed(self, *_args: Any) -> None:
         self.shutdown()

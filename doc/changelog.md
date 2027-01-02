@@ -23,7 +23,7 @@
   - add defusedxml for better movie.nfo exception handling
   - convert/cast before saving to db
   - update to python 3.15, pyside6 6.12, duckdb 2.0, and other packages
-  - large internal folder/file/code re-organizations
+  - large internal folder/file/code re-organizations, optimizations
     - light internal optimizations (copilot)
     - light internal optimizations (lumo)
     - light internal optimizations (qwen)

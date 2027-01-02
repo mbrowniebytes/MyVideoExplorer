@@ -256,10 +256,17 @@ class AppOperationCoordinator(QObject):
             self._on_playlist_result(result.paths, result.player_config)
 
     def _on_operation_error(
-        self, operation_type: str, request_id: int, error: str
+        self,
+        operation_type: str,
+        request_id: int,
+        error: str,
+        diagnostic: str,
     ) -> None:
         if self._shutdown:
             return
+        self._log_error(
+            f"{operation_type} operation {request_id} failed:\n{diagnostic}"
+        )
         if operation_type == "search":
             if request_id == self._latest_search_request_id:
                 self._on_search_error(request_id, error)

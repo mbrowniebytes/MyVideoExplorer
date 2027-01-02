@@ -1052,7 +1052,11 @@ class SettingsFilterTab(SettingsBaseTab):
                 continue
             try:
                 if worker.isRunning():
-                    worker.requestInterruption()
+                    cancel = getattr(worker, "cancel", None)
+                    if callable(cancel):
+                        cancel()
+                    else:
+                        worker.requestInterruption()
             except RuntimeError:
                 continue
         super().closeEvent(event)

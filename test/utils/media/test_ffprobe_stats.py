@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import duckdb
 import pytest
 
+from MyVideoExplorer.db.ffprobe_repository import FfprobeRepository
 from MyVideoExplorer.utils.media.ffprobe_util import FfprobeUtil
 
 
@@ -108,3 +109,17 @@ def test_scanned_id_query_failure_should_propagate(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="metadata table unavailable"):
         util.get_scanned_file_ids()
+
+
+def test_repository_should_read_video_files_and_scanned_ids(tmp_path):
+    db_path = str(tmp_path / "media.db")
+    repository = FfprobeRepository(db_path)
+    repository.ensure_schema()
+    with duckdb.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO media_file (id, file_path) VALUES (?, ?)",
+            (7, "/media/movie.mkv"),
+        )
+
+    assert repository.list_video_files((".mkv",)) == [(7, "/media/movie.mkv")]
+    assert repository.get_scanned_file_ids() == set()

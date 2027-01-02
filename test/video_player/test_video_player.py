@@ -552,8 +552,44 @@ class TestVideoPlayer:
             video_player.shutdown()
             finish_launch.set()
             await asyncio.wait_for(
-                asyncio.gather(*tuple(video_player._launch_tasks)), timeout=2
+                asyncio.gather(
+                    *tuple(video_player._launch_tasks),
+                    return_exceptions=True,
+                ),
+                timeout=2,
             )
 
         started.assert_not_called()
         failed.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_shutdown_should_cancel_tracked_launch_task(
+        self, video_player, tmp_path
+    ):
+        video_file = tmp_path / "movie.mkv"
+        video_file.touch()
+        launch_entered = asyncio.Event()
+        launch_cancelled = asyncio.Event()
+
+        async def hold_launch(_paths):
+            launch_entered.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                launch_cancelled.set()
+                raise
+
+        with patch.object(
+            video_player.video_launcher,
+            "play_via_external_app",
+            side_effect=hold_launch,
+        ):
+            assert video_player.play_video(str(video_file))
+            await asyncio.wait_for(launch_entered.wait(), timeout=2)
+            launch_tasks = tuple(video_player._launch_tasks)
+            video_player.shutdown()
+
+            await asyncio.wait_for(launch_cancelled.wait(), timeout=2)
+            await asyncio.gather(*launch_tasks, return_exceptions=True)
+
+        assert all(task.cancelled() for task in launch_tasks)

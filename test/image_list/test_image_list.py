@@ -435,6 +435,18 @@ class TestImageList:
         assert image_list.selected_image_index == -1
         assert image_list.selected_image_path == ""
 
+    def test_close_image_scans_should_return_overdue_workers(self, image_list):
+        worker = MagicMock()
+        worker.isRunning.return_value = True
+        worker.wait.return_value = False
+        image_list._retained_image_scans.add(worker)
+
+        overdue = image_list.close_image_scans(timeout_ms=1)
+
+        worker.cancel.assert_called_once_with()
+        assert overdue == (worker,)
+        assert worker in image_list._retained_image_scans
+
     def test_nfo_processing_should_leave_gui_heartbeat_responsive(
         self, image_list, monkeypatch, tmp_path, qtbot
     ):

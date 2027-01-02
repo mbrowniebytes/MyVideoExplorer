@@ -34,6 +34,7 @@ from MyVideoExplorer.db.filters.saved_filter import (
     SavedFilterRecord,
 )
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 from MyVideoExplorer.utils.filtering.filter_criteria_value import FilterCriterion
 from MyVideoExplorer.utils.text.name_validation import validate_name
@@ -610,9 +611,13 @@ class DbFilters:
         }
         return sum(counts_by_path.get(path, 0) for path in selected)
 
-    def refresh_filter(self, name: str) -> dict[str, Any]:
+    def refresh_filter(
+        self,
+        name: str,
+        cancellation: QueryCancellation | None = None,
+    ) -> dict[str, Any]:
         """Refresh cached counts and reconcile the expanded list for Manual filters."""
-        return self._refresh_service.refresh_filter(name)
+        return self._refresh_service.refresh_filter(name, cancellation=cancellation)
 
     # ---- Filter Group management ----
 

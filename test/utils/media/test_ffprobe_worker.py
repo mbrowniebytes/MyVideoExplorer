@@ -336,7 +336,7 @@ def test_save_probe_result_should_rollback_when_stream_persistence_fails(
         1, {"streams": [{"codec_type": "video", "index": 0, "codec_name": "h264"}]}
     )
     monkeypatch.setattr(
-        "MyVideoExplorer.utils.media.ffprobe_util.db_query.DbQuery.FfprobeVideo.UPSERT",
+        "MyVideoExplorer.db.db_query.DbQuery.FfprobeVideo.UPSERT",
         "INVALID SQL",
     )
 

@@ -8,8 +8,8 @@ from typing import Any
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QWidget
 
-from MyVideoExplorer.db import db_query
 from MyVideoExplorer.db.db_migrations import DbMigrations
+from MyVideoExplorer.db.ffprobe_repository import FfprobeRepository
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.settings.settings_media_db import get_media_db_filename
@@ -76,12 +76,8 @@ class FfprobeWorker(QThread):
             files_to_scan: list[tuple[int, str]] = []
 
             try:
-                with self.db_service.connect(db_path) as con:
-                    rows = con.execute(
-                        db_query.DbQuery.MediaFile.SELECT_VIDEO_FILES,
-                        (video_exts,),
-                    ).fetchall()
-                    files_to_scan = [(row[0], row[1]) for row in rows]
+                repository = FfprobeRepository(db_path, self.db_service)
+                files_to_scan = repository.list_video_files(video_exts)
                 logger.info("Found %d video files to scan", len(files_to_scan))
             except Exception as exc:
                 logger.exception("Failed to query video files from %s", db_path)

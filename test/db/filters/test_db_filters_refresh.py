@@ -8,6 +8,8 @@ import duckdb
 import pytest
 
 from MyVideoExplorer.db.filters.db_filters import DbFilters
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+from MyVideoExplorer.db.query_cancelled_error import QueryCancelledError
 
 
 def _create_media_db(db_path: Path, records: list[tuple[int, str]]) -> None:
@@ -266,3 +268,38 @@ def test_refresh_filter_stale_mark_during_query_should_preserve_rebuild_status(
     refreshed = store.get_filter("Manual")
     assert refreshed is not None
     assert refreshed["needs_rebuild"] is True
+
+
+def test_refresh_filter_cancellation_during_count_should_preserve_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "library"
+    db_path = tmp_path / "library.duckdb"
+    store = _make_filter_store(
+        tmp_path,
+        [(root, db_path, [(1, (root / "Movie.mkv").as_posix())])],
+    )
+    store.save_filter("Manual", [], sort_option="manual")
+    before = store.get_filter("Manual")
+    cancellation = QueryCancellation()
+
+    def cancel_during_count(
+        _criteria: list[dict[str, Any]],
+        cancellation: QueryCancellation | None = None,
+    ) -> dict[str, int]:
+        assert cancellation is not None
+        cancellation.cancel()
+        cancellation.raise_if_cancelled()
+        return {}
+
+    monkeypatch.setattr(
+        store.db_filter,
+        "count_filtered_media_folders",
+        cancel_during_count,
+    )
+
+    with pytest.raises(QueryCancelledError):
+        store.refresh_filter("Manual", cancellation=cancellation)
+
+    assert store.get_filter("Manual") == before

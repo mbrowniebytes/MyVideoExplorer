@@ -306,7 +306,7 @@ def test_import_failure_should_show_error_without_registering_database(
         def __init__(self, _path):
             pass
 
-        def import_compare_db(self, _path, _name):
+        def import_compare_db(self, _path, _name, cancel_requested=None):
             raise RuntimeError("copy failed")
 
     monkeypatch.setattr(
@@ -340,7 +340,7 @@ def test_import_copy_should_keep_gui_event_loop_responsive(
         def __init__(self, _path):
             pass
 
-        def import_compare_db(self, _path, _name):
+        def import_compare_db(self, _path, _name, cancel_requested=None):
             copy_started.set()
             release_copy.wait(1)
             copy_finished.set()
@@ -364,6 +364,52 @@ def test_import_copy_should_keep_gui_event_loop_responsive(
 
     qtbot.waitUntil(lambda: compare_tab_widget._import_worker is None, timeout=1000)
     assert compare_tab_widget._compare_dbs["slow"] == dest
+
+
+def test_compare_tab_close_should_cancel_active_import(
+    compare_tab_widget, tmp_path, monkeypatch, qtbot
+):
+    started = Event()
+    cancellation_observed = Event()
+    source = tmp_path / "slow.db"
+    source.touch()
+    dialog = MagicMock()
+    dialog.getOpenFileName.return_value = (str(source), "")
+    monkeypatch.setattr(compare_tab, "QFileDialog", dialog)
+
+    class DelayedCompareService:
+        def __init__(self, _path):
+            pass
+
+        def import_compare_db(self, _path, _name, cancel_requested=None):
+            started.set()
+            if cancel_requested is None:
+                Event().wait(1)
+            else:
+                while not cancel_requested():
+                    Event().wait(0.01)
+            cancellation_observed.set()
+            raise AssertionError("cancelled import should not return a destination")
+
+    monkeypatch.setattr(
+        compare_db_import_worker, "CompareService", DelayedCompareService
+    )
+
+    compare_tab_widget._on_import_db()
+    worker = compare_tab_widget._import_worker
+    assert worker is not None
+    assert started.wait(2)
+
+    compare_tab_widget.closeEvent(QCloseEvent())
+
+    assert compare_tab_widget._import_worker is None
+    qtbot.waitUntil(
+        lambda: (
+            worker not in compare_db_import_worker._ACTIVE_COMPARE_DB_IMPORT_WORKERS
+        ),
+        timeout=5000,
+    )
+    assert cancellation_observed.is_set()
 
 
 def test_compare_job_while_running_should_preserve_paths_and_reject_overlap(

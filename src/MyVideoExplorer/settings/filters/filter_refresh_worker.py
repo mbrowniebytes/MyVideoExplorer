@@ -5,6 +5,8 @@ import logging
 from PySide6.QtCore import QThread, Signal
 
 from MyVideoExplorer.db.filters.db_filters import DbFilters
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
+from MyVideoExplorer.db.query_cancelled_error import QueryCancelledError
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,12 @@ class FilterRefreshWorker(QThread):
         super().__init__()
         self.filter_store = filter_store
         self.names = names
+        self.cancellation = QueryCancellation()
+
+    def cancel(self) -> None:
+        """Cancel active refresh queries and cooperative worker work."""
+        self.requestInterruption()
+        self.cancellation.cancel()
 
     def run(self) -> None:
         total = len(self.names)
@@ -34,7 +42,10 @@ class FilterRefreshWorker(QThread):
                 return
             self.progress.emit(index, total, name)
             try:
-                self.filter_store.refresh_filter(name)
+                self.filter_store.refresh_filter(name, cancellation=self.cancellation)
+            except QueryCancelledError:
+                logger.info("Filter refresh cancelled during '%s'", name)
+                return
             except Exception as error:
                 logger.exception("Failed refreshing saved filter %s", name)
                 self.failed.emit(name, str(error))

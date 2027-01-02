@@ -170,6 +170,29 @@ def test_closing_file_util_should_cancel_and_join_active_scans(tmp_path):
     assert cancelled == []
 
 
+def test_closing_file_util_should_report_overdue_thread():
+    file_util = FileUtil(MagicMock())
+    handle = MagicMock()
+    dispatcher = MagicMock()
+    thread = MagicMock()
+    thread.isRunning.return_value = True
+    thread.wait.return_value = False
+    file_util.active_tasks.append(
+        {
+            "thread": thread,
+            "worker": MagicMock(),
+            "dispatcher": dispatcher,
+            "handle": handle,
+        }
+    )
+
+    overdue = file_util.close()
+
+    handle.cancel.assert_called_once_with()
+    dispatcher.dispatch.assert_not_called()
+    assert overdue == (thread,)
+
+
 def test_cancelled_async_scan_should_report_cancellation_without_partial_success(
     qtbot, tmp_path
 ):

@@ -85,7 +85,7 @@ _ACTIVE_COMPARE_WORKERS: set[CompareWorker] = set()
 def cancel_active_compare_workers(
     timeout_ms: int = COMPARE_WORKER_SHUTDOWN_TIMEOUT_MS,
 ) -> tuple[CompareWorker, ...]:
-    """Cancel retained comparisons and wait up to one shared shutdown deadline."""
+    """Cancel retained comparison workers and wait for a shared deadline."""
     deadline = time.monotonic() + timeout_ms / 1000
     workers = tuple(_ACTIVE_COMPARE_WORKERS)
     for worker in workers:

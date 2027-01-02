@@ -329,9 +329,9 @@ class FileUtil:
     def _forget_task(self, thread: QThread) -> None:
         self._async_scan_manager.forget_task(thread)
 
-    def close(self) -> None:
+    def close(self) -> tuple[Any, ...]:
         """Cancel and join filesystem tasks before dependencies are released."""
-        self._async_scan_manager.close()
+        return tuple(self._async_scan_manager.close())
 
     def get_images_from_folder(
         self,

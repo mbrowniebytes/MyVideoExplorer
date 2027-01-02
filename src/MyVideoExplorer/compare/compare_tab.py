@@ -664,6 +664,10 @@ class CompareTab(SettingsBaseTab):
             worker.cancel()
             self._worker = None
             self._submitted_compare_db_path = None
+        import_worker = getattr(self, "_import_worker", None)
+        if import_worker is not None:
+            import_worker.cancel()
+            self._import_worker = None
         model = getattr(self, "_model", None)
         if model is not None:
             shutdown = getattr(model, "shutdown", None)

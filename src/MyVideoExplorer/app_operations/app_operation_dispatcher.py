@@ -14,7 +14,7 @@ class AppOperationDispatcher(QObject):
     def __init__(
         self,
         on_result: Callable[[str, int, object], None],
-        on_error: Callable[[str, int, str], None],
+        on_error: Callable[[str, int, str, str], None],
         on_finished: Callable[[AppOperationWorker], None],
         parent: QObject | None = None,
     ) -> None:
@@ -29,9 +29,15 @@ class AppOperationDispatcher(QObject):
     ) -> None:
         self._on_result(operation_type, request_id, result)
 
-    @Slot(str, int, str)
-    def dispatch_error(self, operation_type: str, request_id: int, error: str) -> None:
-        self._on_error(operation_type, request_id, error)
+    @Slot(str, int, str, str)
+    def dispatch_error(
+        self,
+        operation_type: str,
+        request_id: int,
+        error: str,
+        diagnostic: str,
+    ) -> None:
+        self._on_error(operation_type, request_id, error, diagnostic)
 
     @Slot()
     def dispatch_finished(self) -> None:

@@ -88,7 +88,12 @@ class CompareService:
         self._base_dir = base_dir
         self.db_service = db_service or MediaDatabaseService()
 
-    def import_compare_db(self, source_path: Path, media_name: str) -> Path:
+    def import_compare_db(
+        self,
+        source_path: Path,
+        media_name: str,
+        cancel_requested: Callable[[], bool] | None = None,
+    ) -> Path:
         """Copy a source DuckDB file to the compare directory.
 
         Args:
@@ -98,6 +103,7 @@ class CompareService:
         Returns:
             Path to the copied compare database.
         """
+        _raise_if_cancelled(cancel_requested)
         tmp_dir = self._base_dir / "tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
         dest = tmp_dir / f"compare_{media_name}.db"
@@ -107,6 +113,7 @@ class CompareService:
             temp_dest = Path(temp_file.name)
         try:
             shutil.copy2(source_path, temp_dest)
+            _raise_if_cancelled(cancel_requested)
             temp_dest.replace(dest)
         finally:
             temp_dest.unlink(missing_ok=True)

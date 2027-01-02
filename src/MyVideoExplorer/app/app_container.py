@@ -13,6 +13,9 @@ from MyVideoExplorer.app.window_placement import WindowPlacement
 from MyVideoExplorer.app_operations.app_operation_coordinator import (
     AppOperationCoordinator,
 )
+from MyVideoExplorer.compare.compare_db_import_worker import (
+    cancel_active_compare_db_import_workers,
+)
 from MyVideoExplorer.compare.compare_worker import cancel_active_compare_workers
 from MyVideoExplorer.db.db_play_history import DbPlayHistory
 from MyVideoExplorer.db.db_tags import DbTags
@@ -45,9 +48,6 @@ from MyVideoExplorer.utils.serialization.json_util import JsonUtil
 from MyVideoExplorer.utils.text.str_util import StrUtil
 from MyVideoExplorer.utils.ui.font_util import FontUtil
 from MyVideoExplorer.video_player.video_player import VideoPlayer
-
-DEFAULT_WINDOW_SIZE = (1200, 700)
-MIN_WINDOW_SIZE = (1000, 500)
 
 
 class AppContainer:
@@ -317,7 +317,11 @@ class AppContainer:
         """Stop background filesystem scans before releasing the UI."""
         file_util = getattr(self, "file_util", None)
         if file_util is not None:
-            file_util.close()
+            overdue = file_util.close()
+            if overdue:
+                raise RuntimeError(
+                    f"{len(overdue)} filesystem task(s) exceeded shutdown timeout"
+                )
 
     def close_file_list_workers(self) -> None:
         """Stop file-list enumeration before closing the filesystem service."""
@@ -341,10 +345,8 @@ class AppContainer:
             self.close_compare_workers,
             self.close_report_workers,
             self.close_settings_workers,
+            self.close_image_workers,
         ]
-        image_list = getattr(self, "image_list", None)
-        if image_list is not None:
-            close_actions.append(image_list.close_image_scans)
         video_player = getattr(self, "video_player", None)
         if video_player is not None:
             close_actions.append(video_player.shutdown)
@@ -385,6 +387,16 @@ class AppContainer:
                 f"{len(overdue)} settings worker(s) exceeded shutdown timeout"
             )
 
+    def close_image_workers(self) -> None:
+        """Cancel retained image workers and report overdue shutdown."""
+        image_list = getattr(self, "image_list", None)
+        if image_list is not None:
+            overdue = image_list.close_image_scans()
+            if isinstance(overdue, tuple) and overdue:
+                raise RuntimeError(
+                    f"{len(overdue)} image worker(s) exceeded shutdown timeout"
+                )
+
     def close_report_workers(self) -> None:
         """Cancel retained report exports before releasing application resources."""
         overdue = cancel_active_media_compare_reports()
@@ -394,11 +406,17 @@ class AppContainer:
             )
 
     def close_compare_workers(self) -> None:
-        """Cancel and drain retained comparison workers during application shutdown."""
+        """Cancel and drain retained comparison and import workers on shutdown."""
         overdue = cancel_active_compare_workers()
+        import_overdue = cancel_active_compare_db_import_workers()
         if overdue:
             raise RuntimeError(
                 f"{len(overdue)} comparison worker(s) exceeded shutdown timeout"
+            )
+        if import_overdue:
+            raise RuntimeError(
+                f"{len(import_overdue)} comparison import worker(s) "
+                "exceeded shutdown timeout"
             )
 
     def resize_window(

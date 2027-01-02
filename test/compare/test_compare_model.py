@@ -16,6 +16,10 @@ from MyVideoExplorer.compare.compare_model import (
     PAGE_SIZE,
     CompareTableModel,
 )
+from MyVideoExplorer.compare.compare_page_repository import (
+    ComparePageRepository,
+    ComparePageRequest,
+)
 from MyVideoExplorer.compare.compare_result_schema import (
     COMPARE_RESULT_COLUMNS,
     COMPARE_RESULT_SCHEMA,
@@ -66,6 +70,51 @@ def compare_model_reset(request, compare_model):
 
 class TestCompareTableModelBasic:
     """Test basic table model functionality."""
+
+    def test_repository_should_filter_sort_and_page_results(self, tmp_path):
+        db_path = tmp_path / "repository_page.db"
+        connection = duckdb.connect(str(db_path))
+        connection.execute(CREATE_COMPARE_RESULTS_SQL)
+        connection.execute(
+            "INSERT INTO compare_results "
+            "(row_id, local_title, status, match_score, local_file_size) "
+            "VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)",
+            [
+                1,
+                "Alpha",
+                "similar",
+                90,
+                100,
+                2,
+                "Beta",
+                "similar",
+                80,
+                200,
+                3,
+                "Missing",
+                "missing",
+                70,
+                300,
+            ],
+        )
+        connection.close()
+
+        repository = ComparePageRepository(db_path)
+        total_count, rows = repository.load_page(
+            ComparePageRequest(
+                status_filters=("similar",),
+                search_query="",
+                show_missing=True,
+                sort_key="title",
+                ascending=True,
+                limit=1,
+                offset=1,
+            )
+        )
+
+        assert total_count == 2
+        assert len(rows) == 1
+        assert rows[0][COMPARE_RESULT_COLUMNS.index("local_title")] == "Beta"
 
     def test_initial_page_should_start_without_waiting(self, tmp_path, monkeypatch):
         worker = MagicMock()

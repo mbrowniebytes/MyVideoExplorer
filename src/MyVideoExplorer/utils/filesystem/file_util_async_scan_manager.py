@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from time import sleep
@@ -22,6 +23,8 @@ from MyVideoExplorer.utils.filesystem.file_util_worker_host_protocol import (
 from MyVideoExplorer.utils.filesystem.media_root_validation_handle import (
     MediaRootValidationHandle,
 )
+
+FILESYSTEM_TASK_SHUTDOWN_TIMEOUT_MS = 2000
 
 
 class FileUtilAsyncScanManager:
@@ -167,16 +170,31 @@ class FileUtilAsyncScanManager:
                 task for task in self.active_tasks if task["thread"] is not thread
             ]
 
-    def close(self) -> None:
+    def close(
+        self,
+        timeout_ms: int = FILESYSTEM_TASK_SHUTDOWN_TIMEOUT_MS,
+    ) -> tuple[QThread, ...]:
         """Cancel and join filesystem tasks before dependencies are released."""
         if self.closed:
-            return
+            with self._scan_lock:
+                return tuple(task["thread"] for task in self.active_tasks)
         self.closed = True
         with self._scan_lock:
             tasks = list(self.active_tasks)
         for task in tasks:
             task["handle"].cancel()
+        deadline = time.monotonic() + timeout_ms / 1000
+        overdue: list[QThread] = []
         for task in tasks:
             thread = task["thread"]
-            thread.wait()
-            task["dispatcher"].dispatch()
+            try:
+                if not thread.isRunning():
+                    continue
+                remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+                if not thread.wait(remaining_ms):
+                    overdue.append(thread)
+                else:
+                    task["dispatcher"].dispatch()
+            except RuntimeError:
+                continue
+        return tuple(overdue)

@@ -76,6 +76,36 @@ def test_app_container_close_should_cancel_retained_comparison_workers():
     cancel_comparisons.assert_called_once_with()
 
 
+def test_app_container_close_should_report_overdue_filesystem_tasks():
+    container = AppContainer.__new__(AppContainer)
+    file_util = MagicMock()
+    file_util.close.return_value = (MagicMock(),)
+    container.file_util = file_util
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"1 filesystem task\(s\) exceeded shutdown timeout",
+    ):
+        container.close_scan_workers()
+
+    file_util.close.assert_called_once_with()
+
+
+def test_app_container_close_should_report_overdue_image_workers():
+    container = AppContainer.__new__(AppContainer)
+    image_list = MagicMock()
+    image_list.close_image_scans.return_value = (MagicMock(),)
+    container.image_list = image_list
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"1 image worker\(s\) exceeded shutdown timeout",
+    ):
+        container.close_image_workers()
+
+    image_list.close_image_scans.assert_called_once_with()
+
+
 @pytest.mark.parametrize(
     ("component_attr", "drain_method", "close_method", "timeout_message"),
     [

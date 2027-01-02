@@ -9,8 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from MyVideoExplorer.db import db_migrations, db_query
-from MyVideoExplorer.db.db_snowflake_id import SnowflakeIdGenerator
+from MyVideoExplorer.db.ffprobe_repository import FfprobeRepository
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.ffprobe_stats import FfprobeStats
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
@@ -30,6 +29,7 @@ class FfprobeUtil:
         try:
             self.db_path = FileUtils.normalize_path(db_path)
             self.db_service = db_service or MediaDatabaseService()
+            self.repository = FfprobeRepository(self.db_path, self.db_service)
             self.ffprobe_path = self._resolve_ffprobe(ffmpeg_folder)
             self._init_db()
         except Exception:
@@ -39,10 +39,7 @@ class FfprobeUtil:
     def _init_db(self) -> None:
         """Ensure the database schema is up to date."""
         try:
-            migration = db_migrations.DbMigrations(
-                self.db_path, db_service=self.db_service
-            )
-            migration.run_migrations()
+            self.repository.ensure_schema()
         except Exception:
             logger.exception("Failed to run DB migrations for %s", self.db_path)
             raise
@@ -54,22 +51,6 @@ class FfprobeUtil:
         if os.name == "nt":
             return base / "ffprobe.exe"
         return base / "ffprobe"
-
-    def _run_in_transaction(self, operation):
-        """Execute *operation* inside a single DuckDB transaction."""
-        with self._connect() as con:
-            try:
-                con.begin()
-                result = operation(con)
-                con.commit()
-                return result
-            except Exception:
-                con.rollback()
-                logger.exception("DuckDB transaction failed for %s", self.db_path)
-                raise
-
-    def _connect(self):
-        return self.db_service.connect(self.db_path)
 
     # ------------------------------------------------------------------ #
     # Public API
@@ -190,7 +171,6 @@ class FfprobeUtil:
         """Parse ffprobe JSON and upsert video/audio/subtitle rows."""
         try:
             streams = self._validate_probe_data(probe_data)
-            id_gen = SnowflakeIdGenerator()
 
             video_rows: list[tuple[Any, ...]] = []
             audio_rows: list[tuple[Any, ...]] = []
@@ -206,7 +186,6 @@ class FfprobeUtil:
                     video_bitrate = self._resolve_video_bitrate(stream, probe_data)
                     video_rows.append(
                         (
-                            id_gen.generate(),
                             media_file_id,
                             sindex,
                             stream.get("width"),
@@ -228,7 +207,6 @@ class FfprobeUtil:
                     audio_bitrate = self._safe_int(stream.get("bit_rate"))
                     audio_rows.append(
                         (
-                            id_gen.generate(),
                             media_file_id,
                             sindex,
                             stream.get("codec_name"),
@@ -246,7 +224,6 @@ class FfprobeUtil:
                 elif stype == "subtitle":
                     subtitle_rows.append(
                         (
-                            id_gen.generate(),
                             media_file_id,
                             sindex,
                             stream.get("codec_name"),
@@ -257,31 +234,12 @@ class FfprobeUtil:
                         )
                     )
 
-            def _upsert(con):
-                # Delete old rows for this file first, then insert fresh ones
-                con.execute(
-                    db_query.DbQuery.FfprobeVideo.DELETE_BY_FILE, (media_file_id,)
-                )
-                con.execute(
-                    db_query.DbQuery.FfprobeAudio.DELETE_BY_FILE, (media_file_id,)
-                )
-                con.execute(
-                    db_query.DbQuery.FfprobeSubtitle.DELETE_BY_FILE, (media_file_id,)
-                )
-
-                for row in video_rows:
-                    con.execute(db_query.DbQuery.FfprobeVideo.UPSERT, row)
-                for row in audio_rows:
-                    con.execute(db_query.DbQuery.FfprobeAudio.UPSERT, row)
-                for row in subtitle_rows:
-                    con.execute(db_query.DbQuery.FfprobeSubtitle.UPSERT, row)
-                con.execute(
-                    "UPDATE media_file SET ffprobe_scanned_at = CURRENT_TIMESTAMP "
-                    "WHERE id = ?",
-                    (media_file_id,),
-                )
-
-            self._run_in_transaction(_upsert)
+            self.repository.replace_probe_result(
+                media_file_id,
+                video_rows,
+                audio_rows,
+                subtitle_rows,
+            )
         except Exception:
             logger.exception(
                 "Failed to save probe result for media_file_id=%d", media_file_id
@@ -348,11 +306,7 @@ class FfprobeUtil:
     def get_scanned_file_ids(self) -> set[int]:
         """Return media file IDs with a successfully completed probe."""
         try:
-            with self._connect() as con:
-                rows = con.execute(
-                    db_query.DbQuery.FfprobeVideo.SELECT_SCANNED_IDS
-                ).fetchall()
-            return {row[0] for row in rows}
+            return self.repository.get_scanned_file_ids()
         except Exception:
             logger.exception("Failed to get scanned file IDs from %s", self.db_path)
             raise
@@ -360,30 +314,14 @@ class FfprobeUtil:
     def get_stats(self) -> FfprobeStats:
         """Return scan counts and the latest update from ffprobe metadata tables."""
         try:
-            with self._connect() as con:
-                row = con.execute(db_query.DbQuery.FfprobeStats.SELECT).fetchone()
-            if row is None:
-                raise RuntimeError(f"No ffprobe statistics returned for {self.db_path}")
-            return FfprobeStats(*row)
+            return self.repository.get_stats()
         except Exception:
             logger.exception("Failed to get ffprobe stats from %s", self.db_path)
             raise
 
     def delete_meta_for_file(self, media_file_id: int) -> None:
         """Remove all ffprobe metadata for a single media file."""
-
-        def _delete(con):
-            con.execute(db_query.DbQuery.FfprobeVideo.DELETE_BY_FILE, (media_file_id,))
-            con.execute(db_query.DbQuery.FfprobeAudio.DELETE_BY_FILE, (media_file_id,))
-            con.execute(
-                db_query.DbQuery.FfprobeSubtitle.DELETE_BY_FILE, (media_file_id,)
-            )
-            con.execute(
-                "UPDATE media_file SET ffprobe_scanned_at = NULL WHERE id = ?",
-                (media_file_id,),
-            )
-
-        self._run_in_transaction(_delete)
+        self.repository.delete_meta_for_file(media_file_id)
 
     # ------------------------------------------------------------------ #
     # Helpers

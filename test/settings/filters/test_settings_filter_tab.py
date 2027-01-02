@@ -427,7 +427,12 @@ def test_filter_refresh_worker_should_cancel_before_next_filter():
 
     worker.run()
 
-    store.refresh_filter.assert_called_once_with("Alpha")
+    store.refresh_filter.assert_called_once()
+    assert store.refresh_filter.call_args.args == ("Alpha",)
+    assert isinstance(
+        store.refresh_filter.call_args.kwargs["cancellation"],
+        type(worker.cancellation),
+    )
 
 
 def test_refresh_requested_during_active_worker_should_run_afterward(

@@ -10,6 +10,7 @@ import duckdb
 
 from MyVideoExplorer.db.filters.db_filter import DbFilter
 from MyVideoExplorer.db.filters.filter_manual_order_store import FilterManualOrderStore
+from MyVideoExplorer.db.query_cancellation import QueryCancellation
 from MyVideoExplorer.utils.filesystem.file_util import FileUtils
 
 logger = logging.getLogger(__name__)
@@ -35,8 +36,14 @@ class FilterRefreshService:
     def _connect(self) -> duckdb.DuckDBPyConnection:
         return duckdb.connect(self.path_utils.normalize_path(self.db_path))
 
-    def refresh_filter(self, name: str) -> dict[str, Any]:
+    def refresh_filter(
+        self,
+        name: str,
+        cancellation: QueryCancellation | None = None,
+    ) -> dict[str, Any]:
         """Refresh counts and reconcile manual filter items atomically."""
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         with self._lock:
             with self._connect() as con:
                 row = con.execute(
@@ -89,10 +96,22 @@ class FilterRefreshService:
                     ]
 
         self.db_filter.validate_media_databases(filters_criteria)
-        counts = self.db_filter.count_filtered_media_folders(filters_criteria)
+        if cancellation is None:
+            counts = self.db_filter.count_filtered_media_folders(filters_criteria)
+        else:
+            counts = self.db_filter.count_filtered_media_folders(
+                filters_criteria,
+                cancellation=cancellation,
+            )
         manual_items: list[dict[str, Any]] | None = None
         if sort_option == "manual":
-            matches = self.db_filter.matching_videos(filters_criteria)
+            if cancellation is None:
+                matches = self.db_filter.matching_videos(filters_criteria)
+            else:
+                matches = self.db_filter.matching_videos(
+                    filters_criteria,
+                    cancellation=cancellation,
+                )
             match_by_identity = {
                 (
                     self.path_utils.path_identity(item["media_folder"]),
@@ -124,6 +143,8 @@ class FilterRefreshService:
         keys = list(counts)
         values = [counts[key] for key in keys]
         total = sum(values)
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         with self._lock:
             with self._connect() as con:
                 con.begin()

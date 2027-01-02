@@ -12,6 +12,7 @@ from MyVideoExplorer.compare.compare_result_schema import (
     CREATE_COMPARE_RESULTS_SQL,
     INSERT_COMPARE_RESULTS_SQL,
 )
+from MyVideoExplorer.reports import report_media_compare as report_module
 from MyVideoExplorer.reports.report_media_compare import write_media_compare_report
 
 
@@ -233,3 +234,31 @@ def test_failed_report_does_not_create_destination(tmp_path: Path):
         write_media_compare_report(database_path, report_path)
 
     assert not report_path.exists()
+
+
+def test_report_reader_should_use_repository_batches(
+    compare_db: Path, tmp_path: Path, monkeypatch
+):
+    connection = duckdb.connect(str(compare_db))
+    _insert_comparison(connection, 1, "match")
+    connection.close()
+    requested_batches: list[int] = []
+
+    class FakeRepository:
+        def __init__(self, database_path: Path):
+            assert database_path == compare_db
+
+        def iter_batches(self, batch_size: int):
+            requested_batches.append(batch_size)
+            yield []
+
+    monkeypatch.setattr(
+        report_module,
+        "CompareReportRepository",
+        FakeRepository,
+    )
+    report_path = tmp_path / "repository-report.csv"
+
+    write_media_compare_report(compare_db, report_path)
+
+    assert requested_batches

@@ -59,9 +59,13 @@ class DbFilter:
         )
 
     def count_filtered_media_folders(
-        self, filters: Sequence[FilterCriterion]
+        self,
+        filters: Sequence[FilterCriterion],
+        cancellation: QueryCancellation | None = None,
     ) -> dict[str, int]:
         """Count filtered folder rows independently in each configured media DB."""
+        if cancellation is not None:
+            cancellation.raise_if_cancelled()
         validate_filter_criteria(filters)
         media_filters: set[str] = set()
         criteria = []
@@ -79,6 +83,8 @@ class DbFilter:
         counts: dict[str, int] = {}
 
         for config in getattr(self.settings_state, "media_configs", []) or []:
+            if cancellation is not None:
+                cancellation.raise_if_cancelled()
             configured_root = str(config.get("path", ""))
             media_folder = self.path_utils.normalize_path(configured_root)
             root = self.path_utils.path_identity(media_folder)
@@ -100,7 +106,13 @@ class DbFilter:
 
             with self.db_service.connect(normalized_db_path) as connection:
                 try:
-                    rows = connection.execute(match_sql, match_params).fetchall()
+                    connection_scope = (
+                        cancellation.register_connection(connection)
+                        if cancellation is not None
+                        else nullcontext()
+                    )
+                    with connection_scope:
+                        rows = connection.execute(match_sql, match_params).fetchall()
                 except Exception:
                     logger.exception(
                         "DbFilter media-folder count query failed on %s",

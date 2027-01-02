@@ -143,6 +143,13 @@ def test_search_and_playlist_failures_should_dispatch_errors(
     )
     callbacks.on_search_result.assert_not_called()
     callbacks.on_playlist_result.assert_not_called()
+    assert callbacks.log_error.call_count == 2
+    search_diagnostic = callbacks.log_error.call_args_list[0].args[0]
+    playlist_diagnostic = callbacks.log_error.call_args_list[1].args[0]
+    assert "RuntimeError" in search_diagnostic
+    assert "search failed" in search_diagnostic
+    assert "RuntimeError" in playlist_diagnostic
+    assert "playlist failed" in playlist_diagnostic
 
 
 def test_invalidate_search_should_cancel_worker_and_suppress_completion(

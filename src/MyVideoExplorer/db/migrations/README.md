@@ -116,7 +116,7 @@ Some migrations require Python code to run **before** the SQL executes (e.g., da
 
 ## Current Migration Files
 
-### media.db (12 files)
+### media.db (11 files)
 
 | File | Purpose |
 |------|---------|
@@ -128,6 +128,9 @@ Some migrations require Python code to run **before** the SQL executes (e.g., da
 | `20261110_add_file_size.sql` | Add file_size column |
 | `20261110_ffprobe_meta_tables.sql` | Create media_file_video, media_file_audio, media_file_subtitle tables |
 | `20261113_remove_ffprobe_foreign_keys.sql` | Recreate ffprobe tables without FK constraints |
+| `20261123_add_file_mtime_ns.sql` | Add nanosecond file modification timestamps |
+| `20261207_ffprobe_scan_complete.sql` | Track ffprobe scan completion timestamps |
+| `20270101_repair_media_metadata_schema.sql` | Repair metadata schema inconsistencies |
 
 ### filter_catalog.db (5 files)
 
@@ -137,12 +140,14 @@ Some migrations require Python code to run **before** the SQL executes (e.g., da
 | `20261102_filter_snowflake_ids.sql` | Recreate media_filters with BIGINT PK (Python pre-step) |
 | `20261103_manual_filter_lists.sql` | Add columns, create filter_manual_list table |
 | `20261104_filter_groups.sql` | Create filter_groups table, add group columns |
+| `20261127_filter_data_migrations.sql` | Backfill filter catalog data and ordering |
 
-### tag_catalog.db (1 file)
+### tag_catalog.db (2 files)
 
 | File | Purpose |
 |------|---------|
 | `20261101_create_tag_catalog.sql` | Initial schema: tag_catalog table |
+| `20261126_tag_update_journal.sql` | Track tag catalog update journal entries |
 
 ## Instructions for Future AI Agents
 
