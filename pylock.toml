@@ -2,6 +2,17 @@ lock-version = "1.0"
 created-by = "pip"
 
 [[packages]]
+name = "defusedxml"
+version = "0.7.1"
+
+[[packages.wheels]]
+name = "defusedxml-0.7.1-py2.py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl"
+
+[packages.wheels.hashes]
+sha256 = "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61"
+
+[[packages]]
 name = "duckdb"
 version = "2.0.1"
 
@@ -40,17 +51,6 @@ url = "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50e
 
 [packages.wheels.hashes]
 sha256 = "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
-
-[[packages]]
-name = "psutil"
-version = "7.2.2"
-
-[[packages.wheels]]
-name = "psutil-7.2.2-cp37-abi3-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl"
-
-[packages.wheels.hashes]
-sha256 = "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988"
 
 [[packages]]
 name = "pyside6"
@@ -120,25 +120,25 @@ sha256 = "dbf08524428fa2df73918ce362153254cd44f089380576d84bfaad8f40eece45"
 
 [[packages]]
 name = "qtpy"
-version = "2.4.3"
+version = "2.5.0"
 
 [[packages.wheels]]
-name = "QtPy-2.4.3-py3-none-any.whl"
-url = "https://files.pythonhosted.org/packages/69/76/37c0ccd5ab968a6a438f9c623aeecc84c202ab2fabc6a8fd927580c15b5a/QtPy-2.4.3-py3-none-any.whl"
+name = "qtpy-2.5.0-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/74/06/91cd6a96643a8578eac835431d816e7c8dc0992cb6cff1c0d4880a93e11a/qtpy-2.5.0-py3-none-any.whl"
 
 [packages.wheels.hashes]
-sha256 = "72095afe13673e017946cc258b8d5da43314197b741ed2890e563cf384b51aa1"
+sha256 = "760b27237ddbf15ea300655203f6f814841958138ee30e41becd3a4a863727eb"
 
 [[packages]]
 name = "rapidfuzz"
-version = "3.14.7"
+version = "4.0.1"
 
 [[packages.wheels]]
-name = "rapidfuzz-3.14.7-cp315-cp315-win_amd64.whl"
-url = "https://files.pythonhosted.org/packages/0e/8d/219575508d8d3a46a447b41c1f127f07f40a126ba500eddbcd34130ead89/rapidfuzz-3.14.7-cp315-cp315-win_amd64.whl"
+name = "rapidfuzz-4.0.1-cp315-cp315-win_amd64.whl"
+url = "https://files.pythonhosted.org/packages/d0/94/09be815622b7ec83d033e255455f715d17025f6c6c8613a13f56aece7053/rapidfuzz-4.0.1-cp315-cp315-win_amd64.whl"
 
 [packages.wheels.hashes]
-sha256 = "14fd86a8dae0c4e4253c0b3fbf3da7a0988b5246d705fb26b2c9515b783e027c"
+sha256 = "7eba70f5ddf5b2d8074a6332fea38a70ed4e244821f6dda4745ca417cd11b399"
 
 [[packages]]
 name = "shiboken6"
