@@ -13,69 +13,6 @@ from MyVideoExplorer.compare.compare_service import CompareService
 from MyVideoExplorer.compare.media_file_meta import MediaFileMeta
 
 
-class TestCompareServiceQualityScore:
-    """Test _quality_comparison delegation to compare_quality."""
-
-    def test_quality_comparison_returns_direction_and_points_should_preserve_contract(
-        self,
-    ):
-        local = MediaFileMeta(
-            file_path="/local/movie.mkv",
-            title="Movie",
-            year=None,
-            file_size=None,
-            width=3840,
-            height=2160,
-            codec="h264",
-            bitrate=None,
-            audio_channels=None,
-            audio_bitrate=None,
-            has_subtitles=False,
-        )
-        compare = replace(
-            local,
-            file_path="/compare/movie.mkv",
-            width=1920,
-            height=1080,
-            codec="av1",
-        )
-
-        quality = CompareService._quality_comparison(local, compare)
-        reverse_quality = CompareService._quality_comparison(compare, local)
-        missing_quality = CompareService._quality_comparison(
-            replace(local, width=None, height=None, codec=None),
-            replace(compare, width=None, height=None, codec=None),
-        )
-        alias_quality = CompareService._quality_comparison(
-            replace(local, width=1920, height=1080, codec="H264"),
-            replace(compare, width=1920, height=1080, codec="avc"),
-        )
-
-        # Resolution favors local (4K vs 1080p), codec favors compare (av1 > h264);
-        # equal 25/25 weights cancel, priority resolves to resolution.
-        assert (quality.direction, quality.local_points, quality.compare_points) == (
-            "local",
-            25,
-            20,
-        )
-        assert quality.points_difference == 5
-        assert (
-            reverse_quality.direction,
-            reverse_quality.local_points,
-            reverse_quality.compare_points,
-        ) == ("compare", 20, 25)
-        assert (
-            missing_quality.direction,
-            missing_quality.local_points,
-            missing_quality.compare_points,
-        ) == ("equal", 0, 0)
-        assert (
-            alias_quality.direction,
-            alias_quality.local_points,
-            alias_quality.compare_points,
-        ) == ("equal", 0, 0)
-
-
 class TestCompareServiceDetermineStatus:
     """Test _determine_status method with stricter match logic."""
 

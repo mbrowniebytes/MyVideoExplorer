@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import MagicMock
 
+import duckdb
 import pytest
 
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
@@ -22,6 +23,49 @@ class TestFolderFilterEngine:
         settings_state.db_enabled.return_value = False
         instance = FolderFilterEngine(nfo_util, settings_state)
         return instance
+
+    def test_movie_info_query_error_should_not_retry_with_legacy_query(self, tmp_path):
+        settings_state = MagicMock(spec=SettingsState)
+        settings_state.db_enabled.return_value = True
+        db_path = tmp_path / "media.db"
+        db_path.touch()
+        settings_state.media_configs = [{"path": tmp_path.as_posix()}]
+        settings_state.get_db_path.return_value = db_path.as_posix()
+
+        db_service = MagicMock()
+        connection = MagicMock()
+        db_service.connect.return_value.__enter__.return_value = connection
+        legacy_result = MagicMock()
+        legacy_result.fetchone.return_value = (
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            [],
+            [],
+            [],
+            [],
+        )
+        connection.execute.side_effect = [
+            duckdb.CatalogException("schema drift"),
+            legacy_result,
+        ]
+        filter_engine = FolderFilterEngine(
+            MagicMock(spec=NfoParseUtil), settings_state, db_service=db_service
+        )
+        item = FileUtilModel(
+            type="dir",
+            name="Movie",
+            full_path=(tmp_path / "movie").as_posix(),
+            depth=0,
+        )
+
+        with pytest.raises(duckdb.Error, match="schema drift"):
+            filter_engine._get_movie_info(item)
+
+        assert connection.execute.call_count == 1
 
     def test_default_folders(self, filter_instance):
         """Verify that _default_folders returns only directories and dedupes them."""

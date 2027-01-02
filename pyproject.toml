@@ -18,8 +18,8 @@ dependencies = [
     "tzdata~=2026.6",
     "msgspec~=0.23.0",
     "qtawesome~=1.4.2",
-    "psutil~=7.2.2",
     "rapidfuzz~=3.14.7",
+    "defusedxml~=0.7.1",
 ]
 
 [dependency-groups]

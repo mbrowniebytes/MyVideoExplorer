@@ -84,6 +84,17 @@ class TestNfoParseUtil:
         assert nfo_util.parse_nfo() is None
         assert nfo_util.parse_nfo_file(str(tmp_path / "missing.nfo")) is None
 
+    def test_parse_nfo_file_should_reject_internal_entities(self, tmp_path):
+        nfo_path = tmp_path / "entity.nfo"
+        nfo_path.write_text(
+            '<!DOCTYPE movie [<!ENTITY title "Expanded title">]>'
+            "<movie><title>&title;</title></movie>",
+            encoding="utf-8",
+        )
+        nfo_util = NfoParseUtil(FileUtil(MagicMock()))
+
+        assert nfo_util.parse_nfo_file(str(nfo_path)) is None
+
 
 def test_parse_nfo_folder_should_refresh_changes_and_return_owned_data(tmp_path):
     folder = tmp_path / "movie"

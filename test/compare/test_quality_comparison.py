@@ -67,6 +67,63 @@ def test_compare_quality_should_apply_default_weight_per_criterion(
     assert comparison.compare_points == 0
 
 
+def test_compare_quality_should_resolve_competing_criteria_by_weight():
+    quality = _compare_quality(
+        local_width=3840,
+        local_height=2160,
+        local_codec="h264",
+        compare_width=1920,
+        compare_height=1080,
+        compare_codec="av1",
+    )
+    reverse_quality = _compare_quality(
+        local_width=1920,
+        local_height=1080,
+        local_codec="av1",
+        compare_width=3840,
+        compare_height=2160,
+        compare_codec="h264",
+    )
+    missing_quality = _compare_quality(
+        local_width=None,
+        local_height=None,
+        local_codec=None,
+        compare_width=None,
+        compare_height=None,
+        compare_codec=None,
+    )
+    alias_quality = _compare_quality(
+        local_width=1920,
+        local_height=1080,
+        local_codec="H264",
+        compare_width=1920,
+        compare_height=1080,
+        compare_codec="avc",
+    )
+
+    assert (quality.direction, quality.local_points, quality.compare_points) == (
+        "local",
+        25,
+        20,
+    )
+    assert quality.points_difference == 5
+    assert (
+        reverse_quality.direction,
+        reverse_quality.local_points,
+        reverse_quality.compare_points,
+    ) == ("compare", 20, 25)
+    assert (
+        missing_quality.direction,
+        missing_quality.local_points,
+        missing_quality.compare_points,
+    ) == ("equal", 0, 0)
+    assert (
+        alias_quality.direction,
+        alias_quality.local_points,
+        alias_quality.compare_points,
+    ) == ("equal", 0, 0)
+
+
 @pytest.mark.parametrize(
     ("criterion", "differences"),
     [

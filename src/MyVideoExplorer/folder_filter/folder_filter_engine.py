@@ -7,9 +7,6 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import duckdb
-
-from MyVideoExplorer.db import db_query
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 from MyVideoExplorer.db.models.media_file_metadata import MediaFileMetadata
 from MyVideoExplorer.db.query_cancellation import QueryCancellation
@@ -250,29 +247,22 @@ class FolderFilterEngine:
                         # Query DB
                         db_path_str = self.path_utils.normalize_path(db_path)
                         with self.db_service.connect(db_path_str) as con:
-                            try:
-                                path_match = (
-                                    "lower(file_path) = lower(?)"
-                                    if os.name == "nt"
-                                    else "file_path = ?"
-                                )
-                                path_params = [item_path]
-                                res = con.execute(
-                                    f"""
-                                    SELECT title, year, plot, score, rated, runtime,
-                                           list_concat(coalesce(tags, []), coalesce(user_tags, [])) AS tags,
-                                           genres, actors, directors,
-                                           qty_played, last_played
-                                    FROM media_file WHERE {path_match}
-                                    """,
-                                    path_params,
-                                ).fetchone()
-                            except duckdb.Error:
-                                # Older schema without the newer columns - use legacy query
-                                res = con.execute(
-                                    db_query.DbQuery.MediaFile.SELECT_METADATA,
-                                    (item_path,),
-                                ).fetchone()
+                            path_match = (
+                                "lower(file_path) = lower(?)"
+                                if os.name == "nt"
+                                else "file_path = ?"
+                            )
+                            path_params = [item_path]
+                            res = con.execute(
+                                f"""
+                                SELECT title, year, plot, score, rated, runtime,
+                                       list_concat(coalesce(tags, []), coalesce(user_tags, [])) AS tags,
+                                       genres, actors, directors,
+                                       qty_played, last_played
+                                FROM media_file WHERE {path_match}
+                                """,
+                                path_params,
+                            ).fetchone()
                         if res:
                             movie_info = MediaFileMetadata(*res[:10]).to_movie_info()
                             if len(res) >= 12:

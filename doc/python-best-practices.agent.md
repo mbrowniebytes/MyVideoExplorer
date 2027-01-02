@@ -52,8 +52,8 @@ Apply these rules to MyVideoExplorer; for architecture and commands, see
 
 - Keep SQL in DB-domain modules; parameterize values with `?` placeholders and
   never interpolate user or file data into SQL.
-- Keep migrations in `src/MyVideoExplorer/db/migrations/`. Check both runtime
-  DB code and migrations before changing schema/catalog assumptions.
+- Keep migrations in `src/MyVideoExplorer/db/db_migrations.py`. Check both
+  runtime DB code and migrations before changing schema/catalog assumptions.
 - Prefer domain repository methods; share SQL helpers only for identical
   behavior used by multiple callers.
 

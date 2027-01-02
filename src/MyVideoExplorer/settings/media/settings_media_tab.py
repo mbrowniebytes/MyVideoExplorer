@@ -42,8 +42,8 @@ from MyVideoExplorer.settings.media.settings_media_folder_browser_section import
 )
 from MyVideoExplorer.settings.media.settings_meta_tab import SettingsMetaTab
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
-from MyVideoExplorer.settings.settings_export import SettingsExportWorker
-from MyVideoExplorer.settings.settings_import import SettingsImportWorker
+from MyVideoExplorer.settings.settings_export_worker import SettingsExportWorker
+from MyVideoExplorer.settings.settings_import_worker import SettingsImportWorker
 from MyVideoExplorer.settings.settings_state import (
     DEFAULT_SCAN_MEDIA_OPTION,
     DEFAULT_SCAN_MEDIA_TIMEOUT_SECONDS,

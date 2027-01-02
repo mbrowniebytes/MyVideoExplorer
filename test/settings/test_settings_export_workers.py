@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from MyVideoExplorer.settings.settings_export import SettingsExportWorker
+from MyVideoExplorer.settings.settings_export_worker import SettingsExportWorker
 
 
 def test_competing_exports_should_publish_one_complete_snapshot(qtbot, tmp_path):

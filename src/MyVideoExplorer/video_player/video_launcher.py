@@ -180,10 +180,7 @@ class VideoLauncher:
                 return launch_outcome.LaunchOutcome(False, "No videos were supplied")
             player_arguments = parse_player_arguments(arguments)
             launch_video_paths = [
-                os.path.normpath(FileUtils.normalize_path(video_path))
-                if IS_WINDOWS
-                else FileUtils.normalize_path(video_path)
-                for video_path in video_paths
+                FileUtils.normalize_path(video_path) for video_path in video_paths
             ]
             command = [executable, *player_arguments, *launch_video_paths]
             if self._command_is_too_long(command):
@@ -286,7 +283,7 @@ class VideoLauncher:
     @staticmethod
     def _is_vlc(executable: str) -> bool:
         """Check if the executable is VLC by checking its basename."""
-        basename = Path(executable.replace("\\", "/")).name.casefold()
+        basename = Path(FileUtils.normalize_path(executable)).name.casefold()
         return basename in {"vlc", "vlc.exe"}
 
     @staticmethod

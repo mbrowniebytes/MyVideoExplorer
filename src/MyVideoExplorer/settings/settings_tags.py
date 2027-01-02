@@ -22,8 +22,8 @@ from MyVideoExplorer.app.app_version import (
 from MyVideoExplorer.db.db_tags import DbTags
 from MyVideoExplorer.lang.lang_en import LangEn
 from MyVideoExplorer.settings.settings_base_tab import SettingsBaseTab
-from MyVideoExplorer.settings.settings_export import SettingsExportWorker
-from MyVideoExplorer.settings.settings_import import SettingsImportWorker
+from MyVideoExplorer.settings.settings_export_worker import SettingsExportWorker
+from MyVideoExplorer.settings.settings_import_worker import SettingsImportWorker
 from MyVideoExplorer.settings.settings_state import SettingsState
 from MyVideoExplorer.settings.settings_tags_import_worker import (
     SettingsTagsImportWorker,

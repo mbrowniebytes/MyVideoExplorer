@@ -49,6 +49,7 @@ def test_run_migrations_on_fresh_install(tmp_path):
         ("20261113_remove_ffprobe_foreign_keys.sql",),
         ("20261123_add_file_mtime_ns.sql",),
         ("20261207_ffprobe_scan_complete.sql",),
+        ("20270101_repair_media_metadata_schema.sql",),
     ]
     columns = {
         row[0]
@@ -60,6 +61,46 @@ def test_run_migrations_on_fresh_install(tmp_path):
     assert {"qty_played", "last_played", "user_tags", "file_mtime_ns"}.issubset(columns)
     con.close()
     assert not (tmp_path / "backups").exists()
+
+
+def test_migration_should_repair_missing_media_metadata_columns(tmp_path):
+    db_path = tmp_path / "drifted_media.db"
+    repair_migration = "20270101_repair_media_metadata_schema.sql"
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "CREATE TABLE schema_migrations "
+            "(version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)"
+        )
+        con.execute(
+            "CREATE TABLE media_file "
+            "(id BIGINT, file_path TEXT, title TEXT, year SMALLINT, plot TEXT, "
+            "score DECIMAL(4, 2), rated TEXT, runtime SMALLINT, tags VARCHAR[], "
+            "genres VARCHAR[], actors VARCHAR[], directors VARCHAR[])"
+        )
+        applied_migrations = [
+            (path.name,)
+            for path in MIGRATIONS_DIR.iterdir()
+            if path.suffix == ".sql"
+            and path.name != repair_migration
+            and DbMigrations._parse_migration_header(path)["db"] == "media"
+        ]
+        con.executemany(
+            "INSERT INTO schema_migrations (version) VALUES (?)", applied_migrations
+        )
+
+    migration = DbMigrations(str(db_path))
+    migration.migrations_dir = MIGRATIONS_DIR
+    migration.run_migrations()
+
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        columns = {
+            row[0]
+            for row in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'media_file'"
+            ).fetchall()
+        }
+    assert {"qty_played", "last_played", "user_tags"}.issubset(columns)
 
 
 def test_existing_database_with_pending_migration_should_be_backed_up_first(

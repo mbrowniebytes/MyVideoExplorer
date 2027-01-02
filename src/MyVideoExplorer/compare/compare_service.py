@@ -16,11 +16,6 @@ from MyVideoExplorer.compare.compare_result_schema import (
     INSERT_COMPARE_RESULTS_SQL,
 )
 from MyVideoExplorer.compare.media_file_meta import MediaFileMeta
-from MyVideoExplorer.compare.quality_comparison import (
-    QualityComparison,
-    codec_rank,
-    compare_quality,
-)
 from MyVideoExplorer.db.media_database_service import MediaDatabaseService
 
 _logger = logging.getLogger(__name__)
@@ -443,42 +438,6 @@ class CompareService:
             and (local.audio_bitrate or 0) == (compare.audio_bitrate or 0)
             and local.has_subtitles == compare.has_subtitles
         )
-
-    @staticmethod
-    def _quality_comparison(
-        local: MediaFileMeta, compare: MediaFileMeta
-    ) -> QualityComparison:
-        return compare_quality(
-            local.width,
-            local.height,
-            local.codec,
-            local.bitrate,
-            local.audio_channels,
-            local.has_subtitles,
-            local.file_size,
-            compare.width,
-            compare.height,
-            compare.codec,
-            compare.bitrate,
-            compare.audio_channels,
-            compare.has_subtitles,
-            compare.file_size,
-            local_path=local.file_path,
-            compare_path=compare.file_path,
-        )
-
-    @staticmethod
-    def _codec_rank(codec: str | None, file_path: str | Path | None = None) -> int:
-        """Return the ranking of a video codec.
-
-        Args:
-            codec: Video stream codec name.
-            file_path: Optional path used only when codec metadata is absent.
-
-        Returns:
-            Rank value (higher is better).
-        """
-        return codec_rank(codec, file_path)
 
     def _materialize_results(
         self,

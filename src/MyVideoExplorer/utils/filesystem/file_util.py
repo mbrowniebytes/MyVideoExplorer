@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import datetime as dt
 import os
 import re
 import stat
@@ -8,44 +7,37 @@ import sys
 import threading
 import unicodedata
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath
-from time import sleep
+from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread
+from PySide6.QtCore import QThread
 
 from MyVideoExplorer.utils.filesystem.file_scan_failure import FileScanFailure
 from MyVideoExplorer.utils.filesystem.file_scan_handle import FileScanHandle
 from MyVideoExplorer.utils.filesystem.file_scan_issue import FileScanIssue
+from MyVideoExplorer.utils.filesystem.file_util_async_scan_manager import (
+    FileUtilAsyncScanManager,
+)
 from MyVideoExplorer.utils.filesystem.file_util_directory_listing import (
     FileUtilDirectoryListing,
 )
 from MyVideoExplorer.utils.filesystem.file_util_logger_protocol import (
     FileUtilLoggerProtocol,
 )
-from MyVideoExplorer.utils.filesystem.file_util_media_root_validation_dispatcher import (
-    FileUtilMediaRootValidationDispatcher,
-)
-from MyVideoExplorer.utils.filesystem.file_util_media_root_validation_worker import (
-    FileUtilMediaRootValidationWorker,
+from MyVideoExplorer.utils.filesystem.file_util_media_root_validator import (
+    FileUtilMediaRootValidator,
 )
 from MyVideoExplorer.utils.filesystem.file_util_model import FileUtilModel
+from MyVideoExplorer.utils.filesystem.file_util_path_finder import (
+    FileUtilPathFinder,
+)
 from MyVideoExplorer.utils.filesystem.file_util_scan_cancelled_error import (
     FileUtilScanCancelledError,
-)
-from MyVideoExplorer.utils.filesystem.file_util_scan_dispatcher import (
-    FileUtilScanDispatcher,
-)
-from MyVideoExplorer.utils.filesystem.file_util_scan_worker import (
-    FileUtilScanWorker,
 )
 from MyVideoExplorer.utils.filesystem.file_util_type import FileUtilType
 from MyVideoExplorer.utils.filesystem.file_utils import FileUtils
 from MyVideoExplorer.utils.filesystem.media_root_validation_handle import (
     MediaRootValidationHandle,
-)
-from MyVideoExplorer.utils.filesystem.media_root_validation_issue import (
-    MediaRootValidationIssue,
 )
 from MyVideoExplorer.utils.filesystem.media_root_validation_result import (
     MediaRootValidationResult,
@@ -101,12 +93,22 @@ class FileUtil:
         self.log_util = log_util
         self.path_utils = path_utils or FileUtils()
         self.file_type = FileUtilType()
-        self._scan_lock = threading.Lock()
-        self.active_tasks: list[dict[str, Any]] = []
         self.scan_delay_seconds = scan_delay_seconds
-        self._closed = False
+        self._async_scan_manager = FileUtilAsyncScanManager(self)
+        self._media_root_validator = FileUtilMediaRootValidator(
+            self, self._async_scan_manager
+        )
+        self._path_finder = FileUtilPathFinder(self)
 
         self.log_util.debug(f"__init__ {self.__class__.__name__}")
+
+    @property
+    def active_tasks(self) -> list[dict[str, Any]]:
+        return self._async_scan_manager.active_tasks
+
+    @property
+    def _closed(self) -> bool:
+        return self._async_scan_manager.closed
 
     @staticmethod
     def normalize_path(path: str | os.PathLike[str]) -> str:
@@ -265,55 +267,13 @@ class FileUtil:
         issues: list[FileScanIssue] | None = None,
         cancel_event: threading.Event | None = None,
     ) -> list[FileUtilModel]:
-        """Asynchronously collect directory and file metadata for a path."""
-        if issues is None:
-            issues = []
-        if cancel_event is not None and cancel_event.is_set():
-            return []
-
-        target = Path(path)
-        try:
-            entries = self._scan_directory(target)
-        except Exception as error:  # noqa: BLE001 - scan must survive bad directory
-            issues.append(FileScanIssue(str(target), str(error)))
-            if callback:
-                callback([])
-            return []
-
-        items: list[FileUtilModel] = []
-        for entry in entries:
-            if cancel_event is not None and cancel_event.is_set():
-                break
-            try:
-                if self.scan_delay_seconds:
-                    sleep(self.scan_delay_seconds)
-                if entry.is_dir(follow_symlinks=False):
-                    folder_item = self.build_folder_item(entry.path, depth=depth)
-                    items.append(folder_item)
-                    items.extend(
-                        self._get_files_from_path(
-                            entry.path,
-                            depth + 1,
-                            callback,
-                            issues=issues,
-                            cancel_event=cancel_event,
-                        )
-                    )
-                elif entry.is_file(follow_symlinks=False):
-                    items.append(self.build_file_item(entry.path, depth=depth))
-            except OSError as error:
-                issues.append(FileScanIssue(entry.path, str(error)))
-                if self.log_util:
-                    self.log_util.error(f"Failed to inspect {entry.path}: {error}")
-            except Exception as error:  # noqa: BLE001 - scan must survive bad entry
-                issues.append(FileScanIssue(entry.path, str(error)))
-                if self.log_util:
-                    self.log_util.error(f"Failed to inspect {entry.path}: {error}")
-
-        if callback:
-            callback(items)
-
-        return items
+        return self._async_scan_manager.get_files_from_path(
+            path,
+            depth,
+            callback,
+            issues=issues,
+            cancel_event=cancel_event,
+        )
 
     def get_files_from_path_async(
         self,
@@ -325,51 +285,13 @@ class FileUtil:
         on_cancelled: Callable[[], None] | None = None,
     ) -> FileScanHandle:
         """Asynchronously collect directory and file metadata for a path."""
-        if self._closed:
-            raise RuntimeError("FileUtil is closed")
-        thread = QThread()
-        handle = FileScanHandle()
-        worker = FileUtilScanWorker(self, path, depth, handle)
-        dispatcher = FileUtilScanDispatcher(
-            self,
-            thread,
-            handle,
+        return self._async_scan_manager.get_files_from_path_async(
+            path,
+            depth,
             on_complete,
-            on_error,
-            on_cancelled,
+            on_error=on_error,
+            on_cancelled=on_cancelled,
         )
-        worker.moveToThread(thread)
-
-        task = {
-            "thread": thread,
-            "worker": worker,
-            "dispatcher": dispatcher,
-            "handle": handle,
-        }
-        with self._scan_lock:
-            self.active_tasks.append(task)
-
-        thread.started.connect(worker.run)
-        worker.completed.connect(
-            dispatcher.set_completed, Qt.ConnectionType.DirectConnection
-        )
-        worker.failed.connect(dispatcher.set_failed, Qt.ConnectionType.DirectConnection)
-        worker.cancelled.connect(
-            dispatcher.set_cancelled, Qt.ConnectionType.DirectConnection
-        )
-        worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(dispatcher.dispatch)
-        thread.finished.connect(thread.deleteLater)
-        try:
-            thread.start()
-        except Exception:
-            self._forget_task(thread)
-            worker.deleteLater()
-            dispatcher.deleteLater()
-            thread.deleteLater()
-            raise
-        return handle
 
     def validate_media_roots_async(
         self,
@@ -380,101 +302,36 @@ class FileUtil:
         on_cancelled: Callable[[], None] | None = None,
     ) -> MediaRootValidationHandle:
         """Asynchronously classify configured roots and report probe issues."""
-        if self._closed:
-            raise RuntimeError("FileUtil is closed")
-        normalized_paths = tuple(self.path_utils.normalize_path(path) for path in paths)
-        thread = QThread()
-        handle = MediaRootValidationHandle()
-        worker = FileUtilMediaRootValidationWorker(self, normalized_paths, handle)
-        dispatcher = FileUtilMediaRootValidationDispatcher(
-            self,
-            thread,
-            handle,
+        return self._media_root_validator.validate_media_roots_async(
+            paths,
             on_complete,
-            on_error,
-            on_cancelled,
+            on_error=on_error,
+            on_cancelled=on_cancelled,
         )
-        worker.moveToThread(thread)
 
-        task = {
-            "thread": thread,
-            "worker": worker,
-            "dispatcher": dispatcher,
-            "handle": handle,
-        }
-        with self._scan_lock:
-            self.active_tasks.append(task)
-
-        thread.started.connect(worker.run)
-        worker.completed.connect(
-            dispatcher.set_completed, Qt.ConnectionType.DirectConnection
-        )
-        worker.failed.connect(dispatcher.set_failed, Qt.ConnectionType.DirectConnection)
-        worker.cancelled.connect(
-            dispatcher.set_cancelled, Qt.ConnectionType.DirectConnection
-        )
-        worker.finished.connect(thread.quit, Qt.ConnectionType.DirectConnection)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(dispatcher.dispatch)
-        thread.finished.connect(thread.deleteLater)
-        try:
-            thread.start()
-        except Exception:
-            self._forget_task(thread)
-            worker.deleteLater()
-            dispatcher.deleteLater()
-            thread.deleteLater()
-            raise
-        return handle
+    def _spawn_async_task(
+        self,
+        thread: QThread,
+        worker: Any,
+        dispatcher: Any,
+        handle: FileScanHandle | MediaRootValidationHandle,
+    ) -> None:
+        self._async_scan_manager.spawn_async_task(thread, worker, dispatcher, handle)
 
     def _is_media_root(self, path: str) -> bool:
-        return Path(path).is_dir()
+        return self._media_root_validator.is_media_root(path)
 
     def _validate_media_roots(
         self, paths: Sequence[str], handle: MediaRootValidationHandle
     ) -> MediaRootValidationResult:
-        valid_roots: list[str] = []
-        invalid_roots: list[str] = []
-        issues: list[MediaRootValidationIssue] = []
-
-        for path in paths:
-            if handle.is_cancelled:
-                break
-            if not path:
-                invalid_roots.append(path)
-                continue
-            try:
-                if self._is_media_root(path):
-                    valid_roots.append(path)
-                else:
-                    invalid_roots.append(path)
-            except OSError as error:
-                invalid_roots.append(path)
-                issues.append(MediaRootValidationIssue(path, str(error)))
-
-        return MediaRootValidationResult(
-            tuple(valid_roots), tuple(invalid_roots), tuple(issues)
-        )
+        return self._media_root_validator.validate_media_roots(paths, handle)
 
     def _forget_task(self, thread: QThread) -> None:
-        with self._scan_lock:
-            self.active_tasks = [
-                task for task in self.active_tasks if task["thread"] is not thread
-            ]
+        self._async_scan_manager.forget_task(thread)
 
     def close(self) -> None:
         """Cancel and join filesystem tasks before dependencies are released."""
-        if self._closed:
-            return
-        self._closed = True
-        with self._scan_lock:
-            tasks = list(self.active_tasks)
-        for task in tasks:
-            task["handle"].cancel()
-        for task in tasks:
-            thread = task["thread"]
-            thread.wait()
-            task["dispatcher"].dispatch()
+        self._async_scan_manager.close()
 
     def get_images_from_folder(
         self,
@@ -482,47 +339,7 @@ class FileUtil:
         cancellation_probe: Callable[[], bool] | None = None,
     ) -> tuple[list[str], str | None]:
         """Return all image paths and the first poster image path if found."""
-        self._raise_if_cancelled(cancellation_probe)
-        target = Path(folder_path)
-        if not target.is_dir():
-            # print(f"get_images_from_folder: target: {target}")
-            return [], None
-
-        posters = []
-        fanarts = []
-        others = []
-
-        try:
-            if cancellation_probe is None:
-                entries = self._scan_directory(target)
-            else:
-                entries = self._scan_directory(target, cancellation_probe)
-        except OSError:
-            return [], None
-
-        for entry in entries:
-            self._raise_if_cancelled(cancellation_probe)
-            try:
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                if self.is_image_file(entry.path):
-                    stem = Path(entry.name).stem.casefold()
-                    normalized_path = self.path_utils.normalize_path(entry.path)
-                    if self.file_type.is_poster_file(entry.name):
-                        posters.append(normalized_path)
-                    elif stem.endswith("fanart"):
-                        fanarts.append(normalized_path)
-                    else:
-                        others.append(normalized_path)
-            except OSError:
-                continue
-
-        self._raise_if_cancelled(cancellation_probe)
-        images = posters + fanarts + others
-        posters.sort(key=lambda p: len(Path(p).stem))
-        poster_path = posters[0] if posters else None
-
-        return images, poster_path
+        return self._path_finder.get_images_from_folder(folder_path, cancellation_probe)
 
     def build_folder_item(self, path: str, depth: int = 0) -> FileUtilModel:
         """Construct a FileUtilModel representing a directory."""
@@ -612,61 +429,15 @@ class FileUtil:
 
     def find_first_file_by_extensions(self, path: str, exts: set[str]) -> str | None:
         """Find the first file in a directory matching any of the given extensions."""
-        target = Path(path)
-        if not target.is_dir():
-            return None
-
-        try:
-            entries = self._scan_directory(target)
-        except OSError:
-            return None
-
-        for entry in entries:
-            try:
-                if (
-                    entry.is_file(follow_symlinks=False)
-                    and Path(entry.name).suffix.casefold() in exts
-                ):
-                    return self.path_utils.normalize_path(entry.path)
-            except OSError:
-                continue
-        return None
+        return self._path_finder.find_first_file_by_extensions(path, exts)
 
     def find_nfo_file(self, path: str) -> str | None:
         """Locate an NFO file, prioritizing standard media naming conventions."""
-        target = Path(path)
-        if not target.is_dir():
-            return None
-
-        try:
-            files = [
-                entry.name
-                for entry in self._scan_directory(target)
-                if entry.is_file(follow_symlinks=False)
-            ]
-        except OSError:
-            return None
-        return self.find_nfo_in_list(path, files)
+        return self._path_finder.find_nfo_file(path)
 
     def find_nfo_in_list(self, path: str, files: Sequence[str]) -> str | None:
         """Locate an NFO file in a given list of files, prioritizing standard media naming conventions."""
-        candidates = sorted(
-            (file_name for file_name in files if self.file_type.is_nfo_file(file_name)),
-            key=lambda file_name: (file_name.casefold(), file_name),
-        )
-        priorities = {"movie.nfo": 0, "tvshow.nfo": 1}
-        candidates.sort(
-            key=lambda file_name: (
-                priorities.get(
-                    PurePosixPath(file_name.replace("\\", "/")).name.casefold(), 2
-                ),
-                file_name.casefold(),
-                file_name,
-            )
-        )
-        if candidates:
-            return self.path_utils.normalize_path(Path(path, candidates[0]))
-        return None
+        return self._path_finder.find_nfo_in_list(path, files)
 
     @staticmethod
     def extract_year_from_path(path: str | os.PathLike[str]) -> int | None:
@@ -675,29 +446,4 @@ class FileUtil:
         Checks filename stem first, then parent folder name.
         Validates against years from 1900 through current_year + 10.
         """
-        if not path:
-            return None
-
-        path_obj = Path(path)
-        candidates = [path_obj.stem, path_obj.parent.name]
-        max_year = dt.datetime.now(dt.UTC).year + 10
-
-        for text in candidates:
-            if not text:
-                continue
-
-            # 1. Prefer parenthesized or bracketed 4-digit years: (1999), [2021]
-            bracketed = re.findall(r"[\(\[\{]\s*(\d{4})\s*[\)\]\}]", text)
-            for match in reversed(bracketed):
-                year = int(match)
-                if 1900 <= year <= max_year:
-                    return year
-
-            # 2. Match delimited 4-digit years: .1999., _2021_, -1999-, " 2021 "
-            delimited = re.findall(r"(?<![A-Za-z0-9])(\d{4})(?![A-Za-z0-9])", text)
-            for match in reversed(delimited):
-                year = int(match)
-                if 1900 <= year <= max_year:
-                    return year
-
-        return None
+        return FileUtilPathFinder.extract_year_from_path(path)
